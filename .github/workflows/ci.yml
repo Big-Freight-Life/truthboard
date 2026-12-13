@@ -8,6 +8,8 @@ jobs:
   # Keep the workflow file at .github/workflows/ci.yml and the job id `verify` with no `name:` override.
   verify:
     runs-on: ubuntu-latest
+    env:
+      CONVEX_LOCAL_BACKEND_VERSION: precompiled-2026-11-30-e48d3c8 # a get-convex/convex-backend release; also the cache key
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -36,7 +38,19 @@ jobs:
           E2E_TEST_MODE: "1"
       - run: npm run check:production-build
       - run: npx playwright install --with-deps chromium
+      # Signed-in e2e tests need a Convex backend. As in the local gate (scripts/gate/e2e.sh), CI starts a FRESH anonymous
+      # local deployment: no cloud project and no secrets (the stand-in key is generated for this run and deleted on stop).
+      # The backend binary is pinned and cached; bump the version and the cache key together.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/convex
+          key: convex-local-backend-${{ runner.os }}-${{ runner.arch }}-${{ env.CONVEX_LOCAL_BACKEND_VERSION }}
+      - name: start local convex
+        run: bash scripts/ci/local-convex.sh start
       - run: npm run e2e
         env:
           TRUTHBOARD_LOCAL_ONLY: "1"
+      - name: stop local convex
+        if: always()
+        run: bash scripts/ci/local-convex.sh stop
       - run: npm run e2e:production
