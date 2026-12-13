@@ -53,6 +53,9 @@ test.describe('candidate workspace (stand-in candidate session, seeded receipts)
     await page.getByRole('button', { name: 'Save and review' }).click();
     await expect(page.getByRole('heading', { name: 'A revised evidence claim' })).toBeVisible();
     await expect(page.getByText('Version 2')).toBeVisible();
+    // The new version has no citation validation yet (no judgment client runs here), so it cannot be approved.
+    await expect(page.getByText('awaiting server validation')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Approve and share' })).toBeDisabled();
   });
 
   test('withdraws an approved receipt', async ({ page }) => {

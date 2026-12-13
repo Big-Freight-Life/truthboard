@@ -268,9 +268,29 @@ describe("preview and capacity counts", () => {
     const w = await buildWorld();
     const mine = await makeReceipt(w, w.ids.candidate, { claim: "shipped it" });
     const view = await as(w, "candidate").query(api.candidate.receipts.preview, { receiptId: mine.receiptId });
-    expect(view).toMatchObject({ claim: "shipped it", viewHash: mine.viewHash, current: true, state: "suggested", version: 1 });
+    expect(view).toMatchObject({ claim: "shipped it", viewHash: mine.viewHash, current: true, validated: true, state: "suggested", version: 1 });
     expect(view.excerpts).toEqual([{ id: mine.excerptId, location: "p1", text: "excerpt text" }]);
-    expect(Object.keys(view).sort()).toEqual(["claim", "current", "excerpts", "receiptId", "state", "version", "viewHash"]);
+    expect(Object.keys(view).sort()).toEqual(["claim", "current", "excerpts", "receiptId", "state", "validated", "version", "viewHash"]);
+  });
+  it("reports validated only for a validation bound to this exact version, claim and inputs", async () => {
+    const w = await buildWorld();
+    const c = as(w, "candidate");
+    const preview = (id: Id<"receipts">) => c.query(api.candidate.receipts.preview, { receiptId: id });
+    const unvalidated = await makeReceipt(w, w.ids.candidate, { validated: false });
+    expect((await preview(unvalidated.receiptId)).validated).toBe(false);
+    // A revision clears the validation, so the new version is not approvable until the check runs again.
+    const revised = await makeReceipt(w, w.ids.candidate);
+    await c.mutation(api.candidate.receipts.revise, { receiptId: revised.receiptId, claim: "edited", excerptIds: [revised.excerptId] });
+    expect((await preview(revised.receiptId)).validated).toBe(false);
+    // A record left over from another version, claim, input set or receipt does not count.
+    for (const stale of [{ receiptVersion: 2 }, { claimHash: claimHash("other") }, { inputsHash: "other" }, { receiptId: unvalidated.receiptId }]) {
+      const r = await makeReceipt(w, w.ids.candidate);
+      await w.t.run(async (ctx) => {
+        const doc = (await ctx.db.get(r.receiptId))!;
+        await ctx.db.patch(r.receiptId, { validation: { ...doc.validation!, ...stale } });
+      });
+      expect((await preview(r.receiptId)).validated, JSON.stringify(stale)).toBe(false);
+    }
   });
   it("reports a stored hash that no longer matches the content as not current", async () => {
     const w = await buildWorld();
