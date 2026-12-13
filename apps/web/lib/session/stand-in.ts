@@ -52,6 +52,9 @@ function confirmPage(subject: string, href: string): Response {
  * redirects. It goes through the same minted token and cookie as the POST, so Convex still decides what the subject may see.
  * It exists only on a local dev server (stand-in enabled, TRUTHBOARD_LOCAL_ONLY=1, loopback host) and, like the rest of this
  * module, is dropped from production builds.
+ *
+ * The loopback check reads the Host header, which any client that can reach the port can set, so it is not a network
+ * boundary. Bind the dev server to 127.0.0.1 (apps/web/README.md) so only this machine can reach it.
  */
 function quickSignIn(request: Request, env: Env): Response {
   const url = new URL(request.url);
@@ -64,7 +67,10 @@ function quickSignIn(request: Request, env: Env): Response {
   // directly. A top-level navigation from another site (a link in chat, email or another local app) gets a one-click
   // confirm page instead: no cookie is set until the person clicks, and that click is a same-origin request.
   const site = request.headers.get("sec-fetch-site");
-  if (site && site !== "same-origin" && site !== "none") {
+  // Fetch metadata is required. Every current browser sends it to a loopback origin, so a request without it is not a
+  // browser navigation (a script, curl, a proxy that strips it) and cannot be told apart from a forged one: refuse it.
+  if (site === null) return json({ error: "fetch_metadata_required" }, 403);
+  if (site !== "same-origin" && site !== "none") {
     const topLevel = request.headers.get("sec-fetch-mode") === "navigate" && request.headers.get("sec-fetch-dest") === "document";
     if (!topLevel) return json({ error: "cross_site" }, 403);
     return confirmPage(subject, `${url.pathname}?${new URLSearchParams({ as: subject, to }).toString()}`);

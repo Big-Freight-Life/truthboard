@@ -127,8 +127,9 @@ test("issuer and audience match the Convex auth config", async () => {
 
 describe("handleStandIn quick sign-in (GET ?as=)", () => {
   const LOCAL = { ...ENABLED, TRUTHBOARD_LOCAL_ONLY: "1" } as const;
+  // Browsers send Sec-Fetch-Site; "none" is a typed URL or bookmark. Tests that need it absent build the request themselves.
   const quick = (query: string, extra: Record<string, string> = {}, host = "127.0.0.1:3617") =>
-    new Request(`http://${host}/api/test-session?${query}`, { method: "GET", headers: extra });
+    new Request(`http://${host}/api/test-session?${query}`, { method: "GET", headers: { "sec-fetch-site": "none", ...extra } });
 
   test("signs in as the subject and redirects to the page, with the same cookie a POST sets", async () => {
     const response = await handleStandIn(quick("as=candidate-1&to=/candidate"), LOCAL);
@@ -181,6 +182,21 @@ describe("handleStandIn quick sign-in (GET ?as=)", () => {
     expect((await handleStandIn(quick("as=Bad%20Subject", { "sec-fetch-site": "cross-site", "sec-fetch-mode": "navigate", "sec-fetch-dest": "document" }), LOCAL)).status).toBe(400);
     expect((await handleStandIn(quick("as=candidate-1", { "sec-fetch-site": "none" }), LOCAL)).status).toBe(303);
     expect((await handleStandIn(quick("as=candidate-1", { "sec-fetch-site": "same-origin" }), LOCAL)).status).toBe(303);
+  });
+
+  test("requires fetch metadata: a GET without Sec-Fetch-Site (a script, curl or a stripping proxy) signs nobody in", async () => {
+    for (const host of ["127.0.0.1:3617", "localhost:3617", "[::1]:3617"]) {
+      const response = await handleStandIn(new Request(`http://${host}/api/test-session?as=candidate-1&to=/candidate`, { method: "GET" }), LOCAL);
+      expect(response.status, host).toBe(403);
+      expect(await response.json(), host).toEqual({ error: "fetch_metadata_required" });
+      expect(response.headers.get("set-cookie"), host).toBeNull();
+    }
+    // An empty or unknown value is not a same-origin or typed navigation either.
+    for (const site of ["", "same-origin, none", "SAME-ORIGIN"]) {
+      const response = await handleStandIn(quick("as=candidate-1", { "sec-fetch-site": site }), LOCAL);
+      expect(response.status, JSON.stringify(site)).toBe(403);
+      expect(response.headers.get("set-cookie"), JSON.stringify(site)).toBeNull();
+    }
   });
 
   test("exists only locally: needs the local-only flag and a loopback host, and the stand-in itself must be enabled", async () => {
