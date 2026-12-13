@@ -8,9 +8,9 @@ const make = () => convexTest(schema, modules);
 
 async function seed(t: ReturnType<typeof make>) {
   return t.run(async (ctx) => {
-    const operatorId = await ctx.db.insert("users", { tokenIdentifier: "i|op", role: "operator", createdAt: 1 });
-    const candidateId = await ctx.db.insert("users", { tokenIdentifier: "i|cand", role: "candidate", createdAt: 1 });
-    const recruiterId = await ctx.db.insert("users", { tokenIdentifier: "i|rec", role: "recruiter", createdAt: 1 });
+    const operatorId = await ctx.db.insert("users", { role: "operator", createdAt: 1 });
+    const candidateId = await ctx.db.insert("users", { role: "candidate", createdAt: 1 });
+    const recruiterId = await ctx.db.insert("users", { role: "recruiter", createdAt: 1 });
     return { operatorId, candidateId, recruiterId };
   });
 }

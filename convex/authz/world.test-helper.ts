@@ -1,17 +1,27 @@
 import { convexTest } from "convex-test";
 import type { Id } from "../_generated/dataModel";
+import type { MutationCtx } from "../_generated/server";
+import { STAND_IN_ISSUER } from "../identity/authProviders";
 import schema from "../schema";
 import { modules } from "../test.setup";
 
-export const ISSUER = "https://issuer.test";
+// Test identities come from the stand-in provider (enabled for tests in convex/vitest.config.mts).
+export const ISSUER = STAND_IN_ISSUER;
 export const who = (name: string) => ({ subject: name, issuer: ISSUER });
+export const tokenOf = (name: string) => `${ISSUER}|${name}`;
+
+/** A user with a stand-in sign-in identity linked to it, as role choice creates them. */
+export async function insertUser(ctx: MutationCtx, name: string, role: "candidate" | "recruiter" | "operator", createdAt = 1): Promise<Id<"users">> {
+  const userId = await ctx.db.insert("users", { role, createdAt });
+  await ctx.db.insert("identities", { provider: "stand-in", subject: name, tokenIdentifier: tokenOf(name), userId, createdAt });
+  return userId;
+}
 
 /** A small world: one approved, verified company with a published job; a recruiter member; a visible, eligible candidate. */
 export async function buildWorld() {
   const t = convexTest(schema, modules);
   const ids = await t.run(async (ctx) => {
-    const user = (name: string, role: "candidate" | "recruiter" | "operator") =>
-      ctx.db.insert("users", { tokenIdentifier: `${ISSUER}|${name}`, role, createdAt: 1 });
+    const user = (name: string, role: "candidate" | "recruiter" | "operator") => insertUser(ctx, name, role);
     const recruiter = await user("recruiter", "recruiter");
     const viewer = await user("viewer", "recruiter");
     const outsider = await user("outsider", "recruiter");

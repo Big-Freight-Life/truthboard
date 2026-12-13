@@ -22,7 +22,18 @@ export const chooseRole = mutation({
     const session = await resolveSession(ctx);
     if (session.state === "anonymous") throw new ConvexError("not_authenticated");
     if (session.state === "ready") throw new ConvexError("role_already_set");
-    await ctx.db.insert("users", { tokenIdentifier: session.tokenIdentifier, role, createdAt: Date.now() });
+    // needs-role means resolveSession found no link for this provider and subject (any issuer spelling), and this
+    // transaction read that index range, so a concurrent choice conflicts and retries into role_already_set.
+    const now = Date.now();
+    const userId = await ctx.db.insert("users", { role, createdAt: now });
+    // The link is written in the same transaction as the user, from the verified session only.
+    await ctx.db.insert("identities", {
+      provider: session.provider,
+      subject: session.subject,
+      tokenIdentifier: session.tokenIdentifier,
+      userId,
+      createdAt: now,
+    });
     return { role };
   },
 });

@@ -1,4 +1,5 @@
 import { ConvexError, v } from "convex/values";
+import type { MutationCtx } from "../_generated/server";
 import { internalMutation } from "../_generated/server";
 import { appendAudit } from "./logs";
 
@@ -8,6 +9,19 @@ import { appendAudit } from "./logs";
  * never holds. Each change writes its audit entry in the same transaction.
  */
 const args = { tokenIdentifier: v.string(), reason: v.string() };
+
+/** The user linked to a sign-in identity (ID1). Two links for one token fail closed (`unique` throws). */
+async function userByToken(ctx: MutationCtx, tokenIdentifier: string) {
+  const link = await ctx.db.query("identities").withIndex("by_token", (q) => q.eq("tokenIdentifier", tokenIdentifier)).unique();
+  if (!link) return null;
+  // A person their identity provider reported deleted can never be granted anything.
+  const deleted = await ctx.db
+    .query("webhookEvents")
+    .withIndex("by_provider_type_subject", (q) => q.eq("provider", link.provider).eq("type", "user.deleted").eq("subject", link.subject))
+    .first();
+  if (deleted) throw new ConvexError("identity_deleted");
+  return await ctx.db.get(link.userId);
+}
 
 function requireReason(reason: string): string {
   const trimmed = reason.trim();
@@ -19,7 +33,7 @@ export const grant = internalMutation({
   args,
   handler: async (ctx, { tokenIdentifier, reason }) => {
     const why = requireReason(reason);
-    const user = await ctx.db.query("users").withIndex("by_token", (q) => q.eq("tokenIdentifier", tokenIdentifier)).unique();
+    const user = await userByToken(ctx, tokenIdentifier);
     if (!user) throw new ConvexError("user_not_found");
     if (user.role === "operator") throw new ConvexError("already_operator");
     // Operators never read candidate data, so a person who holds any cannot become one.
@@ -36,7 +50,7 @@ export const revoke = internalMutation({
   args,
   handler: async (ctx, { tokenIdentifier, reason }) => {
     const why = requireReason(reason);
-    const user = await ctx.db.query("users").withIndex("by_token", (q) => q.eq("tokenIdentifier", tokenIdentifier)).unique();
+    const user = await userByToken(ctx, tokenIdentifier);
     if (!user) throw new ConvexError("user_not_found");
     if (user.role !== "operator") throw new ConvexError("not_operator");
     await ctx.db.patch(user._id, { role: "recruiter" });
