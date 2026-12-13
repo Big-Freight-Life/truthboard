@@ -1,0 +1,85 @@
+/* eslint-disable */
+/**
+ * Generated `api` utility.
+ *
+ * THIS CODE IS AUTOMATICALLY GENERATED.
+ *
+ * To regenerate, run `npx convex dev`.
+ * @module
+ */
+
+import type * as authz_candidate from "../authz/candidate.js";
+import type * as authz_contract from "../authz/contract.js";
+import type * as authz_index from "../authz/index.js";
+import type * as authz_logs from "../authz/logs.js";
+import type * as authz_operatorCompanies from "../authz/operatorCompanies.js";
+import type * as authz_operators from "../authz/operators.js";
+import type * as candidate_documentLimits from "../candidate/documentLimits.js";
+import type * as candidate_documentLogic from "../candidate/documentLogic.js";
+import type * as candidate_documents from "../candidate/documents.js";
+import type * as candidate_excerpts from "../candidate/excerpts.js";
+import type * as candidate_hashes from "../candidate/hashes.js";
+import type * as candidate_ingest from "../candidate/ingest.js";
+import type * as candidate_ingestLogic from "../candidate/ingestLogic.js";
+import type * as candidate_receipts from "../candidate/receipts.js";
+import type * as candidate_sourceLimits from "../candidate/sourceLimits.js";
+import type * as candidate_sources from "../candidate/sources.js";
+import type * as identity_authProviders from "../identity/authProviders.js";
+import type * as identity_resolveSession from "../identity/resolveSession.js";
+import type * as identity_session from "../identity/session.js";
+
+import type {
+  ApiFromModules,
+  FilterApi,
+  FunctionReference,
+} from "convex/server";
+
+declare const fullApi: ApiFromModules<{
+  "authz/candidate": typeof authz_candidate;
+  "authz/contract": typeof authz_contract;
+  "authz/index": typeof authz_index;
+  "authz/logs": typeof authz_logs;
+  "authz/operatorCompanies": typeof authz_operatorCompanies;
+  "authz/operators": typeof authz_operators;
+  "candidate/documentLimits": typeof candidate_documentLimits;
+  "candidate/documentLogic": typeof candidate_documentLogic;
+  "candidate/documents": typeof candidate_documents;
+  "candidate/excerpts": typeof candidate_excerpts;
+  "candidate/hashes": typeof candidate_hashes;
+  "candidate/ingest": typeof candidate_ingest;
+  "candidate/ingestLogic": typeof candidate_ingestLogic;
+  "candidate/receipts": typeof candidate_receipts;
+  "candidate/sourceLimits": typeof candidate_sourceLimits;
+  "candidate/sources": typeof candidate_sources;
+  "identity/authProviders": typeof identity_authProviders;
+  "identity/resolveSession": typeof identity_resolveSession;
+  "identity/session": typeof identity_session;
+}>;
+
+/**
+ * A utility for referencing Convex functions in your app's public API.
+ *
+ * Usage:
+ * ```js
+ * const myFunctionReference = api.myModule.myFunction;
+ * ```
+ */
+export declare const api: FilterApi<
+  typeof fullApi,
+  FunctionReference<any, "public">
+>;
+
+/**
+ * A utility for referencing Convex functions in your app's internal API.
+ *
+ * Usage:
+ * ```js
+ * const myFunctionReference = internal.myModule.myFunction;
+ * ```
+ */
+export declare const internal: FilterApi<
+  typeof fullApi,
+  FunctionReference<any, "internal">
+>;
+
+export declare const components: {};

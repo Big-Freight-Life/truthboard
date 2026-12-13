@@ -1,0 +1,263 @@
+import { claimHash } from "@truthboard/core";
+import { describe, expect, it } from "vitest";
+import { api } from "../_generated/api";
+import type { Id } from "../_generated/dataModel";
+import { buildWorld, who } from "../authz/world.test-helper";
+import { inputsHashFor, viewHashFor } from "./hashes";
+
+type World = Awaited<ReturnType<typeof buildWorld>>;
+const as = (w: World, name: string) => w.t.withIdentity(who(name));
+const outcome = (promise: Promise<unknown>) => promise.then(() => "ok", (e) => String(e.data ?? e.message));
+const rows = (w: World) => w.t.run((ctx) => ctx.db.query("receipts").collect());
+const row = (w: World, id: Id<"receipts">) => w.t.run((ctx) => ctx.db.get(id));
+
+/** A receipt the way ingestion (C2) will leave it: server-computed hashes, and optionally a trusted validation record. */
+async function makeReceipt(
+  w: World,
+  owner: Id<"users">,
+  over: { state?: "suggested" | "approved" | "rejected" | "withdrawn" | "invalidated"; claim?: string; validated?: boolean; sourceId?: Id<"sources"> } = {},
+) {
+  return w.t.run(async (ctx) => {
+    const sourceId = over.sourceId ?? (await ctx.db.insert("sources", { candidateId: owner, kind: "link", status: "ingested", createdAt: 1 }));
+    const claim = over.claim ?? "built a retrieval pipeline";
+    const excerptId = await ctx.db.insert("excerpts", { candidateId: owner, sourceId, text: "excerpt text", location: "p1", snapshotHash: `snap-${Math.random()}`, dateCandidates: [], effectiveDate: null, createdAt: 1 });
+    const excerptDoc = (await ctx.db.get(excerptId))!;
+    const inputsHash = await inputsHashFor([excerptDoc]);
+    const viewHash = await viewHashFor(claim, [excerptDoc]);
+    const receiptId = await ctx.db.insert("receipts", {
+      candidateId: owner, sourceId, excerptIds: [excerptId], version: 1, state: over.state ?? "suggested", claim, viewHash, inputsHash,
+      validation: over.validated === false ? null : { receiptId: "pending", receiptVersion: 1, claimHash: claimHash(claim), inputsHash },
+      createdAt: 1, updatedAt: 1,
+    });
+    if (over.validated !== false) await ctx.db.patch(receiptId, { validation: { receiptId, receiptVersion: 1, claimHash: claimHash(claim), inputsHash } });
+    return { receiptId, sourceId, excerptId, viewHash, inputsHash };
+  });
+}
+
+describe("every public candidate function is guarded", () => {
+  it("refuses anonymous, recruiter, operator and role-less callers with forbidden, and changes nothing", async () => {
+    const w = await buildWorld();
+    const mine = await makeReceipt(w, w.ids.candidate);
+    const before = JSON.stringify(await rows(w));
+    const ref = api.candidate.receipts;
+    for (const name of [null, "recruiter", "operator", "stranger"]) {
+      const c = name ? as(w, name) : (w.t as unknown as ReturnType<typeof as>);
+      const calls = {
+        list: () => c.query(ref.list, {}),
+        capacity: () => c.query(ref.checkApprovalCapacity, {}),
+        approve: () => c.mutation(ref.approve, { receiptId: mine.receiptId, viewHash: mine.viewHash }),
+        reject: () => c.mutation(ref.reject, { receiptId: mine.receiptId }),
+        withdraw: () => c.mutation(ref.withdraw, { receiptId: mine.receiptId }),
+        invalidate: () => c.mutation(ref.invalidate, { receiptId: mine.receiptId }),
+        revise: () => c.mutation(ref.revise, { receiptId: mine.receiptId, claim: "x", excerptIds: [mine.excerptId] }),
+        sources: () => c.query(api.candidate.sources.list, {}),
+        workDate: () => c.query(api.candidate.sources.resolveWorkDate, { candidates: [], now: 0 }),
+        excerpts: () => c.query(api.candidate.excerpts.list, {}),
+      };
+      for (const [label, call] of Object.entries(calls)) expect(await outcome(call()), `${name} ${label}`).toBe("forbidden");
+    }
+    expect(JSON.stringify(await rows(w))).toBe(before);
+  });
+});
+
+describe("cross-candidate isolation", () => {
+  it("another candidate can neither read nor change my receipts, even with my ids, and nothing changes", async () => {
+    const w = await buildWorld();
+    const mine = await makeReceipt(w, w.ids.candidate, { state: "approved" });
+    const pending = await makeReceipt(w, w.ids.candidate);
+    const before = JSON.stringify(await rows(w));
+    const intruder = as(w, "candidate2");
+    const ref = api.candidate.receipts;
+    expect((await intruder.query(ref.list, {}))).toEqual([]);
+    expect((await intruder.query(api.candidate.sources.list, {}))).toEqual([]);
+    expect((await intruder.query(api.candidate.excerpts.list, {}))).toEqual([]);
+    expect(await outcome(intruder.mutation(ref.approve, { receiptId: pending.receiptId, viewHash: pending.viewHash }))).toBe("not_found");
+    expect(await outcome(intruder.mutation(ref.reject, { receiptId: pending.receiptId }))).toBe("not_found");
+    expect(await outcome(intruder.mutation(ref.withdraw, { receiptId: mine.receiptId }))).toBe("not_found");
+    expect(await outcome(intruder.mutation(ref.invalidate, { receiptId: mine.receiptId }))).toBe("not_found");
+    expect(await outcome(intruder.mutation(ref.revise, { receiptId: pending.receiptId, claim: "stolen", excerptIds: [pending.excerptId] }))).toBe("not_found");
+    expect(JSON.stringify(await rows(w))).toBe(before);
+  });
+
+  it("a missing receipt id and another candidate's id give the same answer (no existence oracle)", async () => {
+    const w = await buildWorld();
+    const mine = await makeReceipt(w, w.ids.candidate);
+    const gone = await w.t.run(async (ctx) => {
+      const sourceId = await ctx.db.insert("sources", { candidateId: w.ids.candidate, kind: "link", status: "ingested", createdAt: 1 });
+      const id = await ctx.db.insert("receipts", { candidateId: w.ids.candidate, sourceId, excerptIds: [], version: 1, state: "suggested", claim: "c", viewHash: "v", inputsHash: "i", validation: null, createdAt: 1, updatedAt: 1 });
+      await ctx.db.delete(id);
+      return id;
+    });
+    const intruder = as(w, "candidate2");
+    expect(await outcome(intruder.mutation(api.candidate.receipts.reject, { receiptId: mine.receiptId }))).toBe(await outcome(intruder.mutation(api.candidate.receipts.reject, { receiptId: gone })));
+  });
+
+  it("revise refuses excerpts that belong to another candidate or to a different source, and changes nothing", async () => {
+    const w = await buildWorld();
+    const mine = await makeReceipt(w, w.ids.candidate);
+    const theirs = await makeReceipt(w, w.ids.otherCandidate);
+    const otherSourceMine = await makeReceipt(w, w.ids.candidate);
+    // An excerpt owned by another candidate but filed under my receipt's own source isolates the ownership check.
+    const foreignUnderMySource = await w.t.run((ctx) =>
+      ctx.db.insert("excerpts", { candidateId: w.ids.otherCandidate, sourceId: mine.sourceId, text: "x", location: "p", snapshotHash: "foreign", dateCandidates: [], effectiveDate: null, createdAt: 1 }),
+    );
+    const before = JSON.stringify(await rows(w));
+    const c = as(w, "candidate");
+    for (const excerptId of [theirs.excerptId, otherSourceMine.excerptId, foreignUnderMySource]) {
+      expect(await outcome(c.mutation(api.candidate.receipts.revise, { receiptId: mine.receiptId, claim: "new claim", excerptIds: [excerptId] }))).toBe("not_found");
+    }
+    expect(JSON.stringify(await rows(w))).toBe(before);
+  });
+});
+
+describe("transitions", () => {
+  it("approve moves a validated suggested receipt to approved when the confirmation matches the current view", async () => {
+    const w = await buildWorld();
+    const r = await makeReceipt(w, w.ids.candidate);
+    await as(w, "candidate").mutation(api.candidate.receipts.approve, { receiptId: r.receiptId, viewHash: r.viewHash });
+    expect((await row(w, r.receiptId))?.state).toBe("approved");
+  });
+
+  it("approve is refused for a wrong view hash, and without a trusted validation, leaving the receipt suggested", async () => {
+    const w = await buildWorld();
+    const wrong = await makeReceipt(w, w.ids.candidate);
+    const unvalidated = await makeReceipt(w, w.ids.candidate, { validated: false });
+    const c = as(w, "candidate");
+    expect(await outcome(c.mutation(api.candidate.receipts.approve, { receiptId: wrong.receiptId, viewHash: "not-the-view-hash" }))).not.toBe("ok");
+    expect(await outcome(c.mutation(api.candidate.receipts.approve, { receiptId: unvalidated.receiptId, viewHash: unvalidated.viewHash }))).not.toBe("ok");
+    expect((await row(w, wrong.receiptId))?.state).toBe("suggested");
+    expect((await row(w, unvalidated.receiptId))?.state).toBe("suggested");
+  });
+
+  it("reject, withdraw and invalidate move the receipt to the matching state", async () => {
+    const w = await buildWorld();
+    const c = as(w, "candidate");
+    const rejected = await makeReceipt(w, w.ids.candidate);
+    await c.mutation(api.candidate.receipts.reject, { receiptId: rejected.receiptId });
+    expect((await row(w, rejected.receiptId))?.state).toBe("rejected");
+    const withdrawn = await makeReceipt(w, w.ids.candidate, { state: "approved" });
+    await c.mutation(api.candidate.receipts.withdraw, { receiptId: withdrawn.receiptId });
+    expect((await row(w, withdrawn.receiptId))?.state).toBe("withdrawn");
+    const invalidated = await makeReceipt(w, w.ids.candidate, { state: "approved" });
+    await c.mutation(api.candidate.receipts.invalidate, { receiptId: invalidated.receiptId });
+    expect((await row(w, invalidated.receiptId))?.state).toBe("invalidated");
+  });
+
+  it("illegal transitions are refused and leave the row unchanged", async () => {
+    const w = await buildWorld();
+    const c = as(w, "candidate");
+    const suggested = await makeReceipt(w, w.ids.candidate);
+    const approved = await makeReceipt(w, w.ids.candidate, { state: "approved" });
+    const rejectedAlready = await makeReceipt(w, w.ids.candidate, { state: "rejected" });
+    expect(await outcome(c.mutation(api.candidate.receipts.withdraw, { receiptId: suggested.receiptId }))).not.toBe("ok");
+    expect(await outcome(c.mutation(api.candidate.receipts.reject, { receiptId: approved.receiptId }))).not.toBe("ok");
+    expect(await outcome(c.mutation(api.candidate.receipts.approve, { receiptId: rejectedAlready.receiptId, viewHash: rejectedAlready.viewHash }))).not.toBe("ok");
+    expect((await row(w, suggested.receiptId))?.state).toBe("suggested");
+    expect((await row(w, approved.receiptId))?.state).toBe("approved");
+    expect((await row(w, rejectedAlready.receiptId))?.state).toBe("rejected");
+  });
+
+  it("works while the candidate is hidden, blocked by a company, ineligible and every company is suspended", async () => {
+    const w = await buildWorld();
+    await w.t.run(async (ctx) => {
+      const s = (await ctx.db.query("candidateSettings").collect()).find((x) => x.userId === w.ids.candidate)!;
+      await ctx.db.patch(s._id, { visible: false });
+      await ctx.db.insert("blocks", { candidateId: w.ids.candidate, companyId: w.ids.company });
+      await ctx.db.patch(w.ids.company, { status: "suspended" });
+      const e = (await ctx.db.query("eligibilityDecisions").collect()).find((x) => x.candidateId === w.ids.candidate)!;
+      await ctx.db.patch(e._id, { outcome: "deny" });
+    });
+    const r = await makeReceipt(w, w.ids.candidate);
+    const c = as(w, "candidate");
+    expect((await c.query(api.candidate.receipts.list, {})).length).toBe(1);
+    await c.mutation(api.candidate.receipts.approve, { receiptId: r.receiptId, viewHash: r.viewHash });
+    await c.mutation(api.candidate.receipts.withdraw, { receiptId: r.receiptId });
+    expect((await row(w, r.receiptId))?.state).toBe("withdrawn");
+  });
+});
+
+describe("revise", () => {
+  it("creates a new version, clears approval, validation and assessment, and recomputes both hashes on the server", async () => {
+    const w = await buildWorld();
+    const r = await makeReceipt(w, w.ids.candidate, { state: "approved" });
+    await w.t.run((ctx) => ctx.db.patch(r.receiptId, { assessment: { score: 3 } }));
+    await as(w, "candidate").mutation(api.candidate.receipts.revise, { receiptId: r.receiptId, claim: "a different claim", excerptIds: [r.excerptId] });
+    const after = (await row(w, r.receiptId))!;
+    expect(after).toMatchObject({ version: 2, state: "suggested", validation: null, claim: "a different claim" });
+    expect(after.assessment).toBeUndefined();
+    const excerpt = (await w.t.run((ctx) => ctx.db.get(r.excerptId)))!;
+    expect(after.viewHash).toBe(await viewHashFor("a different claim", [excerpt]));
+    expect(after.viewHash).not.toBe(r.viewHash);
+    expect(after.inputsHash).toBe(await inputsHashFor([excerpt]));
+  });
+
+  it("does not let the browser choose the hashes: extra hash arguments are rejected", async () => {
+    const w = await buildWorld();
+    const r = await makeReceipt(w, w.ids.candidate);
+    const call = (as(w, "candidate") as any).mutation(api.candidate.receipts.revise, { receiptId: r.receiptId, claim: "c", excerptIds: [r.excerptId], viewHash: "forged", inputsHash: "forged" });
+    expect(await outcome(call)).not.toBe("ok");
+    expect((await row(w, r.receiptId))?.version).toBe(1);
+  });
+
+  it("a revised receipt cannot be approved with the old view hash", async () => {
+    const w = await buildWorld();
+    const r = await makeReceipt(w, w.ids.candidate);
+    const c = as(w, "candidate");
+    await c.mutation(api.candidate.receipts.revise, { receiptId: r.receiptId, claim: "edited", excerptIds: [r.excerptId] });
+    expect(await outcome(c.mutation(api.candidate.receipts.approve, { receiptId: r.receiptId, viewHash: r.viewHash }))).not.toBe("ok");
+  });
+});
+
+describe("the twelve-receipt cap", () => {
+  async function twelveApproved(w: World) {
+    const ids: Id<"receipts">[] = [];
+    for (let i = 0; i < 12; i += 1) ids.push((await makeReceipt(w, w.ids.candidate, { state: "approved", claim: `claim ${i}` })).receiptId);
+    return ids;
+  }
+
+  it("refuses the 13th approval with cap_reached and leaves it suggested", async () => {
+    const w = await buildWorld();
+    await twelveApproved(w);
+    const thirteenth = await makeReceipt(w, w.ids.candidate);
+    expect(await outcome(as(w, "candidate").mutation(api.candidate.receipts.approve, { receiptId: thirteenth.receiptId, viewHash: thirteenth.viewHash }))).toBe("cap_reached");
+    expect((await row(w, thirteenth.receiptId))?.state).toBe("suggested");
+    expect(await as(w, "candidate").query(api.candidate.receipts.checkApprovalCapacity, {})).toMatchObject({ ok: false, reason: "cap_reached" });
+  });
+
+  it("allows the 12th approval", async () => {
+    const w = await buildWorld();
+    for (let i = 0; i < 11; i += 1) await makeReceipt(w, w.ids.candidate, { state: "approved", claim: `claim ${i}` });
+    const twelfth = await makeReceipt(w, w.ids.candidate);
+    expect(await outcome(as(w, "candidate").mutation(api.candidate.receipts.approve, { receiptId: twelfth.receiptId, viewHash: twelfth.viewHash }))).toBe("ok");
+    expect((await row(w, twelfth.receiptId))?.state).toBe("approved");
+  });
+
+  it("withdrawn, invalidated, rejected and suggested receipts do not count toward the cap", async () => {
+    const w = await buildWorld();
+    for (let i = 0; i < 11; i += 1) await makeReceipt(w, w.ids.candidate, { state: "approved", claim: `claim ${i}` });
+    for (const state of ["withdrawn", "invalidated", "rejected", "suggested"] as const) await makeReceipt(w, w.ids.candidate, { state, claim: state });
+    const twelfth = await makeReceipt(w, w.ids.candidate);
+    expect(await as(w, "candidate").query(api.candidate.receipts.checkApprovalCapacity, {})).toMatchObject({ ok: true });
+    expect(await outcome(as(w, "candidate").mutation(api.candidate.receipts.approve, { receiptId: twelfth.receiptId, viewHash: twelfth.viewHash }))).toBe("ok");
+    expect((await row(w, twelfth.receiptId))?.state).toBe("approved");
+  });
+
+  it("withdrawing one approved receipt frees a slot for another approval", async () => {
+    const w = await buildWorld();
+    const approved = await twelveApproved(w);
+    const waiting = await makeReceipt(w, w.ids.candidate);
+    const c = as(w, "candidate");
+    await c.mutation(api.candidate.receipts.withdraw, { receiptId: approved[0]! });
+    expect(await outcome(c.mutation(api.candidate.receipts.approve, { receiptId: waiting.receiptId, viewHash: waiting.viewHash }))).toBe("ok");
+    expect((await row(w, waiting.receiptId))?.state).toBe("approved");
+  });
+
+  it("another candidate's approved receipts do not count against mine", async () => {
+    const w = await buildWorld();
+    for (let i = 0; i < 12; i += 1) await makeReceipt(w, w.ids.otherCandidate, { state: "approved", claim: `theirs ${i}` });
+    const mine = await makeReceipt(w, w.ids.candidate);
+    expect(await as(w, "candidate").query(api.candidate.receipts.checkApprovalCapacity, {})).toMatchObject({ ok: true });
+    expect(await outcome(as(w, "candidate").mutation(api.candidate.receipts.approve, { receiptId: mine.receiptId, viewHash: mine.viewHash }))).toBe("ok");
+    expect((await row(w, mine.receiptId))?.state).toBe("approved");
+  });
+});

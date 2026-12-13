@@ -1,0 +1,263 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { convexFiles, findBadModuleNames, findViolations } from '../import-boundary.mjs';
+
+const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+
+test('the current backend code respects the protected-table boundary', async () => {
+  const files = await convexFiles(path.join(repo, 'convex'));
+  const sources = await Promise.all(files.map(async (file) => ({ file: path.relative(repo, file), text: await readFile(file, 'utf8') })));
+  assert.ok(sources.length > 3, 'scan must actually find backend files');
+  assert.deepEqual(findViolations(sources), []);
+});
+
+test('reading a protected table outside convex/authz is rejected', () => {
+  const bad = [{ file: 'convex/jobs/list.ts', text: 'export const f = query(async (ctx) => ctx.db.query("memberships").collect());' }];
+  assert.ok(findViolations(bad).length >= 1);
+});
+
+test('direct id reads and writes outside authz and identity are rejected', () => {
+  for (const call of ['ctx.db.get(id)', 'ctx.db.patch(id, {})', 'ctx.db.replace(id, {})', 'ctx.db.delete(id)']) {
+    assert.ok(findViolations([{ file: 'convex/feature/x.ts', text: call }]).length >= 1, call);
+  }
+});
+
+test('log tables are touched only by authz/logs.ts, and logs.ts never updates or deletes', () => {
+  assert.ok(findViolations([{ file: 'convex/authz/data.ts', text: 'ctx.db.query("auditLog")' }]).length >= 1);
+  assert.ok(findViolations([{ file: 'convex/authz/logs.ts', text: 'await ctx.db.patch(row._id, {})' }]).length >= 1);
+  assert.equal(findViolations([{ file: 'convex/authz/logs.ts', text: 'await ctx.db.insert("auditLog", {})' }]).length, 0);
+});
+
+test('tests, generated code and the schema are exempt', () => {
+  for (const file of ['convex/x/a.test.ts', 'convex/_generated/api.d.ts', 'convex/schema.ts', 'convex/test.setup.ts']) {
+    assert.deepEqual(findViolations([{ file, text: 'ctx.db.query("memberships"); ctx.db.get(id)' }]), [], file);
+  }
+});
+
+test('aliasing or destructuring the database handle outside authz is rejected', () => {
+  for (const text of [
+    'const d = ctx.db; d.query("memberships")',
+    'const { db } = ctx; db.query(tableName)',
+    'const read = ctx.db.query.bind(ctx.db)',
+    'ctx.db.normalizeId(name)',
+    'ctx.db.query(`${prefix}ships`)',
+    'const t = "mem" + "berships"; ctx.db.query(t)',
+  ]) {
+    assert.equal(findViolations([{ file: 'convex/feature/x.ts', text }]).length >= 1, true, text);
+  }
+});
+
+test('a direct literal read or insert of a non-protected table stays allowed outside authz', () => {
+  for (const text of ['ctx.db.query("users").collect()', 'ctx.db.insert("users", { role: "candidate" })', 'await ctx.db.query(`users`).first()']) {
+    assert.deepEqual(findViolations([{ file: 'convex/feature/x.ts', text }]), [], text);
+  }
+});
+
+test('v.id validators naming protected tables stay allowed outside authz', () => {
+  assert.deepEqual(findViolations([{ file: 'convex/feature/x.ts', text: 'const args = { jobId: v.id("jobs"), company: v.id("companies") };' }]), []);
+});
+
+test('concatenated, asserted, parenthesized or conditional table expressions are rejected', () => {
+  for (const text of [
+    'ctx.db.query("candidate" + "Settings")',
+    'ctx.db.query("users" as any)',
+    'ctx.db.query(<any>"users")',
+    'ctx.db.query(("users"))',
+    'ctx.db.query(flag ? "users" : "blocks")',
+    'ctx.db.query(String("users"))',
+    'ctx["db"].query("users")',
+  ]) {
+    assert.ok(findViolations([{ file: 'convex/feature/x.ts', text }]).length >= 1, text);
+  }
+});
+
+test('a test file that imports a Convex function builder under any alias is not exempt', () => {
+  const aliased = 'import { query as q } from "../_generated/server";\nexport const leak = q({ handler: (ctx) => ctx.db.query("memberships").collect() });';
+  assert.ok(findViolations([{ file: 'convex/feature/sneaky.test.ts', text: aliased }]).length >= 1);
+  const viaConvexServer = 'import { internalMutation as m } from "convex/server";\nexport const x = m({});\nctx.db.get(id);';
+  assert.ok(findViolations([{ file: 'convex/feature/sneaky.test-helper.ts', text: viaConvexServer }]).length >= 1);
+});
+
+test('a genuine test file that uses no builders stays exempt', () => {
+  const text = 'import { convexTest } from "convex-test";\nawait t.run((ctx) => ctx.db.query("memberships").collect());';
+  assert.deepEqual(findViolations([{ file: 'convex/feature/real.test.ts', text }]), []);
+});
+
+test('a file named *.test.ts that defines Convex functions is not exempt', () => {
+  const sneaky = 'export const leak = query({ handler: (ctx) => ctx.db.query("memberships").collect() });';
+  assert.equal(findViolations([{ file: 'convex/feature/sneaky.test.ts', text: sneaky }]).length >= 1, true);
+  assert.equal(findViolations([{ file: 'convex/feature/sneaky.test-helper.ts', text: sneaky }]).length >= 1, true);
+});
+
+test('a test file that reaches the Convex server module in any runtime form is not exempt', () => {
+  const body = 'ctx.db.query("memberships");';
+  const forms = {
+    namespace: 'import * as server from "../_generated/server";\nexport const q = server.query({});\n',
+    reexport: 'export { query as q } from "../_generated/server";\n',
+    reexportAll: 'export * from "convex/server";\n',
+    dynamic: 'const server = await import("../_generated/server");\n',
+    require: 'const server = require("../_generated/server");\n',
+    sameDirectory: 'import { mutation } from "./_generated/server";\n',
+    deepRelative: 'import { action } from "../../convex/_generated/server";\n',
+    sideEffect: 'import "../_generated/server";\n',
+  };
+  for (const [name, head] of Object.entries(forms)) {
+    assert.ok(findViolations([{ file: 'convex/feature/sneaky.test.ts', text: head + body }]).length >= 1, name);
+  }
+});
+
+test('a purely type-only import of the server module does not remove the test exemption', () => {
+  for (const head of [
+    'import type { MutationCtx } from "../_generated/server";\n',
+    'import { type MutationCtx, type QueryCtx } from "../_generated/server";\n',
+  ]) {
+    assert.deepEqual(findViolations([{ file: 'convex/feature/real.test.ts', text: head + 'ctx.db.query("memberships");' }]), [], head);
+  }
+});
+
+// Candidate domain: convex/candidate may touch only its own tables, and every public function must authorize.
+const guarded = 'export const approve = mutation({ args: {}, handler: async (ctx) => { const { candidateId } = await requireCandidate(ctx); return ctx.db.query("receipts").collect(); } });';
+
+test('the candidate domain may read and write its own tables and users', () => {
+  for (const text of [guarded, guarded.replace('"receipts"', '"sources"'), guarded.replace('"receipts"', '"excerpts"'), guarded.replace('"receipts"', '"users"')]) {
+    assert.deepEqual(findViolations([{ file: 'convex/candidate/receipts.ts', text }]), [], text);
+  }
+});
+
+test('the candidate domain may not name protected or other-domain tables', () => {
+  for (const table of ['memberships', 'companies', 'revealGrants', 'auditLog', 'candidateSettings', 'jobs']) {
+    assert.ok(findViolations([{ file: 'convex/candidate/receipts.ts', text: guarded.replace('"receipts"', `"${table}"`) }]).length >= 1, table);
+  }
+});
+
+test('the candidate domain may use v.id only for its own tables and users', () => {
+  const withId = (table) => `const args = { id: v.id("${table}") };`;
+  for (const table of ['receipts', 'sources', 'excerpts', 'users']) assert.deepEqual(findViolations([{ file: 'convex/candidate/x.ts', text: withId(table) }]), [], table);
+  for (const table of ['companies', 'jobs', 'memberships', 'revealGrants']) assert.ok(findViolations([{ file: 'convex/candidate/x.ts', text: withId(table) }]).length >= 1, table);
+});
+
+test('candidate-owned tables are off limits outside convex/candidate and convex/authz', () => {
+  for (const file of ['convex/jobs/list.ts', 'convex/recruiter/read.ts', 'convex/operator/x.ts']) {
+    for (const table of ['receipts', 'sources', 'excerpts']) {
+      assert.ok(findViolations([{ file, text: `ctx.db.query("${table}").collect()` }]).length >= 1, `${file} ${table}`);
+    }
+  }
+  assert.deepEqual(findViolations([{ file: 'convex/authz/data.ts', text: 'ctx.db.query("receipts").collect()' }]), []);
+  assert.deepEqual(findViolations([{ file: 'convex/feature/x.ts', text: 'const args = { id: v.id("receipts") };' }]), []);
+});
+
+test('every public function in the candidate domain must call requireCandidate', () => {
+  const unguarded = 'export const leak = query({ args: {}, handler: async (ctx) => ctx.db.query("receipts").collect() });';
+  assert.ok(findViolations([{ file: 'convex/candidate/receipts.ts', text: unguarded }]).length >= 1);
+  for (const builder of ['query', 'mutation', 'action']) {
+    assert.ok(findViolations([{ file: 'convex/candidate/a.ts', text: unguarded.replace('query(', `${builder}(`) }]).length >= 1, builder);
+  }
+  // a guard that only appears in a comment or a string does not count
+  assert.ok(findViolations([{ file: 'convex/candidate/a.ts', text: 'export const x = query({ handler: async (ctx) => { /* requireCandidate(ctx) */ const s = "requireCandidate(ctx)"; return 1; } });' }]).length >= 1);
+  // internal functions are server-only and exempt
+  assert.deepEqual(findViolations([{ file: 'convex/candidate/a.ts', text: 'export const sweep = internalMutation({ handler: async (ctx) => ctx.db.query("receipts").collect() });' }]), []);
+});
+
+test('an unguarded public builder is rejected however it is exported, aliased or declared', () => {
+  const body = '({ args: {}, handler: async (ctx) => ctx.db.query("receipts").collect() })';
+  const forms = {
+    exportAlias: `import { query } from "../_generated/server";\nconst unguarded = query${body};\nexport { unguarded as leak };`,
+    exportDefault: `import { mutation } from "../_generated/server";\nexport default mutation${body};`,
+    aliasedImport: `import { query as q } from "../_generated/server";\nexport const leak = q${body};`,
+    aliasedMutation: `import { mutation as m } from "convex/server";\nconst leak = m${body};\nexport { leak };`,
+    namespace: `import * as server from "../_generated/server";\nexport const leak = server.query${body};`,
+    notExported: `import { action } from "../_generated/server";\nconst hidden = action${body};\nexport const other = hidden;`,
+    reassigned: `import { query } from "../_generated/server";\nlet leak;\nleak = query${body};\nexport { leak };`,
+  };
+  for (const [name, text] of Object.entries(forms)) {
+    assert.ok(findViolations([{ file: 'convex/candidate/a.ts', text }]).some((v) => v.rule.includes('requireCandidate')), name);
+  }
+});
+
+test('the same forms pass when the builder really calls requireCandidate', () => {
+  const guardedBody = '({ args: {}, handler: async (ctx) => { await requireCandidate(ctx); return 1; } })';
+  for (const text of [
+    `import { query as q } from "../_generated/server";\nexport const ok = q${guardedBody};`,
+    `import { mutation } from "../_generated/server";\nconst fn = mutation${guardedBody};\nexport { fn as ok };`,
+    `import * as server from "../_generated/server";\nexport const ok = server.query${guardedBody};`,
+    `import { mutation } from "../_generated/server";\nexport default mutation${guardedBody};`,
+  ]) assert.deepEqual(findViolations([{ file: 'convex/candidate/a.ts', text }]), [], text);
+});
+
+test('only convex/candidate/validation.ts may write a non-null receipt validation record', () => {
+  const forge = 'await ctx.db.patch(id, { validation: { receiptId: "x", receiptVersion: 1, claimHash: "h", inputsHash: "i" } });';
+  const insert = 'await ctx.db.insert("receipts", { claim: "c", validation: recordFromElsewhere });';
+  const shorthand = 'const validation = makeIt(); await ctx.db.patch(id, { validation });';
+  for (const text of [forge, insert, shorthand]) {
+    assert.ok(findViolations([{ file: 'convex/candidate/receipts.ts', text }]).some((v) => v.rule.includes('validation')), text);
+    assert.deepEqual(findViolations([{ file: 'convex/candidate/validation.ts', text }]).filter((v) => v.rule.includes('validation')), [], text);
+  }
+  // clearing it is always fine, and type annotations that merely mention the field are not writes
+  assert.deepEqual(findViolations([{ file: 'convex/candidate/receipts.ts', text: 'await ctx.db.patch(id, { validation: null });' }]), []);
+  assert.deepEqual(findViolations([{ file: 'convex/candidate/receipts.ts', text: 'type Row = { validation: string | null }; const v = row.validation;' }]), []);
+  // forwarding an existing record read from a row is a copy, not a new record
+  assert.deepEqual(findViolations([{ file: 'convex/candidate/receipts.ts', text: 'return { id: row._id, validation: row.validation };' }]), []);
+  // but a computed or constructed record is not
+  assert.ok(findViolations([{ file: 'convex/candidate/receipts.ts', text: 'return { id: row._id, validation: makeValidation(row) };' }]).length >= 1);
+});
+
+test('deployed Convex module paths use only letters, digits and underscores (Convex rejects anything else)', async () => {
+  const files = await convexFiles(path.join(repo, 'convex'));
+  assert.deepEqual(findBadModuleNames(files.map((file) => path.relative(repo, file))), []);
+});
+
+test('the module-name check rejects hyphens and other characters in deployed paths, and ignores test files and generated code', () => {
+  for (const bad of ['convex/candidate/ingest-logic.ts', 'convex/candidate/source limits.ts', 'convex/my-domain/a.ts', 'convex/candidate/ingest$.ts']) {
+    assert.equal(findBadModuleNames([bad]).length, 1, bad);
+  }
+  for (const ok of ['convex/candidate/ingestLogic.ts', 'convex/candidate/ingest_logic.ts', 'convex/authz/world.test-helper.ts', 'convex/candidate/ingest.test.ts', 'convex/_generated/api.d.ts', 'convex/auth.config.ts', 'convex/convex.config.ts']) {
+    assert.deepEqual(findBadModuleNames([ok]), [], ok);
+  }
+});
+
+test('the module-name check does not depend on the path prefix and ignores directories outside convex', () => {
+  assert.equal(findBadModuleNames(['/Users/someone/my-repo/convex/candidate/ingest-logic.ts']).length, 1);
+  assert.equal(findBadModuleNames(['/Users/someone/my-repo/convex/my-domain/a.ts']).length, 1);
+  assert.deepEqual(findBadModuleNames(['/Users/some-one/my-repo/convex/candidate/ingestLogic.ts']), []);
+  assert.equal(findBadModuleNames(['candidate/ingest-logic.ts']).length, 1);
+  assert.deepEqual(findBadModuleNames(['candidate/ingestLogic.ts']), []);
+});
+
+test('file storage is reachable only from convex/candidate and convex/authz', () => {
+  for (const call of ['ctx.storage.store(blob)', 'ctx.storage.delete(id)', 'ctx.storage.get(id)', 'ctx.storage.generateUploadUrl()', 'const s = ctx.storage; s.delete(id)', 'ctx["storage"].delete(id)']) {
+    assert.ok(findViolations([{ file: 'convex/jobs/files.ts', text: call }]).some((v) => v.rule.includes('storage')), call);
+  }
+  for (const file of ['convex/candidate/uploads.ts', 'convex/authz/data.ts']) {
+    assert.deepEqual(findViolations([{ file, text: 'await ctx.storage.store(blob); await ctx.storage.delete(id); await ctx.storage.get(id); await ctx.storage.generateUploadUrl();' }]).filter((v) => v.rule.includes('storage')), [], file);
+  }
+});
+
+test('no storage url is issued anywhere until the authorized serving path exists', () => {
+  for (const file of ['convex/candidate/uploads.ts', 'convex/authz/data.ts', 'convex/jobs/files.ts']) {
+    for (const call of ['ctx.storage.getUrl(id)', 'const url = await ctx.storage.getUrl(storageId)', 'const s = ctx.storage; s.getUrl(id)']) {
+      assert.ok(findViolations([{ file, text: call }]).some((v) => v.rule.includes('url')), `${file} ${call}`);
+    }
+  }
+});
+
+test('storage rules do not fire on unrelated properties named like storage or in test files', () => {
+  assert.deepEqual(findViolations([{ file: 'convex/jobs/x.ts', text: 'const storageLimit = 5; const o = { storageClass: "a" }; ctx.db.query("users")' }]), []);
+  assert.deepEqual(findViolations([{ file: 'convex/candidate/uploads.test.ts', text: 't.run((ctx) => ctx.storage.getUrl(id))' }]), []);
+});
+
+test('the candidate domain may validate a storage id, and nothing else system-level', () => {
+  assert.deepEqual(findViolations([{ file: 'convex/candidate/x.ts', text: 'const a = { id: v.id("_storage") }' }]), []);
+  assert.ok(findViolations([{ file: 'convex/candidate/x.ts', text: 'const a = { id: v.id("_scheduled_functions") }' }]).length > 0);
+});
+
+test('only the storage metadata read of the system tables is allowed, and only in the candidate domain', () => {
+  const ok = 'const m = await ctx.db.system.get("_storage", id)';
+  assert.deepEqual(findViolations([{ file: 'convex/candidate/x.ts', text: ok }]), []);
+  assert.ok(findViolations([{ file: 'convex/jobs/x.ts', text: ok }]).length > 0);
+  for (const bad of ['ctx.db.system.get("_scheduled_functions", id)', 'ctx.db.system.get(table, id)', 'ctx.db.system.query("_storage").collect()', 'const s = ctx.db.system; s.get("_storage", id)']) {
+    assert.ok(findViolations([{ file: 'convex/candidate/x.ts', text: bad }]).length > 0, bad);
+  }
+});

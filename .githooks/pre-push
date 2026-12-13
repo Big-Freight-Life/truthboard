@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# Git pre-push guard: refuses any push whose remote target is main (cloud agent environments enable it with
+# `git config core.hooksPath .githooks` in the setup script). People merge with scripts/merge.sh, which merges on GitHub
+# and doesn't push to main.
+while read -r _local_ref _local_sha remote_ref _remote_sha; do
+  if [ "$remote_ref" = "refs/heads/main" ]; then
+    echo "pre-push: pushing to main is blocked. Push a claude/ branch and open a pull request." >&2
+    exit 1
+  fi
+done
+exit 0

@@ -1,0 +1,6 @@
+# Draft for counsel and the owner. Placeholders in [brackets]; not yet in effect (RFC 9116).
+Contact: mailto:hello@bfl.design
+Expires: [YYYY-MM-DDT00:00:00Z, no more than a year ahead]
+Policy: [https://Domain/#/security]
+Preferred-Languages: en
+Canonical: [https://Domain/.well-known/security.txt]

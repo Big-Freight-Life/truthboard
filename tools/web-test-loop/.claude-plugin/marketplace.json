@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-marketplace.json",
+  "name": "web-test-loop",
+  "description": "Marketplace for the web-test-loop plugin: a fast test/screenshot loop for Next.js projects.",
+  "owner": { "name": "Big Freight Life LLC" },
+  "plugins": [
+    {
+      "name": "web-test-loop",
+      "source": ".",
+      "description": "Fast test and on-screen verification loop for Next.js projects — one warm dev server, focused Playwright specs, related unit tests, light/dark desktop/phone screenshots."
+    }
+  ]
+}

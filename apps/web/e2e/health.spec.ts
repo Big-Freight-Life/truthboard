@@ -1,0 +1,43 @@
+import { expect, test } from '@playwright/test';
+
+test('health route is minimal and returns security headers', async ({ page, request }) => {
+  const home = await page.goto('/');
+  expect(home?.status()).toBe(200);
+  const pageHeaders = home?.headers() ?? {};
+  expect(pageHeaders['permissions-policy']).toBe('camera=(), microphone=(), geolocation=()');
+  expect(pageHeaders['referrer-policy']).toBe('strict-origin-when-cross-origin');
+  expect(pageHeaders['x-content-type-options']).toBe('nosniff');
+  expect(pageHeaders['x-dns-prefetch-control']).toBe('off');
+  expect(pageHeaders['x-frame-options']).toBe('DENY');
+  await expect(page.getByRole('heading', { name: 'Read the work first. Meet the person second.' })).toBeVisible();
+  const pageCsp = home?.headers()['content-security-policy'] ?? '';
+  const nonce = pageCsp.match(/'nonce-([^']+)'/)?.[1];
+  expect(nonce).toBeTruthy();
+  expect(pageCsp).toContain("default-src 'self'");
+  expect(pageCsp).toContain("frame-ancestors 'none'");
+  expect(pageCsp).toContain("object-src 'none'");
+  expect(pageCsp).toContain("base-uri 'self'");
+  expect(pageCsp).toContain("form-action 'self'");
+  expect(pageCsp).toContain("img-src 'self' blob: data:");
+  expect(pageCsp).toContain("font-src 'self'");
+  expect(pageCsp).toContain("connect-src 'self' ws: wss:");
+  expect(pageCsp).toContain("style-src 'self' 'unsafe-inline'");
+  expect(pageCsp).not.toMatch(/script-src[^;]*'unsafe-inline'/);
+  expect(await page.locator('script').evaluateAll((scripts, expected) => scripts.some((script) => (script as HTMLScriptElement).nonce === expected), nonce)).toBe(true);
+  const secondPage = await request.get('/');
+  const secondNonce = secondPage.headers()['content-security-policy']?.match(/'nonce-([^']+)'/)?.[1];
+  expect(secondNonce).toBeTruthy();
+  expect(secondNonce).not.toBe(nonce);
+
+  const response = await request.get('/api/health');
+  expect(response.status()).toBe(200);
+  expect(response.headers()['content-type']).toContain('application/json');
+  expect(response.headers()['cache-control']).toContain('no-store');
+  expect(response.headers()['x-content-type-options']).toBe('nosniff');
+  expect(response.headers()['referrer-policy']).toBe('strict-origin-when-cross-origin');
+  expect(response.headers()['x-frame-options']).toBe('DENY');
+  expect(response.headers()['permissions-policy']).toBe('camera=(), microphone=(), geolocation=()');
+  expect(response.headers()['x-dns-prefetch-control']).toBe('off');
+  expect(response.headers()['content-security-policy']).toContain("default-src 'self'");
+  await expect(response.json()).resolves.toEqual({ status: 'ok' });
+});

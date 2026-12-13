@@ -1,0 +1,253 @@
+import { readdir } from 'node:fs/promises';
+import path from 'node:path';
+import ts from 'typescript';
+
+const PROTECTED = new Set(['companies', 'memberships', 'jobs', 'candidateSettings', 'blocks', 'revealGrants', 'eligibilityDecisions', 'auditLog', 'accessLog']);
+const LOGS = new Set(['auditLog', 'accessLog']);
+// Tables owned by the candidate domain (convex/candidate): reachable only from there and from convex/authz.
+const CANDIDATE_OWNED = new Set(['sources', 'excerpts', 'receipts']);
+const CANDIDATE_VALIDATOR_TABLES = new Set([...CANDIDATE_OWNED, 'users', '_storage']);
+const PUBLIC_BUILDERS = new Set(['query', 'mutation', 'action']);
+const BY_ID_METHODS = new Set(['get', 'patch', 'replace', 'delete']);
+const BUILDERS = new Set(['query', 'mutation', 'action', 'internalQuery', 'internalMutation', 'internalAction', 'httpAction']);
+// Any module string naming the Convex server module, however it is written (relative depth, convex/server).
+const SERVER_MODULE = /(?:_generated\/server|convex\/server)(?:\.[jt]s)?$/;
+const LOG_MUTATIONS = new Set(['patch', 'replace', 'delete']);
+
+const isLiteral = (node) => ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node);
+
+const parse = (file, text) => ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+
+/** An import that cannot supply a runtime builder: `import type {...}` or only `type` specifiers. */
+function isTypeOnlyImport(node) {
+  const clause = node.importClause;
+  if (!clause) return false;
+  if (clause.isTypeOnly) return true;
+  const bindings = clause.namedBindings;
+  return !clause.name && bindings !== undefined && ts.isNamedImports(bindings) && bindings.elements.length > 0 && bindings.elements.every((el) => el.isTypeOnly);
+}
+
+/**
+ * True when the file reaches the Convex server module in any runtime form: import (named, namespace, default,
+ * side effect), re-export, dynamic import, require, or any other string naming the module. Such a file may define
+ * functions, so it is production code. Purely type-only imports do not count.
+ */
+function reachesServerModule(source) {
+  let found = false;
+  const visit = (node) => {
+    if (found) return;
+    if (ts.isImportDeclaration(node) && isTypeOnlyImport(node)) return;
+    if ((ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) && SERVER_MODULE.test(node.text)) found = true;
+    else ts.forEachChild(node, visit);
+  };
+  visit(source);
+  return found;
+}
+
+/** Conservative: a bare call to a builder name counts too, even if the import is missing or odd. */
+function callsBuilder(source) {
+  let found = false;
+  const visit = (node) => {
+    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && BUILDERS.has(node.expression.text)) found = true;
+    if (!found) ts.forEachChild(node, visit);
+  };
+  visit(source);
+  return found;
+}
+
+const isTestFile = (file) => /\.test(?:-helper)?\.ts$/.test(file);
+const exempt = (file, source) =>
+  file.includes('/_generated/') ||
+  /convex\/(schema|test\.setup)\.ts$/.test(file) ||
+  (isTestFile(file) && !reachesServerModule(source) && !callsBuilder(source));
+
+/** `v.id("table")`: a validator naming a table, not a read of it. */
+function isValidatorId(node) {
+  const call = node.parent;
+  return ts.isCallExpression(call) && call.arguments[0] === node &&
+    ts.isPropertyAccessExpression(call.expression) && call.expression.name.text === 'id' &&
+    ts.isIdentifier(call.expression.expression) && call.expression.expression.text === 'v';
+}
+
+/**
+ * Rules for code under convex/, checked on the syntax tree:
+ *  - outside convex/authz, the database handle may only appear as `<x>.db.query("table")` or
+ *    `<x>.db.insert("table", ...)` with a direct string literal naming a non-protected table. Aliases,
+ *    destructuring, element access, `.get/.patch/...`, `normalizeId`, and any computed, concatenated,
+ *    asserted or templated table expression are rejected;
+ *  - protected table names appear outside convex/authz only inside `v.id(...)` validators;
+ *  - log table names appear only in convex/authz/logs.ts, which never patches, replaces or deletes.
+ */
+export function findViolations(sources) {
+  const violations = [];
+  for (const { file, text } of sources) {
+    const normalized = file.replaceAll('\\', '/');
+    const source = parse(normalized, text);
+    if (exempt(normalized, source)) continue;
+    const inAuthz = normalized.startsWith('convex/authz/');
+    const inCandidate = normalized.startsWith('convex/candidate/');
+    const isLogs = normalized === 'convex/authz/logs.ts';
+    const builderNames = inCandidate ? publicBuilderNames(source) : null;
+    const reported = new Set();
+    const report = (rule) => {
+      if (!reported.has(rule)) { reported.add(rule); violations.push({ file: normalized, rule }); }
+    };
+
+    const visit = (node) => {
+      if (isLiteral(node) && isValidatorId(node) && inCandidate && !CANDIDATE_VALIDATOR_TABLES.has(node.text)) {
+        report('candidate domain names a table it does not own in v.id');
+      }
+      if (isLiteral(node) && !isValidatorId(node)) {
+        if (!inAuthz && !inCandidate && CANDIDATE_OWNED.has(node.text)) report('candidate-owned table named outside convex/candidate and convex/authz');
+        if (!inAuthz && PROTECTED.has(node.text)) report('protected table named outside convex/authz');
+        if (!isLogs && LOGS.has(node.text)) report('log table named outside convex/authz/logs.ts');
+      }
+      // File storage: only the candidate domain and authz may touch it, and nobody may mint a URL for a stored file until
+      // the authorized serving path (grant plus per-file approval, isolated origin) exists. Both rules cover aliasing.
+      const namesStorage = (ts.isPropertyAccessExpression(node) && node.name.text === 'storage') ||
+        (ts.isElementAccessExpression(node) && isLiteral(node.argumentExpression) && node.argumentExpression.text === 'storage');
+      if (namesStorage && !inAuthz && !inCandidate) report('file storage used outside convex/candidate and convex/authz');
+      const namesGetUrl = (ts.isPropertyAccessExpression(node) && node.name.text === 'getUrl') ||
+        (ts.isElementAccessExpression(node) && isLiteral(node.argumentExpression) && node.argumentExpression.text === 'getUrl');
+      if (namesGetUrl) report('a url for a stored file is issued before the authorized serving path exists');
+      if (!inAuthz) {
+        const isDbAccess = ts.isPropertyAccessExpression(node) && node.name.text === 'db';
+        if (isDbAccess && !isCheckableRead(node) && !(inCandidate && (isByIdCall(node) || isStorageMetadataRead(node)))) {
+          report('database handle used in a form that cannot be checked outside convex/authz');
+        }
+        if (ts.isIdentifier(node) && node.text === 'db' && !(ts.isPropertyAccessExpression(node.parent) && node.parent.name === node)) {
+          report('database handle aliased or destructured outside convex/authz');
+        }
+        if (ts.isElementAccessExpression(node) && isLiteral(node.argumentExpression) && node.argumentExpression.text === 'db') {
+          report('database handle reached by element access outside convex/authz');
+        }
+      }
+      if (inCandidate && ts.isCallExpression(node) && isPublicBuilderCall(node, builderNames) && !callsRequireCandidate(node)) {
+        report('public candidate function does not call requireCandidate');
+      }
+      if (inCandidate && normalized !== CANDIDATE_VALIDATION_FILE && isNonNullValidationWrite(node)) {
+        report('receipt validation record written outside convex/candidate/validation.ts');
+      }
+      if (isLogs && ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && LOG_MUTATIONS.has(node.expression.name.text)) {
+        report('log table updated or deleted');
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(source);
+  }
+  return violations;
+}
+
+/** `<x>.db.get(id)` and the other by-id calls, allowed in the candidate domain (ids can only name owned tables, see v.id). */
+function isByIdCall(dbAccess) {
+  const method = dbAccess.parent;
+  return ts.isPropertyAccessExpression(method) && method.expression === dbAccess && BY_ID_METHODS.has(method.name.text) &&
+    ts.isCallExpression(method.parent) && method.parent.expression === method;
+}
+
+/** `<x>.db.system.get("_storage", id)`: the only system-table read the candidate domain may make (file size and hash). */
+function isStorageMetadataRead(dbAccess) {
+  const system = dbAccess.parent;
+  if (!ts.isPropertyAccessExpression(system) || system.expression !== dbAccess || system.name.text !== 'system') return false;
+  const get = system.parent;
+  if (!ts.isPropertyAccessExpression(get) || get.expression !== system || get.name.text !== 'get') return false;
+  const call = get.parent;
+  return ts.isCallExpression(call) && call.expression === get && call.arguments.length === 2 && isLiteral(call.arguments[0]) && call.arguments[0].text === '_storage';
+}
+
+const CANDIDATE_VALIDATION_FILE = 'convex/candidate/validation.ts';
+
+/**
+ * Local names that refer to a public Convex builder (query, mutation, action) in this file: the plain names, any
+ * `import { query as q }` alias, and namespace imports (`import * as server`) whose `.query(...)` is a builder.
+ * Every call is checked whether or not it is exported, so `export { x as y }` and default exports cannot hide one.
+ */
+function publicBuilderNames(source) {
+  const names = new Set(PUBLIC_BUILDERS);
+  const namespaces = new Set();
+  for (const statement of source.statements) {
+    if (!ts.isImportDeclaration(statement) || !ts.isStringLiteral(statement.moduleSpecifier) || !SERVER_MODULE.test(statement.moduleSpecifier.text)) continue;
+    const bindings = statement.importClause?.namedBindings;
+    if (bindings && ts.isNamespaceImport(bindings)) namespaces.add(bindings.name.text);
+    if (bindings && ts.isNamedImports(bindings)) {
+      for (const element of bindings.elements) if (PUBLIC_BUILDERS.has((element.propertyName ?? element.name).text)) names.add(element.name.text);
+    }
+  }
+  return { names, namespaces };
+}
+
+function isPublicBuilderCall(call, { names, namespaces }) {
+  const callee = call.expression;
+  if (ts.isIdentifier(callee)) return names.has(callee.text);
+  return ts.isPropertyAccessExpression(callee) && ts.isIdentifier(callee.expression) && namespaces.has(callee.expression.text) && PUBLIC_BUILDERS.has(callee.name.text);
+}
+
+/** `validation: <anything but null>` or a shorthand `validation` in an object literal: a write of the trust record. */
+function isNonNullValidationWrite(node) {
+  if (ts.isShorthandPropertyAssignment(node)) return node.name.text === 'validation';
+  if (!ts.isPropertyAssignment(node)) return false;
+  const name = ts.isIdentifier(node.name) || ts.isStringLiteral(node.name) ? node.name.text : null;
+  if (name !== 'validation') return false;
+  // Clearing it, or forwarding an existing record read from a row (`row.validation`), creates nothing.
+  const init = node.initializer;
+  const isNull = init.kind === ts.SyntaxKind.NullKeyword;
+  const isCopyOfExisting = ts.isPropertyAccessExpression(init) && init.name.text === 'validation';
+  return !isNull && !isCopyOfExisting;
+}
+
+/** A real call to requireCandidate(...) anywhere inside the function definition; comments and strings do not count. */
+function callsRequireCandidate(root) {
+  let found = false;
+  const visit = (node) => {
+    if (found) return;
+    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === 'requireCandidate') found = true;
+    else ts.forEachChild(node, visit);
+  };
+  visit(root);
+  return found;
+}
+
+/** `<x>.db.query("t")` / `<x>.db.insert("t", ...)` where "t" is a plain literal naming a non-protected table. */
+function isCheckableRead(dbAccess) {
+  const method = dbAccess.parent;
+  if (!ts.isPropertyAccessExpression(method) || method.expression !== dbAccess) return false;
+  if (method.name.text !== 'query' && method.name.text !== 'insert') return false;
+  const call = method.parent;
+  if (!ts.isCallExpression(call) || call.expression !== method) return false;
+  const table = call.arguments[0];
+  return table !== undefined && isLiteral(table) && !PROTECTED.has(table.text);
+}
+
+export async function convexFiles(directory) {
+  const entries = await readdir(directory, { withFileTypes: true });
+  const nested = await Promise.all(entries.map(async (entry) => {
+    const full = path.join(directory, entry.name);
+    if (entry.isDirectory()) return entry.name === 'node_modules' ? [] : convexFiles(full);
+    return /\.(ts|tsx|js|mjs)$/.test(entry.name) ? [full] : [];
+  }));
+  return nested.flat();
+}
+
+const SAFE_COMPONENT = /^[A-Za-z0-9_]+$/;
+
+/**
+ * Convex rejects a push if a deployed module path contains anything but letters, digits and underscores
+ * ("Path component ... can only contain alphanumeric characters"), and `convex-test` cannot see that. A deployed module
+ * is a file with exactly one dot in its name; test files, helpers and config files have more and are not checked, and
+ * `_generated` is Convex's own.
+ */
+export function findBadModuleNames(paths) {
+  const bad = [];
+  for (const file of paths) {
+    const parts = file.replaceAll('\\', '/').split('/');
+    if (parts.includes('_generated') || parts.includes('node_modules')) continue;
+    const name = parts[parts.length - 1];
+    if (name.split('.').length !== 2) continue;
+    const stem = name.split('.')[0];
+    // Directories below the `convex` folder only: whatever sits above it (a checkout path, a home directory) is not deployed.
+    const root = parts.indexOf('convex');
+    const directories = parts.slice(root === -1 ? 0 : root + 1, -1);
+    if (!SAFE_COMPONENT.test(stem) || directories.some((dir) => !SAFE_COMPONENT.test(dir))) bad.push(file);
+  }
+  return bad;
+}

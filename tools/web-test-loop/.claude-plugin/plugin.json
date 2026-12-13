@@ -1,0 +1,11 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-plugin.json",
+  "name": "web-test-loop",
+  "version": "1.0.2",
+  "description": "Fast test and on-screen verification loop for Next.js web projects: one warm dev server reused by Playwright, focused specs and related unit tests, one-command light/dark desktop/phone screenshots, and the full suite once per batch.",
+  "author": { "name": "Big Freight Life LLC" },
+  "homepage": "https://github.com/Big-Freight-Life/web-test-loop",
+  "repository": "https://github.com/Big-Freight-Life/web-test-loop",
+  "license": "MIT",
+  "keywords": ["nextjs", "playwright", "vitest", "testing", "screenshots", "web"]
+}

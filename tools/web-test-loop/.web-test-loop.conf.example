@@ -1,0 +1,25 @@
+# .web-test-loop.conf — copy to your project's repo root.
+
+# Required: the warm server's port. Match playwright.config webServer's port, and
+# set webServer.reuseExistingServer to !process.env.CI so Playwright reuses it.
+WTL_PORT=3217
+
+# Env the test server needs (offline test keys, blank secrets for a preview mode).
+# WTL_SERVE_ENV=(
+#   STRIPE_SECRET_KEY=sk_test_offline
+#   DATABASE_URL=
+# )
+
+# Optional — shown with their defaults.
+# WTL_SERVE_CMD='npx next dev -p $WTL_PORT'
+# WTL_READY_PATH=/                         # path polled until the server answers
+# WTL_READY_TIMEOUT=180                    # seconds
+# WTL_E2E_CMD="npx playwright test"
+# WTL_UNIT_CMD="npx vitest run"
+# WTL_UNIT_RELATED_CMD="npx vitest related --run"
+# WTL_LINT_CMD="npm run -s lint"
+# WTL_TYPECHECK_CMD="npx tsc --noEmit"
+# WTL_BUILD_CMD="npm run -s build"
+# WTL_BASE_BRANCH=main
+# WTL_CLEAN_PATHS=(next-env.d.ts test-results)   # restored/removed after runs
+# WTL_LOG_DIR="/tmp/web-test-loop/<repo>-<port>"

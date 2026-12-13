@@ -1,0 +1,256 @@
+import { describe, expect, it } from "vitest";
+import { api } from "../_generated/api";
+import type { Id } from "../_generated/dataModel";
+import { authorize } from "./index";
+import { verifyChain } from "./logs";
+import { REVEAL_QUOTA_BOUNDS } from "./operatorCompanies";
+import { buildWorld, who } from "./world.test-helper";
+
+type World = Awaited<ReturnType<typeof buildWorld>>;
+const as = (w: World, name: string) => w.t.withIdentity(who(name));
+const fail = (promise: Promise<unknown>) => promise.then(() => "ok", (e) => String(e.data ?? e.message));
+const auditRows = (w: World) => w.t.run((ctx) => ctx.db.query("auditLog").withIndex("by_seq").collect());
+const newCompany = (w: World, status: "unreviewed" | "approved" | "needs-info" | "rejected" | "suspended" = "unreviewed") =>
+  w.t.run((ctx) => ctx.db.insert("companies", { name: "Fresh", website: "https://fresh.example", domainVerified: true, status, revealQuota: 3 }));
+const company = (w: World, id: Id<"companies">) => w.t.run((ctx) => ctx.db.get(id));
+
+describe("access control for every operator company function", () => {
+  it("refuses recruiters, candidates and anonymous callers without changing anything or logging", async () => {
+    const w = await buildWorld();
+    const id = await newCompany(w);
+    const attempts = (client: ReturnType<typeof as>) => [
+      client.mutation(api.authz.operatorCompanies.queue, {}),
+      client.mutation(api.authz.operatorCompanies.view, { companyId: id }),
+      client.mutation(api.authz.operatorCompanies.review, { companyId: id, outcome: "approved", reason: "x" }),
+      client.mutation(api.authz.operatorCompanies.setQuota, { companyId: id, quota: 5, reason: "x" }),
+      client.mutation(api.authz.operatorCompanies.suspend, { companyId: id, reason: "x" }),
+      client.mutation(api.authz.operatorCompanies.reinstate, { companyId: id, reason: "x" }),
+    ];
+    for (const client of [as(w, "recruiter"), as(w, "candidate"), w.t as unknown as ReturnType<typeof as>]) {
+      for (const outcome of await Promise.all(attempts(client).map(fail))) expect(outcome).toBe("forbidden");
+    }
+    expect((await company(w, id))?.status).toBe("unreviewed");
+    expect(await auditRows(w)).toEqual([]);
+  });
+});
+
+describe("queue and view (operator reads are audited)", () => {
+  it("lists company metadata only and writes one audit entry", async () => {
+    const w = await buildWorld();
+    await newCompany(w);
+    const list = await as(w, "operator").mutation(api.authz.operatorCompanies.queue, {});
+    expect(list.length).toBe(3);
+    for (const row of list) expect(Object.keys(row).sort()).toEqual(["domainVerified", "id", "name", "revealQuota", "status", "website"]);
+    const log = await auditRows(w);
+    expect(log.map((r) => r.action)).toEqual(["company.queue.read"]);
+    expect(log[0]!.actorId).toBe(w.ids.operator);
+  });
+
+  it("can filter the queue by status", async () => {
+    const w = await buildWorld();
+    await newCompany(w);
+    const list = await as(w, "operator").mutation(api.authz.operatorCompanies.queue, { status: "unreviewed" });
+    expect(list.map((r) => r.status)).toEqual(["unreviewed"]);
+  });
+
+  it("view returns company, job and membership-role metadata with no people and no candidate data", async () => {
+    const w = await buildWorld();
+    await w.t.run((ctx) => ctx.db.insert("memberships", { companyId: w.ids.company, userId: w.ids.outsider, role: "admin", status: "removed" }));
+    const view = await as(w, "operator").mutation(api.authz.operatorCompanies.view, { companyId: w.ids.company });
+    expect(view.company).toMatchObject({ id: w.ids.company, name: "Acme", status: "approved" });
+    expect(view.jobs).toEqual([{ id: w.ids.job, status: "published" }]);
+    expect(view.memberships).toEqual({ active: { admin: 0, recruiter: 1, viewer: 1 }, removed: 1 });
+    const text = JSON.stringify(view);
+    for (const secret of [w.ids.recruiter, w.ids.viewer, w.ids.candidate, "tokenIdentifier", "issuer.test"]) expect(text).not.toContain(secret);
+    expect((await auditRows(w)).map((r) => r.action)).toEqual(["company.view"]);
+  });
+
+  it("view of a missing company is refused and logs nothing", async () => {
+    const w = await buildWorld();
+    const gone = await w.t.run(async (ctx) => {
+      const id = await ctx.db.insert("companies", { name: "x", website: "x", domainVerified: false, status: "unreviewed", revealQuota: 0 });
+      await ctx.db.delete(id);
+      return id;
+    });
+    expect(await fail(as(w, "operator").mutation(api.authz.operatorCompanies.view, { companyId: gone }))).toBe("forbidden");
+    expect(await auditRows(w)).toEqual([]);
+  });
+});
+
+describe("review", () => {
+  for (const [from, outcome] of [["unreviewed", "approved"], ["unreviewed", "rejected"], ["unreviewed", "needs-info"], ["needs-info", "approved"], ["needs-info", "rejected"]] as const) {
+    it(`moves ${from} to ${outcome} and audits who, what and why`, async () => {
+      const w = await buildWorld();
+      const id = await newCompany(w, from);
+      expect(await fail(as(w, "operator").mutation(api.authz.operatorCompanies.review, { companyId: id, outcome, reason: "  checked registry  " }))).toBe("ok");
+      expect((await company(w, id))?.status).toBe(outcome);
+      const log = await auditRows(w);
+      expect(log).toHaveLength(1);
+      expect(log[0]).toMatchObject({ actorId: w.ids.operator, action: `company.review.${outcome}`, targetKind: "company", targetId: id, reason: "checked registry" });
+      expect(await w.t.run((ctx) => verifyChain(ctx, "auditLog"))).toEqual({ ok: true, length: 1 });
+    });
+  }
+
+  for (const from of ["approved", "rejected", "suspended"] as const) {
+    it(`refuses to review a ${from} company, with no change and no audit entry`, async () => {
+      const w = await buildWorld();
+      const id = await newCompany(w, from);
+      expect(await fail(as(w, "operator").mutation(api.authz.operatorCompanies.review, { companyId: id, outcome: "approved", reason: "x" }))).toBe("invalid_transition");
+      expect((await company(w, id))?.status).toBe(from);
+      expect(await auditRows(w)).toEqual([]);
+    });
+  }
+
+  it("cannot be used to set unreviewed or suspended (the outcome is restricted)", async () => {
+    const w = await buildWorld();
+    const id = await newCompany(w);
+    for (const outcome of ["unreviewed", "suspended"]) {
+      const result = await fail(as(w, "operator").mutation(api.authz.operatorCompanies.review, { companyId: id, outcome: outcome as "approved", reason: "x" }));
+      expect(result).not.toBe("ok");
+    }
+    expect((await company(w, id))?.status).toBe("unreviewed");
+  });
+
+  it("an approved company becomes readable for its recruiters, and the decision is current on the next call", async () => {
+    const w = await buildWorld();
+    await w.t.run((ctx) => ctx.db.patch(w.ids.company, { status: "needs-info" }));
+    const ask = () => as(w, "recruiter").run((ctx) => authorize(ctx, { op: "employer.maskedCandidates", jobId: w.ids.job }));
+    expect(await ask()).toEqual({ allowed: false, reason: "company_not_approved" });
+    await as(w, "operator").mutation(api.authz.operatorCompanies.review, { companyId: w.ids.company, outcome: "approved", reason: "verified" });
+    expect((await ask()).allowed).toBe(true);
+  });
+});
+
+describe("reveal quota", () => {
+  it("sets a quota inside the bounds and audits it", async () => {
+    const w = await buildWorld();
+    await as(w, "operator").mutation(api.authz.operatorCompanies.setQuota, { companyId: w.ids.company, quota: 7, reason: "ramp up" });
+    expect((await company(w, w.ids.company))?.revealQuota).toBe(7);
+    expect((await auditRows(w)).map((r) => [r.action, r.reason])).toEqual([["company.quota.set", "ramp up"]]);
+  });
+
+  it("accepts both bounds", async () => {
+    const w = await buildWorld();
+    for (const quota of [REVEAL_QUOTA_BOUNDS.min, REVEAL_QUOTA_BOUNDS.max]) {
+      await as(w, "operator").mutation(api.authz.operatorCompanies.setQuota, { companyId: w.ids.company, quota, reason: "edge" });
+      expect((await company(w, w.ids.company))?.revealQuota).toBe(quota);
+    }
+  });
+
+  it("stores negative zero as plain zero", async () => {
+    const w = await buildWorld();
+    await as(w, "operator").mutation(api.authz.operatorCompanies.setQuota, { companyId: w.ids.company, quota: -0, reason: "zero" });
+    expect(Object.is((await company(w, w.ids.company))?.revealQuota, 0)).toBe(true);
+  });
+
+  for (const quota of [REVEAL_QUOTA_BOUNDS.min - 1, REVEAL_QUOTA_BOUNDS.max + 1, 1.5, Number.NaN, Number.POSITIVE_INFINITY]) {
+    it(`rejects quota ${quota} without changing anything or logging`, async () => {
+      const w = await buildWorld();
+      const before = (await company(w, w.ids.company))?.revealQuota;
+      expect(await fail(as(w, "operator").mutation(api.authz.operatorCompanies.setQuota, { companyId: w.ids.company, quota, reason: "x" }))).not.toBe("ok");
+      expect((await company(w, w.ids.company))?.revealQuota).toBe(before);
+      expect(await auditRows(w)).toEqual([]);
+    });
+  }
+});
+
+describe("suspension and reinstatement", () => {
+  const grant = (w: World, over: Partial<{ companyId: Id<"companies">; jobId: Id<"jobs">; recruiterId: Id<"users">; status: "active" | "revoked" }> = {}) =>
+    w.t.run((ctx) =>
+      ctx.db.insert("revealGrants", { recruiterId: w.ids.recruiter, companyId: w.ids.company, jobId: w.ids.job, candidateId: w.ids.candidate, status: "active", createdAt: 1, ...over }),
+    );
+  const grantStatus = (w: World, id: Id<"revealGrants">) => w.t.run(async (ctx) => (await ctx.db.get(id))?.status);
+
+  it("suspends, remembers the previous status, revokes this company's active grants only, and audits", async () => {
+    const w = await buildWorld();
+    const mine = await grant(w);
+    const other = await grant(w, { companyId: w.ids.otherCompany, jobId: w.ids.otherJob, recruiterId: w.ids.outsider });
+    await as(w, "operator").mutation(api.authz.operatorCompanies.suspend, { companyId: w.ids.company, reason: "abuse report" });
+    expect(await company(w, w.ids.company)).toMatchObject({ status: "suspended", statusBeforeSuspension: "approved" });
+    expect(await grantStatus(w, mine)).toBe("revoked");
+    expect(await grantStatus(w, other)).toBe("active");
+    expect((await auditRows(w)).map((r) => [r.action, r.targetId, r.reason])).toEqual([["company.suspend", w.ids.company, "abuse report"]]);
+  });
+
+  it("cuts off employer reads at once", async () => {
+    const w = await buildWorld();
+    await as(w, "operator").mutation(api.authz.operatorCompanies.suspend, { companyId: w.ids.company, reason: "abuse" });
+    const ask = () => as(w, "recruiter").run((ctx) => authorize(ctx, { op: "employer.maskedCandidates", jobId: w.ids.job }));
+    expect(await ask()).toEqual({ allowed: false, reason: "company_not_approved" });
+  });
+
+  it("refuses to suspend an already suspended company", async () => {
+    const w = await buildWorld();
+    const id = await newCompany(w, "suspended");
+    expect(await fail(as(w, "operator").mutation(api.authz.operatorCompanies.suspend, { companyId: id, reason: "x" }))).toBe("invalid_transition");
+    expect(await auditRows(w)).toEqual([]);
+  });
+
+  it("reinstates to the previous status but NEVER restores revoked grants", async () => {
+    const w = await buildWorld();
+    const mine = await grant(w);
+    await as(w, "operator").mutation(api.authz.operatorCompanies.suspend, { companyId: w.ids.company, reason: "abuse" });
+    await as(w, "operator").mutation(api.authz.operatorCompanies.reinstate, { companyId: w.ids.company, reason: "resolved" });
+    expect((await company(w, w.ids.company))?.status).toBe("approved");
+    expect((await company(w, w.ids.company))?.statusBeforeSuspension).toBeUndefined();
+    expect(await grantStatus(w, mine)).toBe("revoked");
+    const identity = await as(w, "recruiter").run((ctx) => authorize(ctx, { op: "employer.identity", jobId: w.ids.job, candidateId: w.ids.candidate }));
+    expect(identity).toEqual({ allowed: false, reason: "no_active_grant" });
+    expect((await auditRows(w)).map((r) => r.action)).toEqual(["company.suspend", "company.reinstate"]);
+  });
+
+  it("a grant created while the company was suspended is revoked at reinstatement, so it can never go live", async () => {
+    const w = await buildWorld();
+    await as(w, "operator").mutation(api.authz.operatorCompanies.suspend, { companyId: w.ids.company, reason: "abuse" });
+    const sneaky = await grant(w); // e.g. a future code path that forgot to check company status
+    await as(w, "operator").mutation(api.authz.operatorCompanies.reinstate, { companyId: w.ids.company, reason: "resolved" });
+    expect(await grantStatus(w, sneaky)).toBe("revoked");
+    const identity = await as(w, "recruiter").run((ctx) => authorize(ctx, { op: "employer.identity", jobId: w.ids.job, candidateId: w.ids.candidate }));
+    expect(identity).toEqual({ allowed: false, reason: "no_active_grant" });
+  });
+
+  it("reinstatement leaves other companies' grants alone", async () => {
+    const w = await buildWorld();
+    const other = await grant(w, { companyId: w.ids.otherCompany, jobId: w.ids.otherJob, recruiterId: w.ids.outsider });
+    await as(w, "operator").mutation(api.authz.operatorCompanies.suspend, { companyId: w.ids.company, reason: "abuse" });
+    await as(w, "operator").mutation(api.authz.operatorCompanies.reinstate, { companyId: w.ids.company, reason: "resolved" });
+    expect(await grantStatus(w, other)).toBe("active");
+  });
+
+  it("reinstating a company that was never approved does not approve it", async () => {
+    const w = await buildWorld();
+    const id = await newCompany(w, "needs-info");
+    await as(w, "operator").mutation(api.authz.operatorCompanies.suspend, { companyId: id, reason: "x" });
+    await as(w, "operator").mutation(api.authz.operatorCompanies.reinstate, { companyId: id, reason: "y" });
+    expect((await company(w, id))?.status).toBe("needs-info");
+  });
+
+  it("refuses to reinstate a company that is not suspended", async () => {
+    const w = await buildWorld();
+    expect(await fail(as(w, "operator").mutation(api.authz.operatorCompanies.reinstate, { companyId: w.ids.company, reason: "x" }))).toBe("invalid_transition");
+    expect(await auditRows(w)).toEqual([]);
+  });
+
+  it("a suspended company with no remembered status is reinstated to needs-info, never straight to approved", async () => {
+    const w = await buildWorld();
+    const id = await newCompany(w, "suspended"); // e.g. suspended by an older process; no statusBeforeSuspension
+    await as(w, "operator").mutation(api.authz.operatorCompanies.reinstate, { companyId: id, reason: "recheck" });
+    expect((await company(w, id))?.status).toBe("needs-info");
+  });
+});
+
+describe("every write needs a reason", () => {
+  it("rejects blank reasons everywhere, with no change and no log", async () => {
+    const w = await buildWorld();
+    const id = await newCompany(w);
+    const op = as(w, "operator");
+    const results = await Promise.all([
+      fail(op.mutation(api.authz.operatorCompanies.review, { companyId: id, outcome: "approved", reason: "   " })),
+      fail(op.mutation(api.authz.operatorCompanies.setQuota, { companyId: id, quota: 5, reason: "" })),
+      fail(op.mutation(api.authz.operatorCompanies.suspend, { companyId: id, reason: "\t" })),
+    ]);
+    expect(results).toEqual(["reason_required", "reason_required", "reason_required"]);
+    expect((await company(w, id))?.status).toBe("unreviewed");
+    expect(await auditRows(w)).toEqual([]);
+  });
+});

@@ -1,0 +1,18 @@
+export const MAX_DOCUMENT_BYTES = 10 * 1024 * 1024;
+export const MAX_DOCUMENT_CHARS = 500_000;
+export const MAX_DOCUMENT_PAGES = 50;
+export const DOCUMENT_PARSE_TIMEOUT_MS = 30_000;
+export const UPLOAD_TICKET_TTL_MS = 60 * 60 * 1000;
+export const MAX_OPEN_UPLOAD_TICKETS = 5;
+
+export const DOCUMENT_FAILURE_MESSAGES = {
+  unsupported_type: "This file type is not supported. Upload plain text, Markdown or PDF.",
+  binary: "This file does not contain readable UTF-8 text.",
+  empty: "This file contains no readable text.",
+  too_large: "This file or its readable text is too large to import.",
+  too_many_pages: "This PDF has too many pages to import.",
+  encrypted: "Encrypted PDFs cannot be imported.",
+  corrupt: "This file could not be read. Try another copy.",
+  timeout: "This file took too long to parse. Try again later.",
+  parser_unavailable: "PDF uploads are not available yet.",
+} as const;

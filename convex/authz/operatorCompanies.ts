@@ -1,0 +1,134 @@
+import { ConvexError, v } from "convex/values";
+import type { Id } from "../_generated/dataModel";
+import { mutation, type MutationCtx } from "../_generated/server";
+import { FORBIDDEN, type AuthzRequest } from "./contract";
+import { authorize } from "./index";
+import { appendAudit } from "./logs";
+
+/**
+ * Operator company review, quota, suspension and reinstatement. Every function authorizes, changes state and
+ * writes its audit entry in one transaction; a refusal changes and logs nothing. Operator READS are mutations
+ * only because each read must leave an audit entry. Nothing here touches candidate data.
+ */
+
+/** PROVISIONAL bounds for a company's daily reveal quota. Ray to confirm. */
+export const REVEAL_QUOTA_BOUNDS = { min: 0, max: 50 } as const;
+
+const status = v.union(v.literal("unreviewed"), v.literal("approved"), v.literal("rejected"), v.literal("needs-info"), v.literal("suspended"));
+
+async function operatorOnly(ctx: MutationCtx, request: AuthzRequest) {
+  const decision = await authorize(ctx, request);
+  if (!decision.allowed) throw new ConvexError(FORBIDDEN);
+  return decision.capability.actor;
+}
+
+function requireReason(reason: string): string {
+  const trimmed = reason.trim();
+  if (!trimmed) throw new ConvexError("reason_required");
+  return trimmed;
+}
+
+export const queue = mutation({
+  args: { status: v.optional(status) },
+  handler: async (ctx, { status: wanted }) => {
+    const actor = await operatorOnly(ctx, { op: "operator.companyQueue" });
+    const companies = await ctx.db.query("companies").collect();
+    await appendAudit(ctx, { actorId: actor.userId, action: "company.queue.read", targetKind: "queue", targetId: wanted ?? "all" });
+    return companies
+      .filter((company) => wanted === undefined || company.status === wanted)
+      .map((company) => ({
+        id: company._id,
+        name: company.name,
+        website: company.website,
+        domainVerified: company.domainVerified,
+        status: company.status,
+        revealQuota: company.revealQuota,
+      }));
+  },
+});
+
+export const view = mutation({
+  args: { companyId: v.id("companies") },
+  handler: async (ctx, { companyId }) => {
+    const actor = await operatorOnly(ctx, { op: "operator.companyMetadata", companyId });
+    const company = (await ctx.db.get(companyId))!;
+    const jobs = await ctx.db.query("jobs").withIndex("by_company", (q) => q.eq("companyId", companyId)).collect();
+    const memberships = await ctx.db.query("memberships").withIndex("by_company_user", (q) => q.eq("companyId", companyId)).collect();
+    const active = { admin: 0, recruiter: 0, viewer: 0 };
+    let removed = 0;
+    for (const membership of memberships) {
+      if (membership.status === "active") active[membership.role] += 1;
+      else removed += 1;
+    }
+    await appendAudit(ctx, { actorId: actor.userId, action: "company.view", targetKind: "company", targetId: companyId });
+    return {
+      company: { id: company._id, name: company.name, website: company.website, domainVerified: company.domainVerified, status: company.status, revealQuota: company.revealQuota },
+      jobs: jobs.map((job) => ({ id: job._id, status: job.status })),
+      memberships: { active, removed },
+    };
+  },
+});
+
+export const review = mutation({
+  args: {
+    companyId: v.id("companies"),
+    outcome: v.union(v.literal("approved"), v.literal("rejected"), v.literal("needs-info")),
+    reason: v.string(),
+  },
+  handler: async (ctx, { companyId, outcome, reason }) => {
+    const actor = await operatorOnly(ctx, { op: "operator.manageCompany", companyId });
+    const why = requireReason(reason);
+    const company = (await ctx.db.get(companyId))!;
+    if (company.status !== "unreviewed" && company.status !== "needs-info") throw new ConvexError("invalid_transition");
+    await ctx.db.patch(companyId, { status: outcome });
+    await appendAudit(ctx, { actorId: actor.userId, action: `company.review.${outcome}`, targetKind: "company", targetId: companyId, reason: why });
+  },
+});
+
+export const setQuota = mutation({
+  args: { companyId: v.id("companies"), quota: v.number(), reason: v.string() },
+  handler: async (ctx, { companyId, quota, reason }) => {
+    const actor = await operatorOnly(ctx, { op: "operator.manageCompany", companyId });
+    const why = requireReason(reason);
+    if (!Number.isInteger(quota) || quota < REVEAL_QUOTA_BOUNDS.min || quota > REVEAL_QUOTA_BOUNDS.max) throw new ConvexError("quota_out_of_bounds");
+    // `quota + 0` turns negative zero into plain zero.
+    await ctx.db.patch(companyId, { revealQuota: quota + 0 });
+    await appendAudit(ctx, { actorId: actor.userId, action: "company.quota.set", targetKind: "company", targetId: companyId, reason: why });
+  },
+});
+
+async function revokeActiveGrants(ctx: MutationCtx, companyId: Id<"companies">) {
+  const active = await ctx.db.query("revealGrants").withIndex("by_company", (q) => q.eq("companyId", companyId).eq("status", "active")).collect();
+  for (const grant of active) await ctx.db.patch(grant._id as Id<"revealGrants">, { status: "revoked" });
+}
+
+/** Suspension revokes this company's active reveal grants for good. Nothing in this file ever re-activates one. */
+export const suspend = mutation({
+  args: { companyId: v.id("companies"), reason: v.string() },
+  handler: async (ctx, { companyId, reason }) => {
+    const actor = await operatorOnly(ctx, { op: "operator.manageCompany", companyId });
+    const why = requireReason(reason);
+    const company = (await ctx.db.get(companyId))!;
+    if (company.status === "suspended") throw new ConvexError("invalid_transition");
+    await ctx.db.patch(companyId, { status: "suspended", statusBeforeSuspension: company.status });
+    await revokeActiveGrants(ctx, companyId);
+    await appendAudit(ctx, { actorId: actor.userId, action: "company.suspend", targetKind: "company", targetId: companyId, reason: why });
+  },
+});
+
+/**
+ * Returns to the status held before suspension (needs-info if unknown), and never restores revoked grants.
+ * Suspension already revoked every grant, so any grant active now was created during the suspension: revoke it too.
+ */
+export const reinstate = mutation({
+  args: { companyId: v.id("companies"), reason: v.string() },
+  handler: async (ctx, { companyId, reason }) => {
+    const actor = await operatorOnly(ctx, { op: "operator.manageCompany", companyId });
+    const why = requireReason(reason);
+    const company = (await ctx.db.get(companyId))!;
+    if (company.status !== "suspended") throw new ConvexError("invalid_transition");
+    await revokeActiveGrants(ctx, companyId);
+    await ctx.db.patch(companyId, { status: company.statusBeforeSuspension ?? "needs-info", statusBeforeSuspension: undefined });
+    await appendAudit(ctx, { actorId: actor.userId, action: "company.reinstate", targetKind: "company", targetId: companyId, reason: why });
+  },
+});

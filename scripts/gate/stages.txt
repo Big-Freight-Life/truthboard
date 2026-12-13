@@ -1,0 +1,14 @@
+# name<TAB>command. Runs in the PR worktree. $GATE_CODE is the gate's own code, loaded from origin/main.
+# Order matters: install first (a failed install stops the run), the rest all run so the verdict is complete.
+install	npm ci
+typecheck	npm run typecheck
+lint	npm run lint
+shell-lint	bash "$GATE_CODE/shell-lint.sh"
+unit	npm test
+mutate	bash "$GATE_CODE/mutate.sh"
+deps-audit	bash scripts/check-deps.sh
+secrets	bash "$GATE_CODE/secrets.sh" "$GATE_BASE_REF"
+build	E2E_TEST_MODE=1 npm run build
+prod-build-check	npm run check:production-build
+e2e	bash "$GATE_CODE/e2e.sh"
+e2e-prod	npm run test:e2e:production --workspace @truthboard/web -- --retries=0 --reporter=list

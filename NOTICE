@@ -1,0 +1,14 @@
+Truthboard™
+Copyright 2026 Big Freight Life LLC
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+"Truthboard" and the Truthboard logo are trademarks of Big Freight Life LLC. The Apache License does not grant
+permission to use them; see TRADEMARKS.md.
+
+Truthboard was designed with reference to concepts in Frappe HR (https://github.com/frappe/hrms). No Frappe HR
+code is included.
+
+Running Truthboard to help make hiring decisions may be regulated (for example automated-decision, notice,
+bias-audit and record-keeping rules). Whoever operates an instance is responsible for complying with the laws
+that apply to them. The software is provided "AS IS", without warranties, as stated in the License.

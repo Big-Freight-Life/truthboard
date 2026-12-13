@@ -1,0 +1,42 @@
+name: ci
+on:
+  push:
+    branches: [main]
+  pull_request:
+jobs:
+  # The merge gate (scripts/gate/merge-run.sh, ci-check.mjs) requires this job's check run, by name, on a PR's head.
+  # Keep the workflow file at .github/workflows/ci.yml and the job id `verify` with no `name:` override.
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # the mutation step diffs against the base to choose its sweeps
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm install -g npm@11.19.1
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm test
+      # Only the sweeps for the areas this change touches, chosen by scripts/gate/mutate-select.mjs as in the local gate
+      # (anything unrecognised, or a change to the sweeps, toolchain or gate, runs them all). A pull request is compared
+      # with its base: the first parent of the merge commit CI checks out. A push to main is compared with the commit it
+      # replaced; if that is missing (zeros, or unreachable after a force push) the diff fails and every sweep runs.
+      # `npm run mutate` stays the full sweep for nightly or release use.
+      - name: mutate (scoped)
+        run: GATE_CODE=scripts/gate GATE_BASE_REF="${BASE_REF:-no-base-given}" bash scripts/gate/mutate.sh
+        env:
+          BASE_REF: ${{ github.event_name == 'pull_request' && 'HEAD^1' || github.event.before }}
+      - run: bash scripts/check-deps.sh
+      - run: npm run build
+        env:
+          E2E_TEST_MODE: "1"
+      - run: npm run check:production-build
+      - run: npx playwright install --with-deps chromium
+      - run: npm run e2e
+        env:
+          TRUTHBOARD_LOCAL_ONLY: "1"
+      - run: npm run e2e:production

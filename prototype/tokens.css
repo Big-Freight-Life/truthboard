@@ -1,0 +1,45 @@
+/* Truthboard design tokens, structured after Fluent 2 (fluent2.microsoft.design).
+ Global tokens hold raw values; alias tokens say what a value is for. Components use alias tokens only.
+ Fluent's structure, Truthboard's look: brand ramp from Truthboard green, Hanken Grotesk for UI, Newsreader only for a candidate's own work. */
+:root{
+  /* spacing ramp: 4px base, 2/6/10 for icon alignment */
+  --size-0:0px;--size-20:2px;--size-40:4px;--size-60:6px;--size-80:8px;--size-100:10px;--size-120:12px;--size-160:16px;--size-200:20px;--size-240:24px;--size-280:28px;--size-320:32px;--size-360:36px;--size-400:40px;--size-480:48px;--size-520:52px;--size-560:56px;
+  /* corner radius */
+  --radius-none:0;--radius-small:2px;--radius-medium:4px;--radius-large:8px;--radius-xlarge:12px;--radius-circular:9999px;
+  /* stroke */
+  --stroke-thin:1px;--stroke-thick:2px;--stroke-thicker:3px;--stroke-thickest:4px;
+  /* elevation: key + ambient shadow */
+  --shadow2:0 0 2px rgba(0,0,0,.12),0 1px 2px rgba(0,0,0,.14);
+  --shadow4:0 0 2px rgba(0,0,0,.12),0 2px 4px rgba(0,0,0,.14);
+  --shadow8:0 0 2px rgba(0,0,0,.12),0 4px 8px rgba(0,0,0,.14);
+  --shadow16:0 0 2px rgba(0,0,0,.12),0 8px 16px rgba(0,0,0,.14);
+  --shadow28:0 0 8px rgba(0,0,0,.20),0 14px 28px rgba(0,0,0,.24);
+  --shadow64:0 0 8px rgba(0,0,0,.20),0 32px 64px rgba(0,0,0,.24);
+  /* type: families, ramp sizes and line heights, weights */
+  --font-family-base:'Hanken Grotesk',system-ui,-apple-system,'Segoe UI',sans-serif;--font-family-work:'Newsreader',Georgia,serif;
+  --font-size-100:10px;--font-size-200:12px;--font-size-300:14px;--font-size-400:16px;--font-size-500:20px;--font-size-600:24px;--font-size-700:28px;--font-size-800:32px;--font-size-900:40px;--font-size-1000:68px;
+  --line-height-100:14px;--line-height-200:16px;--line-height-300:20px;--line-height-400:22px;--line-height-500:26px;--line-height-600:32px;--line-height-700:36px;--line-height-800:40px;--line-height-900:52px;--line-height-1000:92px;
+  --font-weight-regular:400;--font-weight-medium:500;--font-weight-semibold:600;--font-weight-bold:700;
+  /* motion */
+  --duration-fast:150ms;--duration-normal:200ms;--duration-slow:300ms;--curve-easy-ease:cubic-bezier(.33,0,.67,1);--curve-decelerate:cubic-bezier(.1,.9,.2,1);
+  /* global color: brand ramp from Truthboard green (80 = the brand) */
+  --brand-10:#030C0A;--brand-20:#051310;--brand-30:#071A15;--brand-40:#08201B;--brand-50:#0A2720;--brand-60:#0C2E26;--brand-70:#0D342B;--brand-80:#0F3B31;--brand-90:#2D5D52;--brand-100:#418173;--brand-110:#55A291;--brand-120:#76B4A6;--brand-130:#98C4BA;--brand-140:#B8D5CE;--brand-150:#D7E6E3;--brand-160:#F4F8F7;
+  /* global color: neutrals */
+  --grey-2:#05070A;--grey-8:#10151C;--grey-24:#3A4452;--grey-44:#667085;--grey-70:#AEB4BE;--grey-82:#C9CFD8;--grey-88:#E3E6EB;--grey-92:#EEF0F3;--grey-96:#F4F5F6;--grey-98:#FAFBFC;--white:#FFFFFF;
+  /* alias: neutral */
+  --colorNeutralForeground1:var(--grey-8);--colorNeutralForeground2:var(--grey-24);--colorNeutralForeground3:var(--grey-44);--colorNeutralForegroundDisabled:var(--grey-70);--colorNeutralForegroundOnBrand:var(--white);
+  --colorNeutralBackground1:var(--white);--colorNeutralBackground1Hover:var(--grey-98);--colorNeutralBackground2:var(--grey-98);--colorNeutralBackground3:var(--grey-96);--colorNeutralBackground4:var(--grey-92);
+  --colorNeutralStroke1:var(--grey-88);--colorNeutralStroke1Hover:var(--grey-82);--colorNeutralStroke2:var(--grey-92);--colorNeutralStrokeAccessible:var(--grey-44);
+  /* alias: brand */
+  /* Actions use Apple's button blue (#0071E3: white text 4.7:1, passes WCAG AA); toggles use Apple's accessible green (#248A3D). */
+  --colorActionBackground:#0071E3;--colorActionBackgroundHover:#0077ED;--colorActionBackgroundPressed:#006EDB;--colorActionStroke:#0071E3;
+  --colorToggleOn:#248A3D;
+  --colorBrandBackground:var(--brand-80);--colorBrandBackgroundHover:var(--brand-70);--colorBrandBackgroundPressed:var(--brand-60);--colorBrandBackground2:var(--brand-160);--colorBrandBackground2Hover:var(--brand-150);
+  --colorBrandForeground1:var(--brand-80);--colorBrandForeground2:var(--brand-90);--colorBrandStroke1:var(--brand-80);--colorBrandStroke2:var(--brand-140);
+  --colorStrokeFocus2:#1B8A6F;
+  /* alias: status */
+  --colorStatusSuccessForeground1:#0A6B4D;--colorStatusSuccessBackground1:#E5F5EE;--colorStatusSuccessBorder1:#0E9F74;
+  --colorStatusWarningForeground1:#92550A;--colorStatusWarningBackground1:#FBF2E0;--colorStatusWarningBorder1:#E3C58A;
+  --colorStatusDangerForeground1:#B3392B;--colorStatusDangerBackground1:#FBEFED;--colorStatusDangerBorder1:#E7C3BD;
+  --colorStatusInfoForeground1:#2C4A9B;--colorStatusInfoBackground1:#E8EEFB;
+}

@@ -1,0 +1,39 @@
+import { describe, expect, it } from "vitest";
+import * as api from "../src/index";
+
+// Everything later plans and adapters are told to use must be importable from the package entry point.
+const FUNCTIONS = [
+  // scoring
+  "buildDimensionSet", "normalizeWeights", "evidenceScore", "confidence",
+  // evidence dates
+  "resolveWorkDate", "addMonthsUTC", "recencyBand", "nextBoundary", "receiptDate", "validUntil",
+  // versions
+  "isVersion", "isGeneration", "assertVersion", "nextVersion",
+  // evaluation
+  "approvedInputSetHash", "selectValid", "publishDecision",
+  // receipts
+  "claimHash", "recordValidation", "approve", "reject", "withdraw", "invalidate", "reviseReceipt", "isScorable",
+  // compliance
+  "decideEligibility",
+  // authorization
+  "decideEmployerRead", "decideCandidateSelfAccess", "decideReveal",
+  // evidence set and summary
+  "checkApprovalCapacity", "evidenceSufficiency", "groupBySufficiency", "groupBySource", "selectHighlights", "vetSummary", "neutralOrder",
+  // egress
+  "isPublicIp", "pickPinnedAddress", "validateVideoUrl", "validateRedirect", "validateGenericHttpsUrl",
+] as const;
+
+const VALUES = ["CORE_DIMENSION_IDS", "CORE_DIMENSIONS", "BOUNDS", "US_STATE_CODES", "BLOCKED_IPV4_CIDRS", "BLOCKED_IPV6_CIDRS", "MAX_APPROVED_RECEIPTS", "MIN_RECEIPTS_BOUNDS"] as const;
+
+describe("public API", () => {
+  it("exports every function that adapters are required to use", () => {
+    for (const name of FUNCTIONS) expect(typeof (api as Record<string, unknown>)[name], name).toBe("function");
+  });
+  it("exports the shared constants", () => {
+    for (const name of VALUES) expect((api as Record<string, unknown>)[name], name).toBeDefined();
+  });
+  it("the version helpers work through the entry point", () => {
+    expect(api.nextVersion(1, "x")).toBe(2);
+    expect(() => api.nextVersion(Number.MAX_SAFE_INTEGER, "x")).toThrow(/exhausted/);
+  });
+});

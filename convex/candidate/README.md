@@ -1,0 +1,3 @@
+# Candidate domain
+
+Owns a candidate's sources, extracted excerpts, receipts and upload tickets. Public entry points guard with `requireCandidate` and scope every row to the verified candidate id. Generic HTTPS link ingestion runs as an internal Node action in `ingest.ts`; document originals stay private in Convex storage and are parsed by the default-runtime interface in `packages/documents`. Both paths use the same generation-checked apply mutation, capped plain text, receipt invalidation and candidate-visible failures. Source listing omits storage ids; originals are never served. The domain does not expose candidate data to recruiters; employer readers belong in `convex/authz/`.

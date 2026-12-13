@@ -1,0 +1,35 @@
+{
+  "name": "truthboard",
+  "private": true,
+  "packageManager": "npm@11.19.1",
+  "engines": {
+    "node": "24.22.1",
+    "npm": "11.19.1"
+  },
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "test": "node --test scripts/tests/*.test.mjs && npm test --workspaces --if-present && npm run test:convex",
+    "typecheck": "npm run typecheck --workspaces --if-present && tsc -p convex --noEmit",
+    "build": "npm run build --workspace @truthboard/web",
+    "e2e": "npm run test:e2e --workspace @truthboard/web",
+    "deps:check": "bash scripts/check-deps.sh",
+    "mutate": "cd packages/core && python3 scripts/mutate.py",
+    "lint": "eslint . && npm run typecheck",
+    "e2e:production": "npm run test:e2e:production --workspace @truthboard/web",
+    "check:production-build": "node scripts/check-production-build.mjs",
+    "test:convex": "vitest run --config convex/vitest.config.mts"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.2",
+    "convex": "1.51.2",
+    "convex-test": "0.0.73",
+    "eslint": "10.15.0",
+    "typescript": "6.0.3",
+    "typescript-eslint": "8.73.0",
+    "vitest": "5.1.1"
+  },
+  "license": "Apache-2.0"
+}
