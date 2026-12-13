@@ -2,6 +2,7 @@ import { ConvexError, v } from "convex/values";
 import { MAX_APPROVED_RECEIPTS, approve as approveCore, claimHash, checkApprovalCapacity as checkCapacityCore, invalidate as invalidateCore, reject as rejectCore, reviseReceipt as reviseCore, withdraw as withdrawCore, type ReceiptRecord } from "@truthboard/core";
 import type { Id } from "../_generated/dataModel";
 import { mutation, query, type MutationCtx } from "../_generated/server";
+import { internal } from "../_generated/api";
 import { requireCandidate } from "../authz/candidate";
 import { inputsHashFor, viewHashFor } from "./hashes";
 
@@ -128,6 +129,7 @@ export const revise = mutation({
     const inputsHash = await inputsHashFor(excerpts);
     const next = coreCall(() => reviseCore(asCore(row), { claim, viewHash, inputsHash }));
     await ctx.db.patch(receiptId, { claim: next.claim, viewHash: next.viewHash, inputsHash: next.inputsHash, excerptIds, version: next.version, state: next.state, validation: null, assessment: undefined, updatedAt: Date.now() });
+    await ctx.scheduler.runAfter(0, internal.candidate.propose.validateReceipt, { receiptId });
     return { ...row, claim: next.claim, viewHash: next.viewHash, inputsHash: next.inputsHash, excerptIds, version: next.version, state: next.state, validation: null, assessment: undefined };
   },
 });

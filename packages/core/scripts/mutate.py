@@ -326,6 +326,36 @@ CONVEX_CMD = ["npx", "vitest", "run", "--config", "convex/vitest.config.mts"]
 # Convex authorization adapter: (file relative to the repo root, protection, weakened version).
 # Each weakening must make a real test assertion fail. Crash-only weakenings are not used (they prove nothing).
 MC = [
+    ('convex/candidate/propose.ts', 'if (!(await checkExcerptSupport(client, excerpt.text, input.claim))) return', 'if (false) return'),
+    ('convex/candidate/proposeLogic.ts', '|| new Set(item.excerptIds).size !== item.excerptIds.length', '|| false'),
+    ('convex/candidate/proposeLogic.ts', 'remaining -= boundedText.length;', 'remaining -= 0;'),
+    ('convex/candidate/proposeLogic.ts', '!exactKeys(item, ["claim", "excerptIds"]) ||', 'false ||'),
+    ('convex/candidate/proposeLogic.ts', 'item.excerptIds.some((id) => typeof id !== "string" || !allowedIds.has(id))', 'false'),
+    ('convex/candidate/proposeLogic.ts', 'parsed.proposals.length > MAX_PROPOSALS', 'false'),
+    ('convex/candidate/proposeLogic.ts', '.replace(/\\b(?:https?:\\/\\/|www\\.)[^\\s<>"\']+/giu, "[link omitted]")', '.slice(0)'),
+    ('convex/candidate/validation.ts', 'e.candidateId === row.candidateId && e.sourceId === row.sourceId);\n    if (excerpts.length !== row.excerptIds.length) return null;', 'e.candidateId === row.candidateId);\n    if (excerpts.length !== row.excerptIds.length) return null;'),
+    ('convex/candidate/validation.ts', 'source.candidateId !== candidateId || source.status !== "ingested"', 'false'),
+    ('convex/candidate/validation.ts', 'source.status !== "ingested"', 'false'),
+    ('convex/candidate/validation.ts', 'r.state === "suggested").length', 'r.state === "approved").length'),
+    ('convex/candidate/validation.ts', 'open >= MAX_OPEN_SUGGESTIONS_PER_SOURCE', 'false'),
+    ('convex/candidate/validation.ts', 'claim.length > 0 && claim.length <= MAX_CLAIM_LENGTH', 'claim.length > 0'),
+    ('convex/candidate/validation.ts', 'claim.length <= MAX_CLAIM_LENGTH', 'true'),
+    ('convex/candidate/validation.ts', 'ids.length > 0 && ids.length <= MAX_EXCERPTS_PER_RECEIPT', 'ids.length > 0'),
+    ('convex/candidate/validation.ts', 'ids.length <= MAX_EXCERPTS_PER_RECEIPT', 'true'),
+    ('convex/candidate/validation.ts', 'e.candidateId === candidateId && e.sourceId === sourceId', 'true'),
+    ('convex/candidate/validation.ts', 'e.candidateId === candidateId && e.sourceId === sourceId', 'e.candidateId === candidateId'),
+    ('convex/candidate/validation.ts', 'excerpts.length === ids.length;', 'true;'),
+    ('convex/candidate/validation.ts', 'if (seen.has(key))', 'if (false)'),
+    ('convex/candidate/validation.ts', 'const ids = [...new Set(item.excerptIds)];', 'const ids = item.excerptIds;'),
+    ('convex/candidate/validation.ts', 'const claim = item.claim.trim();', 'const claim = item.claim;'),
+    ('convex/candidate/validation.ts', 'validation: null, createdAt: now', 'validation: { receiptId: "x", receiptVersion: 1, claimHash: "x", inputsHash: "x" }, createdAt: now'),
+    ('convex/candidate/validation.ts', 'if (!row || row.state !== "suggested") return null;', 'if (!row) return null;'),
+    ('convex/candidate/validation.ts', 'if (excerpts.length !== row.excerptIds.length) return null;', 'if (false) return null;'),
+    ('convex/candidate/validation.ts', 'if (!row || row.state !== "suggested") throw new ConvexError("not_found");', 'if (!row) throw new ConvexError("not_found");'),
+    ('convex/candidate/validation.ts', 'row.version !== args.version ||', 'false ||'),
+    ('convex/candidate/validation.ts', 'claimHash(row.claim) !== args.claimHash ||', 'false ||'),
+    ('convex/candidate/validation.ts', 'row.inputsHash !== args.inputsHash) throw', 'false) throw'),
+    ('convex/candidate/validation.ts', '(await inputsHashFor(excerpts)) !== row.inputsHash', 'false'),
     # authorize: session and platform-role gates
     ("convex/authz/index.ts", 'return actor.role === "candidate" ? allow(request.op, actor, { candidateId: actor.userId }) : deny("wrong_role");', "return allow(request.op, actor, { candidateId: actor.userId });"),
     ("convex/authz/index.ts", 'if (actor.role !== "operator") return deny("wrong_role");', ""),
@@ -477,7 +507,7 @@ MC = [
     ("convex/candidate/sources.ts", 'const status = args.status === "ingested" ? "failed" : args.status;', 'const status = args.status;'),
     ("convex/candidate/sources.ts", '?? "This page could not be read. Try another public HTTPS page." });\n      return status;', '?? "" });\n      return status;'),
     ("convex/candidate/sources.ts", 'if (source.snapshotHash === args.snapshotHash) {', 'if (false) {'),
-    ("convex/candidate/sources.ts", 'await ctx.db.patch(args.sourceId, { status: "ingested", failureMessage: undefined });\n      return "ingested";\n    }', 'return "ingested";\n    }'),
+    ("convex/candidate/sources.ts", 'await ctx.db.patch(args.sourceId, { status: "ingested", failureMessage: undefined });\n      await ctx.scheduler', 'await ctx.scheduler'),
     ("convex/candidate/sources.ts", 'if (receipt.state === "approved" || receipt.state === "suggested") {\n      const next = invalidateCore({ id: receipt._id, version: receipt.version, state: receipt.state, claim: receipt.claim, viewHash: receipt.viewHash, inputsHash: receipt.inputsHash, validation: receipt.validation });\n      await ctx.db.patch(receipt._id', 'if (receipt.state === "approved") {\n      const next = invalidateCore({ id: receipt._id, version: receipt.version, state: receipt.state, claim: receipt.claim, viewHash: receipt.viewHash, inputsHash: receipt.inputsHash, validation: receipt.validation });\n      await ctx.db.patch(receipt._id'),
     ("convex/candidate/sources.ts", 'for (const excerpt of oldExcerpts) await ctx.db.delete(excerpt._id);', 'void 0;'),
     ("convex/candidate/sources.ts", '.filter(Boolean).slice(0, MAX_EXCERPTS_PER_SOURCE);', '.filter(Boolean);'),
@@ -691,6 +721,11 @@ def main():
         if "documents" in areas:
             survivors += sweep("documents parser", MD, lambda mod: CONVEX_ROOT / "packages/documents" / mod, ["npx", "vitest", "run", "test/parser.test.ts"], CONVEX_ROOT / "packages/documents")
         print("\nSURVIVORS:", survivors if survivors else "none")
+        return 1 if survivors else 0
+    if "--t1" in sys.argv:
+        selected = [entry for entry in MC if entry[0] in {"convex/candidate/validation.ts", "convex/candidate/propose.ts", "convex/candidate/proposeLogic.ts"}]
+        survivors = sweep("convex T1 validation", selected, lambda mod: CONVEX_ROOT / mod, CONVEX_CMD, CONVEX_ROOT)
+        print("\nT1 SURVIVORS:", survivors if survivors else "none")
         return 1 if survivors else 0
     if "--c3" in sys.argv:
         selected = [entry for entry in MC if entry[0] == "convex/candidate/receipts.ts"]

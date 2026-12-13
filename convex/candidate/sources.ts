@@ -23,6 +23,7 @@ export const applyIngestion = internalMutation({
     // An unchanged page keeps its excerpts and any receipts built on them.
     if (source.snapshotHash === args.snapshotHash) {
       await ctx.db.patch(args.sourceId, { status: "ingested", failureMessage: undefined });
+      await ctx.scheduler.runAfter(0, internal.candidate.propose.proposeForSource, { candidateId: args.candidateId, sourceId: args.sourceId });
       return "ingested";
     }
     // Re-ingestion is idempotent: replace this source's old excerpt set and invalidate receipts first.
@@ -46,6 +47,7 @@ export const applyIngestion = internalMutation({
       await ctx.db.insert("excerpts", { candidateId: args.candidateId, sourceId: args.sourceId, text, location: `p${i + 1}`, snapshotHash: args.snapshotHash, dateCandidates: [], effectiveDate: null, createdAt: Date.now() });
     }
     await ctx.db.patch(args.sourceId, { status: "ingested", failureMessage: undefined, snapshotHash: args.snapshotHash });
+    await ctx.scheduler.runAfter(0, internal.candidate.propose.proposeForSource, { candidateId: args.candidateId, sourceId: args.sourceId });
     return "ingested";
   },
 });
