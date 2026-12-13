@@ -13,7 +13,14 @@ const args = { tokenIdentifier: v.string(), reason: v.string() };
 /** The user linked to a sign-in identity (ID1). Two links for one token fail closed (`unique` throws). */
 async function userByToken(ctx: MutationCtx, tokenIdentifier: string) {
   const link = await ctx.db.query("identities").withIndex("by_token", (q) => q.eq("tokenIdentifier", tokenIdentifier)).unique();
-  return link ? await ctx.db.get(link.userId) : null;
+  if (!link) return null;
+  // A person their identity provider reported deleted can never be granted anything.
+  const deleted = await ctx.db
+    .query("webhookEvents")
+    .withIndex("by_provider_type_subject", (q) => q.eq("provider", link.provider).eq("type", "user.deleted").eq("subject", link.subject))
+    .first();
+  if (deleted) throw new ConvexError("identity_deleted");
+  return await ctx.db.get(link.userId);
 }
 
 function requireReason(reason: string): string {

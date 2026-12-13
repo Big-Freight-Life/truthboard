@@ -6,7 +6,9 @@ import { modules } from "../test.setup";
 import { STAND_IN_ISSUER } from "./authProviders";
 import { receive as receiveFunction, record } from "./webhooks";
 
-const SECRET = "stand-in-webhook-signing-value-for-tests-only";
+// Test-only Svix-format secrets: `whsec_` and the base64 of fixed bytes.
+const SECRET = `whsec_${Buffer.alloc(32, 7).toString("base64")}`;
+const OTHER_SECRET = `whsec_${Buffer.alloc(32, 9).toString("base64")}`;
 const alice = { subject: "user_alice", issuer: STAND_IN_ISSUER };
 const bob = { subject: "user_bob", issuer: STAND_IN_ISSUER };
 
@@ -14,7 +16,8 @@ beforeEach(() => vi.stubEnv("TRUTHBOARD_STAND_IN_WEBHOOK_SECRET", SECRET));
 afterEach(() => vi.unstubAllEnvs());
 
 async function signed(body: string, eventId: string, secret = SECRET, at = Math.floor(Date.now() / 1000)) {
-  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const raw = new Uint8Array(Buffer.from(secret.slice("whsec_".length), "base64"));
+  const key = await crypto.subtle.importKey("raw", raw, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
   const mac = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(`${eventId}.${at}.${body}`));
   const signature = Buffer.from(new Uint8Array(mac)).toString("base64");
   return { body, headers: { "webhook-id": eventId, "webhook-timestamp": String(at), "webhook-signature": `v1,${signature}` } };
@@ -93,7 +96,7 @@ describe("user-deleted webhook", () => {
   it("rejects an unverifiable delivery and records nothing", async () => {
     const t = convexTest(schema, modules);
     await t.withIdentity(alice).mutation(api.identity.session.chooseRole, { role: "candidate" });
-    const forged = await signed(userDeleted("user_alice"), "evt_1", "some-other-signing-value-of-enough-length");
+    const forged = await signed(userDeleted("user_alice"), "evt_1", OTHER_SECRET);
     expect(await receive(t, forged)).toEqual({ outcome: "rejected" });
     const stale = await signed(userDeleted("user_alice"), "evt_1", SECRET, Math.floor(Date.now() / 1000) - 3600);
     expect(await receive(t, stale)).toEqual({ outcome: "rejected" });

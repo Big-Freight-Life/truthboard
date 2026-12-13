@@ -1,5 +1,6 @@
 import {
   IdentityAdapterError,
+  isInvitableRole,
   normalizeEmail,
   type IdentityAdapter,
   type IdentityEvent,
@@ -7,7 +8,7 @@ import {
   type LinkedInProfile,
   type WebhookDelivery,
 } from "./adapter";
-import { assertStandInAllowed, STAND_IN_ISSUER } from "./authProviders";
+import { assertStandInAllowed, sameIssuer, STAND_IN_ISSUER } from "./authProviders";
 
 /**
  * STAND-IN, NOT A REAL IDENTITY PROVIDER. Dev, test and e2e only, until the real adapter replaces it in F1.
@@ -15,10 +16,12 @@ import { assertStandInAllowed, STAND_IN_ISSUER } from "./authProviders";
  * Built only where the stand-in provider is allowed (`assertStandInAllowed`): never without TRUTHBOARD_STAND_IN_JWKS and
  * never beside a production Clerk issuer. It makes no outbound request and never sends email. Organizations and
  * invitations live in this object's memory only, so they last as long as one adapter instance (a test, or one function
- * call). Its webhook signatures follow the Svix scheme the real provider uses, so the same contract tests apply.
+ * call). Its webhook signing is the Svix (Standard Webhooks) scheme the real provider uses, byte for byte: the secret is
+ * `whsec_<base64>` and the HMAC key is the decoded part, pinned by the published Svix test vector, so the same contract
+ * tests apply to both.
  */
 export type StandInOptions = {
-  /** Shared signing value for stand-in webhook deliveries. Without one, every delivery is rejected. */
+  /** Svix-format signing secret (`whsec_<base64>`, at least 24 key bytes). Without one, every delivery is rejected. */
   webhookSecret?: string;
   /** Subjects that "signed in with LinkedIn", for tests. */
   linkedInProfiles?: Record<string, LinkedInProfile>;
@@ -28,15 +31,13 @@ export type StandInOptions = {
 
 type Env = Record<string, string | undefined>;
 
-const MIN_SECRET_LENGTH = 32;
+const SECRET_PREFIX = "whsec_";
+const MIN_KEY_BYTES = 24;
 const TOLERANCE_SECONDS = 5 * 60;
 
 export function createStandInAdapter(env: Env, options: StandInOptions = {}): IdentityAdapter {
   assertStandInAllowed(env);
-  const secret = options.webhookSecret || undefined;
-  if (secret !== undefined && secret.length < MIN_SECRET_LENGTH) {
-    throw new Error(`The stand-in webhook signing value must be at least ${MIN_SECRET_LENGTH} characters.`);
-  }
+  const signingKey = options.webhookSecret ? parseSigningSecret(options.webhookSecret) : undefined;
   const linkedIn = new Map(Object.entries(options.linkedInProfiles ?? {}));
   const sso = new Map(Object.entries(options.ssoConnections ?? {}).map(([domain, id]) => [domain.toLowerCase(), id]));
   const organizations = new Set<string>();
@@ -48,7 +49,8 @@ export function createStandInAdapter(env: Env, options: StandInOptions = {}): Id
     provider: "stand-in",
     isStandIn: true,
     issuer: STAND_IN_ISSUER,
-    ownsIssuer: (issuer) => issuer === STAND_IN_ISSUER,
+    // The same comparison providerForIssuer uses for every provider (a test checks they agree).
+    ownsIssuer: (issuer) => sameIssuer(issuer, STAND_IN_ISSUER),
 
     linkedIn: {
       async profile(subject) {
@@ -76,6 +78,7 @@ export function createStandInAdapter(env: Env, options: StandInOptions = {}): Id
         return { organizationId };
       },
       async invite({ organizationId, email, companyRole }) {
+        if (!isInvitableRole(companyRole)) throw new IdentityAdapterError("invalid_role");
         const normalized = normalizeEmail(email);
         if (!normalized) throw new IdentityAdapterError("invalid_email");
         if (!organizations.has(organizationId)) throw new IdentityAdapterError("organization_not_found");
@@ -102,13 +105,22 @@ export function createStandInAdapter(env: Env, options: StandInOptions = {}): Id
     },
 
     webhooks: {
-      verify: (delivery, nowMs) => (secret ? verifyDelivery(secret, delivery, nowMs) : Promise.resolve(null)),
+      verify: (delivery, nowMs) => (signingKey ? verifyDelivery(signingKey, delivery, nowMs) : Promise.resolve(null)),
     },
   };
 }
 
-/** Svix-style: HMAC-SHA256 over `id.timestamp.body`, header `v1,<base64>` (several, space-separated, allowed). */
-async function verifyDelivery(secret: string, delivery: WebhookDelivery, nowMs: number): Promise<IdentityEvent | null> {
+/** Svix secret format: `whsec_` then base64; the key is the decoded bytes. Throws on anything else. */
+function parseSigningSecret(secret: string): Uint8Array<ArrayBuffer> {
+  const key = secret.startsWith(SECRET_PREFIX) ? decodeBase64(secret.slice(SECRET_PREFIX.length)) : null;
+  if (!key || key.length < MIN_KEY_BYTES) {
+    throw new Error(`The stand-in webhook signing secret must be ${SECRET_PREFIX}<base64> with at least ${MIN_KEY_BYTES} key bytes.`);
+  }
+  return key;
+}
+
+/** Svix: HMAC-SHA256 over `id.timestamp.body`, header `v1,<base64>` (several, space-separated, allowed). */
+async function verifyDelivery(signingKey: Uint8Array<ArrayBuffer>, delivery: WebhookDelivery, nowMs: number): Promise<IdentityEvent | null> {
   const eventId = delivery.headers["webhook-id"];
   const timestamp = delivery.headers["webhook-timestamp"];
   const signatures = delivery.headers["webhook-signature"];
@@ -116,7 +128,7 @@ async function verifyDelivery(secret: string, delivery: WebhookDelivery, nowMs: 
   const seconds = Number(timestamp);
   if (Math.abs(nowMs / 1000 - seconds) > TOLERANCE_SECONDS) return null;
 
-  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["verify"]);
+  const key = await crypto.subtle.importKey("raw", signingKey, { name: "HMAC", hash: "SHA-256" }, false, ["verify"]);
   const signed = new TextEncoder().encode(`${eventId}.${timestamp}.${delivery.body}`);
   let verified = false;
   for (const entry of signatures.split(" ")) {

@@ -20,7 +20,11 @@ export const identityProviderValidator = v.union(v.literal("stand-in"), v.litera
 export type IdentityProviderName = Infer<typeof identityProviderValidator>;
 
 /** Company roles an invitation may carry (spec 6b, 13a). Echoed by the provider, never read back as an authority. */
-export type InvitableRole = "admin" | "recruiter" | "hiring_manager";
+export const INVITABLE_ROLES = ["admin", "recruiter", "hiring_manager"] as const;
+export type InvitableRole = (typeof INVITABLE_ROLES)[number];
+
+/** Runtime check: the type alone does not stop a caller passing any string. */
+export const isInvitableRole = (role: unknown): role is InvitableRole => (INVITABLE_ROLES as readonly unknown[]).includes(role);
 
 /** Name and photo are identity fields (spec 2): masked from employers until a reveal, like every identity field. */
 export type LinkedInProfile = { name: string; photoUrl?: string };
@@ -45,7 +49,7 @@ export type IdentityEvent =
   | { type: "user.deleted"; eventId: string; subject: string; occurredAt: number }
   | { type: "ignored"; eventId: string; occurredAt: number };
 
-export type IdentityAdapterErrorCode = "invalid_email" | "organization_not_found" | "invitation_exists" | "invitation_not_found";
+export type IdentityAdapterErrorCode = "invalid_email" | "invalid_role" | "organization_not_found" | "invitation_exists" | "invitation_not_found";
 
 export class IdentityAdapterError extends Error {
   readonly code: IdentityAdapterErrorCode;
@@ -77,7 +81,7 @@ export interface IdentityAdapter {
 
   organizations: {
     create(input: { name: string }): Promise<{ organizationId: string }>;
-    /** One pending invitation per organization and email. Throws `IdentityAdapterError`. */
+    /** One pending invitation per organization and email; the role must be invitable. Throws `IdentityAdapterError`. */
     invite(input: { organizationId: string; email: string; companyRole: InvitableRole }): Promise<Invitation>;
     /** Idempotent. Throws `invitation_not_found` for an unknown id. */
     revoke(input: { invitationId: string }): Promise<Invitation>;

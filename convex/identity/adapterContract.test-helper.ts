@@ -34,6 +34,7 @@ export function describeIdentityAdapterContract(name: string, makeFixture: () =>
       test("owns exactly its own issuer, never a lookalike", async () => {
         const { adapter } = await makeFixture();
         expect(adapter.ownsIssuer(adapter.issuer)).toBe(true);
+        expect(adapter.ownsIssuer(`${adapter.issuer}/`)).toBe(true);
         for (const other of [`${adapter.issuer}.evil.example`, `${adapter.issuer}/other`, "https://issuer.example", ""]) {
           expect(adapter.ownsIssuer(other), other).toBe(false);
         }
@@ -98,6 +99,19 @@ export function describeIdentityAdapterContract(name: string, makeFixture: () =>
           expect(await codeOf(adapter.organizations.invite({ organizationId: org.organizationId, email, companyRole: "admin" })), email).toBe("invalid_email");
         }
         expect(await codeOf(adapter.organizations.invite({ organizationId: "org_missing", email: "pat@acme.example", companyRole: "admin" }))).toBe("organization_not_found");
+      });
+
+      test("refuses any role that is not an invitable company role", async () => {
+        const { adapter } = await makeFixture();
+        const org = await adapter.organizations.create({ name: "Acme" });
+        for (const companyRole of ["operator", "candidate", "viewer", "Admin", "", "admin "]) {
+          const input = { organizationId: org.organizationId, email: "pat@acme.example", companyRole } as unknown as Parameters<typeof adapter.organizations.invite>[0];
+          expect(await codeOf(adapter.organizations.invite(input)), companyRole).toBe("invalid_role");
+        }
+        for (const companyRole of ["admin", "recruiter", "hiring_manager"] as const) {
+          const other = await adapter.organizations.create({ name: companyRole });
+          expect(await codeOf(adapter.organizations.invite({ organizationId: other.organizationId, email: "pat@acme.example", companyRole })), companyRole).toBe("ok");
+        }
       });
 
       test("allows one pending invitation per organization and email, and a new one after a revoke", async () => {

@@ -129,16 +129,37 @@ describe("identity links (ID1)", () => {
     expect(await t.withIdentity(alice).query(api.identity.session.current, {})).toEqual({ state: "anonymous" });
   });
 
-  it("fails closed when a link's provider or subject disagrees with the verified token", async () => {
+  it("reaches the same user however the provider's issuer is spelled, so role choice cannot create a second user", async () => {
+    vi.stubEnv("CLERK_JWT_ISSUER_DOMAIN", "https://clerk.truthboard.example");
     const t = make();
+    const plain = t.withIdentity({ subject: "user_2abc", issuer: "https://clerk.truthboard.example" });
+    const slashed = t.withIdentity({ subject: "user_2abc", issuer: "https://clerk.truthboard.example/" });
+    await plain.mutation(api.identity.session.chooseRole, { role: "candidate" });
+    expect(await slashed.query(api.identity.session.current, {})).toEqual({ state: "ready", role: "candidate", sessionType: "candidate-web" });
+    await expect(slashed.mutation(api.identity.session.chooseRole, { role: "recruiter" })).rejects.toThrow(/role_already_set/);
+    const [users, links] = await t.run(async (ctx) => [await ctx.db.query("users").collect(), await ctx.db.query("identities").collect()] as const);
+    expect(users).toHaveLength(1);
+    expect(links).toEqual([expect.objectContaining({ provider: "clerk", subject: "user_2abc" })]);
+  });
+
+  it("keeps the same subject from different providers apart", async () => {
+    vi.stubEnv("CLERK_JWT_ISSUER_DOMAIN", "https://example-app-12.clerk.accounts.dev");
+    const t = make();
+    await t.withIdentity(alice).mutation(api.identity.session.chooseRole, { role: "candidate" });
+    const clerkAlice = t.withIdentity({ subject: "user_alice", issuer: "https://example-app-12.clerk.accounts.dev" });
+    expect(await clerkAlice.query(api.identity.session.current, {})).toEqual({ state: "needs-role" });
+  });
+
+  it("fails closed when two links exist for one provider and subject", async () => {
+    const t = make();
+    await t.withIdentity(alice).mutation(api.identity.session.chooseRole, { role: "candidate" });
     await t.run(async (ctx) => {
-      const userId = await ctx.db.insert("users", { role: "recruiter", createdAt: 1 });
-      await ctx.db.insert("identities", { provider: "clerk", subject: "user_alice", tokenIdentifier: `${STAND_IN_ISSUER}|user_alice`, userId, createdAt: 1 });
-      const other = await ctx.db.insert("users", { role: "recruiter", createdAt: 1 });
-      await ctx.db.insert("identities", { provider: "stand-in", subject: "someone_else", tokenIdentifier: `${STAND_IN_ISSUER}|user_bob`, userId: other, createdAt: 1 });
+      const userId = await ctx.db.insert("users", { role: "recruiter", createdAt: 2 });
+      await ctx.db.insert("identities", { provider: "stand-in", subject: "user_alice", tokenIdentifier: `${STAND_IN_ISSUER}/|user_alice`, userId, createdAt: 2 });
     });
-    expect(await t.withIdentity(alice).query(api.identity.session.current, {})).toEqual({ state: "anonymous" });
-    expect(await t.withIdentity(bob).query(api.identity.session.current, {})).toEqual({ state: "anonymous" });
+    const outcome = await t.withIdentity(alice).query(api.identity.session.current, {}).then((r) => r, () => "refused");
+    expect(outcome).toBe("refused");
+    await expect(t.withIdentity(alice).mutation(api.identity.session.chooseRole, { role: "recruiter" })).rejects.toThrow();
   });
 
   it("fails closed when a link points at a user that does not exist", async () => {

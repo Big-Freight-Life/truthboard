@@ -100,6 +100,16 @@ describe("operator grant", () => {
     expect(await ask()).toEqual({ allowed: false, reason: "wrong_role" });
   });
 
+  it("refuses, without changing anything, a person their identity provider reported deleted", async () => {
+    const w = await buildWorld();
+    const target = await w.t.run((ctx) => insertUser(ctx, "gone", "recruiter"));
+    await w.t.run((ctx) => ctx.db.insert("webhookEvents", { provider: "stand-in", eventId: "evt_1", type: "user.deleted", subject: "gone", occurredAt: 1, processedAt: 1 }));
+    const outcome = await w.t.mutation(internal.authz.operators.grant, { tokenIdentifier: tokenOf("gone"), reason: "x" }).then(() => "ok", (e) => String(e.data ?? e.message));
+    expect(outcome).toContain("identity_deleted");
+    expect((await w.t.run((ctx) => ctx.db.get(target)))?.role).toBe("recruiter");
+    expect(await w.t.run((ctx) => ctx.db.query("auditLog").collect())).toEqual([]);
+  });
+
   it("fails closed, without changing anything, if two identity links share a token identifier", async () => {
     const w = await buildWorld();
     await w.t.run(async (ctx) => {

@@ -20,14 +20,24 @@ const ANONYMOUS: Session = { state: "anonymous" };
 
 /**
  * The only place a session is derived: the identity adapter's token-to-claims step. Identity comes from the verified
- * token, reduced to a provider and subject; the user comes from the `identities` link; the role comes from `users`; the
+ * token, reduced to a provider and subject; the user comes from the `identities` link for that provider and subject
+ * (never the raw issuer string); the role comes from `users`; the
  * session type comes from the role. Company membership is not a session claim: authz reads `memberships` on every
  * request. Nothing the browser sends (a claim in the token, an argument, a header) is read as a role, organization,
  * membership or session type.
  *
  * Fails closed to anonymous for a token from an issuer this deployment does not trust right now (including the stand-in
  * once it is disabled), for a subject whose provider reported it deleted, and for a link whose user is missing.
+ * Two links for one provider and subject throw rather than pick one.
  */
+/** The identity link for a provider and subject. Two links for one person fail closed (`unique` throws). */
+export async function findLink(ctx: QueryCtx | MutationCtx, provider: IdentityProviderName, subject: string) {
+  return await ctx.db
+    .query("identities")
+    .withIndex("by_provider_subject", (q) => q.eq("provider", provider).eq("subject", subject))
+    .unique();
+}
+
 export async function resolveSession(ctx: QueryCtx | MutationCtx): Promise<Session> {
   const identity = await ctx.auth.getUserIdentity();
   if (!identity) return ANONYMOUS;
@@ -40,12 +50,10 @@ export async function resolveSession(ctx: QueryCtx | MutationCtx): Promise<Sessi
     .first();
   if (deleted) return ANONYMOUS;
 
-  const link = await ctx.db
-    .query("identities")
-    .withIndex("by_token", (q) => q.eq("tokenIdentifier", identity.tokenIdentifier))
-    .unique();
+  // Keyed by provider and subject, not by the issuer string: the same person must reach the same user however the
+  // provider's issuer is spelled (a trailing slash, for one), or role choice could create a second user.
+  const link = await findLink(ctx, provider, identity.subject);
   if (!link) return { state: "needs-role", provider, subject: identity.subject, tokenIdentifier: identity.tokenIdentifier };
-  if (link.provider !== provider || link.subject !== identity.subject) return ANONYMOUS;
 
   const user = await ctx.db
     .query("users")

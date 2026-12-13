@@ -1,17 +1,19 @@
 import { describe, expect, test } from "vitest";
 import { describeIdentityAdapterContract } from "./adapterContract.test-helper";
 import type { WebhookDelivery } from "./adapter";
-import { STAND_IN_ISSUER } from "./authProviders";
+import { providerForIssuer, STAND_IN_ISSUER } from "./authProviders";
 import { createStandInAdapter } from "./standInAdapter";
 
 const JWKS = "data:application/json;base64,eyJrZXlzIjpbXX0=";
 const DEV_CLERK = "https://example-app-12.clerk.accounts.dev";
 const PROD_CLERK = "https://clerk.truthboard.example";
-const SECRET = "stand-in-webhook-signing-value-for-tests-only";
+// Test-only Svix-format secret: `whsec_` and the base64 of 32 fixed bytes.
+const SECRET = `whsec_${Buffer.alloc(32, 7).toString("base64")}`;
 
-/** Signs a delivery the way the stand-in (and Svix-style providers) expect: HMAC-SHA256 over `id.timestamp.body`. */
+/** Signs a delivery as Svix does: the key is the base64 part of `whsec_...`, HMAC-SHA256 over `id.timestamp.body`. */
 async function sign(secret: string, body: string, eventId: string, timestampSeconds: number): Promise<WebhookDelivery> {
-  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const raw = new Uint8Array(Buffer.from(secret.slice("whsec_".length), "base64"));
+  const key = await crypto.subtle.importKey("raw", raw, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
   const mac = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(`${eventId}.${timestampSeconds}.${body}`));
   const signature = Buffer.from(new Uint8Array(mac)).toString("base64");
   return { body, headers: { "webhook-id": eventId, "webhook-timestamp": String(timestampSeconds), "webhook-signature": `v1,${signature}` } };
@@ -54,8 +56,19 @@ describe("the stand-in adapter is marked and guarded like the stand-in provider"
     expect(createStandInAdapter({ TRUTHBOARD_STAND_IN_JWKS: JWKS, CLERK_JWT_ISSUER_DOMAIN: DEV_CLERK }).isStandIn).toBe(true);
   });
 
-  test("refuses a short webhook signing value, and verifies nothing when none is configured", async () => {
-    expect(() => createStandInAdapter({ TRUTHBOARD_STAND_IN_JWKS: JWKS }, { webhookSecret: "short" })).toThrow(/signing/i);
+  test("verifies the published Svix test vector: the secret is whsec_<base64> and the key is the decoded part", async () => {
+    const adapter = createStandInAdapter({ TRUTHBOARD_STAND_IN_JWKS: JWKS }, { webhookSecret: "whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw" });
+    const delivery = {
+      body: '{"test": 2432232314}',
+      headers: { "webhook-id": "msg_p5jXN8AQM9LWM0D4loKWxJek", "webhook-timestamp": "1614265330", "webhook-signature": "v1,g0hM9SsE+OTPJTGt/tmIKtSyZlE3uFJELVlNIOLJ1OE=" },
+    };
+    expect(await adapter.webhooks.verify(delivery, 1614265330 * 1000)).toEqual({ type: "ignored", eventId: "msg_p5jXN8AQM9LWM0D4loKWxJek", occurredAt: 1614265330 * 1000 });
+  });
+
+  test("refuses a signing secret that is not whsec_<base64> of at least 24 bytes, and verifies nothing without one", async () => {
+    for (const webhookSecret of ["short", "stand-in-webhook-signing-value-for-tests-only", Buffer.alloc(30, 7).toString("base64"), `whsec_${Buffer.alloc(8, 1).toString("base64")}`, "whsec_!!!not-base64!!!", "whsec_"]) {
+      expect(() => createStandInAdapter({ TRUTHBOARD_STAND_IN_JWKS: JWKS }, { webhookSecret }), webhookSecret).toThrow(/whsec_/);
+    }
     const unsigned = createStandInAdapter({ TRUTHBOARD_STAND_IN_JWKS: JWKS });
     const at = Math.floor(Date.now() / 1000);
     const delivery = await sign(SECRET, JSON.stringify({ type: "user.deleted", data: { id: "x" } }), "evt", at);
@@ -66,6 +79,14 @@ describe("the stand-in adapter is marked and guarded like the stand-in provider"
     const profiles = { pat: { name: "Pat", photoUrl: "https://img.example/p.png", profileUrl: "https://www.linkedin.com/in/pat", email: "pat@example.com" } };
     const adapter = createStandInAdapter({ TRUTHBOARD_STAND_IN_JWKS: JWKS }, { linkedInProfiles: profiles });
     expect(await adapter.linkedIn.profile("pat")).toEqual({ name: "Pat", photoUrl: "https://img.example/p.png" });
+  });
+
+  test("ownsIssuer and providerForIssuer agree on every issuer, because they share one comparison", () => {
+    const env = { TRUTHBOARD_STAND_IN_JWKS: JWKS };
+    const adapter = createStandInAdapter(env);
+    for (const issuer of [STAND_IN_ISSUER, `${STAND_IN_ISSUER}/`, `${STAND_IN_ISSUER}//`, `${STAND_IN_ISSUER}.evil.example`, `${STAND_IN_ISSUER}/x`, "https://stand-in.truthboard.invalid.", "HTTPS://STAND-IN.TRUTHBOARD.INVALID", "https://issuer.test", "", "/"]) {
+      expect(adapter.ownsIssuer(issuer), issuer).toBe(providerForIssuer(issuer, env) === "stand-in");
+    }
   });
 
   test("never sends an invite email", async () => {

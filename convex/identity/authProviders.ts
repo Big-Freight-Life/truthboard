@@ -16,6 +16,14 @@ function withoutTrailingSlash(issuer: string): string {
 }
 
 /**
+ * The one issuer comparison, used by `providerForIssuer` and by every adapter's `ownsIssuer`: exact, ignoring only
+ * trailing slashes. Never a prefix, suffix or host match.
+ */
+export function sameIssuer(issuer: string, expected: string): boolean {
+  return withoutTrailingSlash(issuer) === withoutTrailingSlash(expected);
+}
+
+/**
  * The single stand-in guard, shared by the auth config, the session and every stand-in adapter feature. The stand-in
  * exists only when TRUTHBOARD_STAND_IN_JWKS is set, and never beside a production Clerk issuer: then this throws.
  */
@@ -44,9 +52,9 @@ function isStandInAllowed(env: Env): boolean {
  * stand-in, even if Convex still accepted it.
  */
 export function providerForIssuer(issuer: string, env: Env): IdentityProviderName | null {
-  if (issuer === STAND_IN_ISSUER) return isStandInAllowed(env) ? "stand-in" : null;
+  if (sameIssuer(issuer, STAND_IN_ISSUER)) return isStandInAllowed(env) ? "stand-in" : null;
   const clerkIssuer = env.CLERK_JWT_ISSUER_DOMAIN || undefined;
-  if (clerkIssuer && issuer && withoutTrailingSlash(issuer) === withoutTrailingSlash(clerkIssuer)) return "clerk";
+  if (clerkIssuer && sameIssuer(issuer, clerkIssuer)) return "clerk";
   return null;
 }
 
