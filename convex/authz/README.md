@@ -5,7 +5,7 @@ The only code allowed to read protected tables. Status: contract, `authorize`, l
 - `contract.ts`: the typed contract (operations, `Capability`, `Decision`, `DenyReason`). Build against this.
 - `index.ts`: `authorize` (deny by default) and `candidateGate` (per-candidate checks; list reads must apply it to every row).
 - `logs.ts`: insert-only, hash-chained `auditLog` and `accessLog`; `verifyChain` detects edits, deletions and reordering.
-- `operators.ts`: internal-only, audited operator grant and revoke (run with deploy credentials, never from a browser). The target is named by its sign-in token identifier and found through the `identities` link (ID1); a person their identity provider reported deleted is refused (`identity_deleted`).
+- `operators.ts`: internal-only, audited operator grant and revoke (run with deploy credentials, never from a browser). The target is named by identity provider and subject and found through the `identities` link (ID1), as the session finds it. Grant refuses a person their identity provider reported deleted (`identity_deleted`); revoke never does, so a deleted person's operator role can always be removed.
 - `operatorCompanies.ts`: operator company queue, view, review, quota, suspend and reinstate. Each authorizes, writes and audits in one transaction.
 
 The actor comes from `resolveSession` (`convex/identity`, the identity adapter's token-to-claims step): user id and role only. Nothing here imports or names the identity provider; a repository test enforces it.

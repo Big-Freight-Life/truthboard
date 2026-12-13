@@ -12,17 +12,17 @@ export default defineSchema({
   }),
 
   // ID1: a sign-in identity linked to a user. Written only by convex/identity (role choice); read by the session and
-  // by authz (operator grants). The provider and subject come from a token Convex verified, never from request input.
+  // by authz (operator grant and revoke), both by (provider, subject) through `by_provider_subject`, so one person is one
+  // user however the issuer is spelled. The provider and subject come from a token Convex verified, never from input.
   identities: defineTable({
     provider: identityProviderValidator,
     subject: v.string(),
-    // issuer|subject exactly as Convex verified it: the session lookup key.
+    // issuer|subject as Convex verified it at role choice. A record only: no lookup uses it (sessions and operator
+    // grants use provider and subject).
     tokenIdentifier: v.string(),
     userId: v.id("users"),
     createdAt: v.number(),
-  })
-    .index("by_token", ["tokenIdentifier"])
-    .index("by_provider_subject", ["provider", "subject"]),
+  }).index("by_provider_subject", ["provider", "subject"]),
 
   // ID1: insert-only record of every verified identity-provider webhook event, so a replay is recognised and ignored.
   // A `user.deleted` row also signs the subject out for good; the deletion slice (S6) consumes these rows.
