@@ -24,9 +24,13 @@ import type * as candidate_ingestLogic from "../candidate/ingestLogic.js";
 import type * as candidate_receipts from "../candidate/receipts.js";
 import type * as candidate_sourceLimits from "../candidate/sourceLimits.js";
 import type * as candidate_sources from "../candidate/sources.js";
+import type * as identity_adapter from "../identity/adapter.js";
+import type * as identity_adapterFor from "../identity/adapterFor.js";
 import type * as identity_authProviders from "../identity/authProviders.js";
 import type * as identity_resolveSession from "../identity/resolveSession.js";
 import type * as identity_session from "../identity/session.js";
+import type * as identity_standInAdapter from "../identity/standInAdapter.js";
+import type * as identity_webhooks from "../identity/webhooks.js";
 
 import type {
   ApiFromModules,
@@ -51,9 +55,13 @@ declare const fullApi: ApiFromModules<{
   "candidate/receipts": typeof candidate_receipts;
   "candidate/sourceLimits": typeof candidate_sourceLimits;
   "candidate/sources": typeof candidate_sources;
+  "identity/adapter": typeof identity_adapter;
+  "identity/adapterFor": typeof identity_adapterFor;
   "identity/authProviders": typeof identity_authProviders;
   "identity/resolveSession": typeof identity_resolveSession;
   "identity/session": typeof identity_session;
+  "identity/standInAdapter": typeof identity_standInAdapter;
+  "identity/webhooks": typeof identity_webhooks;
 }>;
 
 /**

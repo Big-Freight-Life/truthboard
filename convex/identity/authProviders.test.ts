@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { buildAuthConfig, STAND_IN_APPLICATION_ID, STAND_IN_ISSUER } from "./authProviders";
+import { buildAuthConfig, providerForIssuer, STAND_IN_APPLICATION_ID, STAND_IN_ISSUER } from "./authProviders";
 
 const DEV_CLERK = "https://example-app-12.clerk.accounts.dev";
 const PROD_CLERK = "https://clerk.truthboard.example";
@@ -37,5 +37,30 @@ describe("buildAuthConfig", () => {
 
   test("an empty stand-in value is treated as unset", () => {
     expect(buildAuthConfig({ CLERK_JWT_ISSUER_DOMAIN: PROD_CLERK, TRUTHBOARD_STAND_IN_JWKS: "" }).providers).toHaveLength(1);
+  });
+});
+
+describe("providerForIssuer: which provider issued a token Convex already verified", () => {
+  test("names the stand-in only while the deployment allows the stand-in", () => {
+    expect(providerForIssuer(STAND_IN_ISSUER, { TRUTHBOARD_STAND_IN_JWKS: JWKS })).toBe("stand-in");
+    expect(providerForIssuer(STAND_IN_ISSUER, { TRUTHBOARD_STAND_IN_JWKS: JWKS, CLERK_JWT_ISSUER_DOMAIN: DEV_CLERK })).toBe("stand-in");
+    expect(providerForIssuer(STAND_IN_ISSUER, {})).toBeNull();
+    expect(providerForIssuer(STAND_IN_ISSUER, { TRUTHBOARD_STAND_IN_JWKS: "" })).toBeNull();
+    expect(providerForIssuer(STAND_IN_ISSUER, { TRUTHBOARD_STAND_IN_JWKS: JWKS, CLERK_JWT_ISSUER_DOMAIN: PROD_CLERK })).toBeNull();
+  });
+
+  test("names the real provider only for the configured issuer, ignoring a trailing slash", () => {
+    expect(providerForIssuer(PROD_CLERK, { CLERK_JWT_ISSUER_DOMAIN: PROD_CLERK })).toBe("clerk");
+    expect(providerForIssuer(PROD_CLERK, { CLERK_JWT_ISSUER_DOMAIN: `${PROD_CLERK}/` })).toBe("clerk");
+    expect(providerForIssuer(`${PROD_CLERK}/`, { CLERK_JWT_ISSUER_DOMAIN: PROD_CLERK })).toBe("clerk");
+    expect(providerForIssuer(PROD_CLERK, {})).toBeNull();
+  });
+
+  test("names nothing for any other issuer, including lookalikes", () => {
+    const env = { CLERK_JWT_ISSUER_DOMAIN: PROD_CLERK, TRUTHBOARD_STAND_IN_JWKS: JWKS };
+    for (const issuer of ["https://issuer.test", `${PROD_CLERK}.evil.example`, `${STAND_IN_ISSUER}.evil.example`, `${PROD_CLERK}/x`, ""]) {
+      expect(providerForIssuer(issuer, { ...env, CLERK_JWT_ISSUER_DOMAIN: DEV_CLERK }), issuer).toBeNull();
+      expect(providerForIssuer(issuer, { CLERK_JWT_ISSUER_DOMAIN: PROD_CLERK }), issuer).toBeNull();
+    }
   });
 });

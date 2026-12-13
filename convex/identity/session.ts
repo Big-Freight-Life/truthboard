@@ -22,7 +22,16 @@ export const chooseRole = mutation({
     const session = await resolveSession(ctx);
     if (session.state === "anonymous") throw new ConvexError("not_authenticated");
     if (session.state === "ready") throw new ConvexError("role_already_set");
-    await ctx.db.insert("users", { tokenIdentifier: session.tokenIdentifier, role, createdAt: Date.now() });
+    const now = Date.now();
+    const userId = await ctx.db.insert("users", { role, createdAt: now });
+    // The link is written in the same transaction as the user, from the verified session only.
+    await ctx.db.insert("identities", {
+      provider: session.provider,
+      subject: session.subject,
+      tokenIdentifier: session.tokenIdentifier,
+      userId,
+      createdAt: now,
+    });
     return { role };
   },
 });

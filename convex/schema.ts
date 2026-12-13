@@ -1,15 +1,41 @@
 import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
+import { identityProviderValidator } from "./identity/adapter";
 
 // PROVISIONAL (Plan 2 section 5): 2A tables only; counsel answers in 2B may change them.
 // Tables marked "stub" exist so authorization denials are testable now; their owning plans extend them.
 export default defineSchema({
+  // Who a person is in Truthboard. How they sign in lives in `identities` (ID1), so a provider swap never touches users.
   users: defineTable({
-    // issuer|subject from the verified token. Stable per person, never taken from request input.
-    tokenIdentifier: v.string(),
     role: v.union(v.literal("candidate"), v.literal("recruiter"), v.literal("operator")),
     createdAt: v.number(),
-  }).index("by_token", ["tokenIdentifier"]),
+  }),
+
+  // ID1: a sign-in identity linked to a user. Written only by convex/identity (role choice); read by the session and
+  // by authz (operator grants). The provider and subject come from a token Convex verified, never from request input.
+  identities: defineTable({
+    provider: identityProviderValidator,
+    subject: v.string(),
+    // issuer|subject exactly as Convex verified it: the session lookup key.
+    tokenIdentifier: v.string(),
+    userId: v.id("users"),
+    createdAt: v.number(),
+  })
+    .index("by_token", ["tokenIdentifier"])
+    .index("by_provider_subject", ["provider", "subject"]),
+
+  // ID1: insert-only record of every verified identity-provider webhook event, so a replay is recognised and ignored.
+  // A `user.deleted` row also signs the subject out for good; the deletion slice (S6) consumes these rows.
+  webhookEvents: defineTable({
+    provider: identityProviderValidator,
+    eventId: v.string(),
+    type: v.union(v.literal("user.deleted"), v.literal("ignored")),
+    subject: v.optional(v.string()),
+    occurredAt: v.number(),
+    processedAt: v.number(),
+  })
+    .index("by_provider_event", ["provider", "eventId"])
+    .index("by_provider_type_subject", ["provider", "type", "subject"]),
 
   companies: defineTable({
     name: v.string(),

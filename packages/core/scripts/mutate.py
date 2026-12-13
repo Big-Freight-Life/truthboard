@@ -386,6 +386,34 @@ MC = [
     ("convex/authz/operatorCompanies.ts", 'revealQuota: quota + 0', 'revealQuota: quota'),
     ("convex/authz/operatorCompanies.ts", '    await revokeActiveGrants(ctx, companyId);\n    await appendAudit(ctx, { actorId: actor.userId, action: "company.suspend"', '    await appendAudit(ctx, { actorId: actor.userId, action: "company.suspend"'),
     ("convex/authz/candidate.ts", 'if (!decision.allowed) throw new ConvexError(FORBIDDEN);', ""),
+    # identity adapter (ID1): token to claims, the stand-in guard, webhook verification and idempotency, identity links
+    ("convex/identity/resolveSession.ts", 'const provider = providerForIssuer(identity.issuer, process.env);', 'const provider = providerForIssuer(identity.issuer, process.env) ?? "stand-in";'),
+    ("convex/identity/resolveSession.ts", 'if (deleted) return ANONYMOUS;', ''),
+    ("convex/identity/resolveSession.ts", 'if (link.provider !== provider || link.subject !== identity.subject) return ANONYMOUS;', ''),
+    ("convex/identity/resolveSession.ts", 'if (link.provider !== provider || link.subject !== identity.subject)', 'if (link.provider !== provider)'),
+    ("convex/identity/resolveSession.ts", 'if (!user) return ANONYMOUS;', 'if (!user) return { state: "needs-role", provider, subject: identity.subject, tokenIdentifier: identity.tokenIdentifier };'),
+    ("convex/identity/resolveSession.ts", '.eq("type", "user.deleted").eq("subject", identity.subject))', '.eq("type", "user.deleted"))'),
+    ("convex/identity/authProviders.ts", 'return isStandInAllowed(env) ? "stand-in" : null;', 'return "stand-in";'),
+    ("convex/identity/authProviders.ts", 'withoutTrailingSlash(issuer) === withoutTrailingSlash(clerkIssuer)', 'issuer.startsWith(withoutTrailingSlash(clerkIssuer))'),
+    ("convex/identity/authProviders.ts", 'if (!env.TRUTHBOARD_STAND_IN_JWKS) {', 'if (false) {'),
+    ("convex/identity/authProviders.ts", 'if (clerkIssuer && !isDevelopmentClerkIssuer(clerkIssuer)) {', 'if (false) {'),
+    ("convex/identity/standInAdapter.ts", 'assertStandInAllowed(env);\n  const secret', 'const secret'),
+    ("convex/identity/standInAdapter.ts", 'if (secret !== undefined && secret.length < MIN_SECRET_LENGTH) {', 'if (false) {'),
+    ("convex/identity/standInAdapter.ts", 'if (Math.abs(nowMs / 1000 - seconds) > TOLERANCE_SECONDS) return null;', ''),
+    ("convex/identity/standInAdapter.ts", 'if (mac && (await crypto.subtle.verify("HMAC", key, mac, signed))) verified = true;', 'if (mac) verified = true;'),
+    ("convex/identity/standInAdapter.ts", 'if (!verified) return null;', ''),
+    ("convex/identity/standInAdapter.ts", 'if (version !== "v1" || !value) continue;', 'if (!value) continue;'),
+    ("convex/identity/standInAdapter.ts", 'if (typeof subject !== "string" || subject.length === 0) return null;', ''),
+    ("convex/identity/standInAdapter.ts", 'return profile.photoUrl === undefined ? { name: profile.name } : { name: profile.name, photoUrl: profile.photoUrl };', 'return profile;'),
+    ("convex/identity/standInAdapter.ts", 'existing.organizationId === organizationId && existing.email === normalized && existing.status === "pending"', 'existing.organizationId === organizationId && existing.email === normalized'),
+    ("convex/identity/standInAdapter.ts", 'existing.organizationId === organizationId && existing.email === normalized && existing.status === "pending"', 'existing.email === normalized && existing.status === "pending"'),
+    ("convex/identity/standInAdapter.ts", 'if (!organizations.has(organizationId)) throw new IdentityAdapterError("organization_not_found");', ''),
+    ("convex/identity/adapter.ts", 'at !== trimmed.lastIndexOf("@") || ', ''),
+    ("convex/identity/adapter.ts", ' || /\\s/.test(trimmed)', ''),
+    ("convex/identity/webhooks.ts", 'if (seen) return { outcome: "duplicate" };', ''),
+    ("convex/identity/webhooks.ts", '.eq("provider", event.provider).eq("eventId", event.eventId))', '.eq("provider", event.provider))'),
+    ("convex/identity/session.ts", '    await ctx.db.insert("identities", {', '    if (false) await ctx.db.insert("identities", {'),
+    ("convex/authz/operators.ts", '.withIndex("by_token", (q) => q.eq("tokenIdentifier", tokenIdentifier)).unique();', '.withIndex("by_token", (q) => q.eq("tokenIdentifier", tokenIdentifier)).first();'),
     # candidate domain: guards on every public function, tenant scope, cap, revise clearing, server-side hashes
     ("convex/candidate/receipts.ts", 'handler: async (ctx) => {\n    const { candidateId } = await requireCandidate(ctx);\n    return ctx.db.query("receipts")', 'handler: async (ctx) => {\n    const { candidateId } = { candidateId: undefined as any };\n    return ctx.db.query("receipts")'),
     ("convex/candidate/receipts.ts", 'const { candidateId } = await requireCandidate(ctx);\n    const rows = await ctx.db.query("receipts").withIndex("by_candidate", (q) => q.eq("candidateId", candidateId)).collect();\n    return checkCapacityCore', 'const { candidateId } = { candidateId: undefined as any };\n    const rows = await ctx.db.query("receipts").withIndex("by_candidate", (q) => q.eq("candidateId", candidateId)).collect();\n    return checkCapacityCore'),
@@ -644,7 +672,8 @@ def main():
         survivors = []
         if "core" in areas:
             survivors += sweep("core", M, lambda mod: pathlib.Path(f"src/{mod}.ts"))
-        convex = [e for e in MC if (("authz" in areas and e[0].startswith("convex/authz/")) or ("candidate" in areas and e[0].startswith("convex/candidate/")))]
+        # The identity adapter is part of the authorization surface: its sweep runs with authz.
+        convex = [e for e in MC if (("authz" in areas and e[0].startswith(("convex/authz/", "convex/identity/"))) or ("candidate" in areas and e[0].startswith("convex/candidate/")))]
         if convex:
             survivors += sweep("convex " + "+".join(sorted(areas & {"authz", "candidate"})), convex, lambda mod: CONVEX_ROOT / mod, CONVEX_CMD, CONVEX_ROOT)
         if "documents" in areas:

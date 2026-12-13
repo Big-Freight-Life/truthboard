@@ -1,4 +1,5 @@
 import type { AuthConfig } from "convex/server";
+import type { IdentityProviderName } from "./adapter";
 
 export const STAND_IN_ISSUER = "https://stand-in.truthboard.invalid";
 export const STAND_IN_APPLICATION_ID = "truthboard-stand-in";
@@ -7,6 +8,47 @@ type Env = Record<string, string | undefined>;
 
 // Clerk development instances are the only issuers the stand-in may sit beside.
 const isDevelopmentClerkIssuer = (issuer: string) => new URL(issuer).hostname.endsWith(".clerk.accounts.dev");
+
+function withoutTrailingSlash(issuer: string): string {
+  let end = issuer.length;
+  while (end > 0 && issuer[end - 1] === "/") end -= 1;
+  return issuer.slice(0, end);
+}
+
+/**
+ * The single stand-in guard, shared by the auth config, the session and every stand-in adapter feature. The stand-in
+ * exists only when TRUTHBOARD_STAND_IN_JWKS is set, and never beside a production Clerk issuer: then this throws.
+ */
+export function assertStandInAllowed(env: Env): void {
+  if (!env.TRUTHBOARD_STAND_IN_JWKS) {
+    throw new Error("The stand-in identity provider is not enabled on this deployment (TRUTHBOARD_STAND_IN_JWKS is unset).");
+  }
+  const clerkIssuer = env.CLERK_JWT_ISSUER_DOMAIN || undefined;
+  if (clerkIssuer && !isDevelopmentClerkIssuer(clerkIssuer)) {
+    throw new Error("Refusing to deploy: the stand-in auth provider must not run beside a production Clerk issuer.");
+  }
+}
+
+function isStandInAllowed(env: Env): boolean {
+  try {
+    assertStandInAllowed(env);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Which provider issued a token Convex has already verified, or null if it is no provider this deployment trusts now.
+ * Defence in depth behind the auth config: a stand-in token is refused the moment the deployment stops allowing the
+ * stand-in, even if Convex still accepted it.
+ */
+export function providerForIssuer(issuer: string, env: Env): IdentityProviderName | null {
+  if (issuer === STAND_IN_ISSUER) return isStandInAllowed(env) ? "stand-in" : null;
+  const clerkIssuer = env.CLERK_JWT_ISSUER_DOMAIN || undefined;
+  if (clerkIssuer && issuer && withoutTrailingSlash(issuer) === withoutTrailingSlash(clerkIssuer)) return "clerk";
+  return null;
+}
 
 /**
  * Providers allowed to issue tokens for this deployment. Clerk comes from CLERK_JWT_ISSUER_DOMAIN.
@@ -21,9 +63,7 @@ export function buildAuthConfig(env: Env): AuthConfig {
   if (clerkIssuer) providers.push({ domain: clerkIssuer, applicationID: "convex" });
 
   if (standInJwks) {
-    if (clerkIssuer && !isDevelopmentClerkIssuer(clerkIssuer)) {
-      throw new Error("Refusing to deploy: the stand-in auth provider must not run beside a production Clerk issuer.");
-    }
+    assertStandInAllowed(env);
     if (!standInJwks.startsWith("data:")) {
       throw new Error("The stand-in JWKS must be an inline data: URI, never a remote URL.");
     }

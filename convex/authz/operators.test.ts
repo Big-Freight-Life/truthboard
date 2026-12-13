@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { api, internal } from "../_generated/api";
 import { authorize } from "./index";
 import { verifyChain } from "./logs";
-import { buildWorld, who } from "./world.test-helper";
+import { buildWorld, insertUser, tokenOf, who } from "./world.test-helper";
 
 describe("operator grant", () => {
   it("is not reachable from any client: the public api type excludes it and a public call is refused", async () => {
@@ -15,8 +15,8 @@ describe("operator grant", () => {
 
   it("makes a user an operator and records who, what and why in the audit log in the same transaction", async () => {
     const w = await buildWorld();
-    const target = await w.t.run((ctx) => ctx.db.insert("users", { tokenIdentifier: "https://issuer.test|newop", role: "recruiter", createdAt: 1 }));
-    await w.t.mutation(internal.authz.operators.grant, { tokenIdentifier: "https://issuer.test|newop", reason: "  ops lead onboarding  " });
+    const target = await w.t.run((ctx) => insertUser(ctx, "newop", "recruiter", 1));
+    await w.t.mutation(internal.authz.operators.grant, { tokenIdentifier: tokenOf("newop"), reason: "  ops lead onboarding  " });
     const user = await w.t.run((ctx) => ctx.db.get(target));
     expect(user?.role).toBe("operator");
     const log = await w.t.run((ctx) => ctx.db.query("auditLog").collect());
@@ -27,27 +27,27 @@ describe("operator grant", () => {
 
   it("then lets that user use operator operations, and the session reports an operator session type", async () => {
     const w = await buildWorld();
-    await w.t.run((ctx) => ctx.db.insert("users", { tokenIdentifier: "https://issuer.test|newop", role: "recruiter", createdAt: 1 }));
-    await w.t.mutation(internal.authz.operators.grant, { tokenIdentifier: "https://issuer.test|newop", reason: "onboarding" });
+    await w.t.run((ctx) => insertUser(ctx, "newop", "recruiter", 1));
+    await w.t.mutation(internal.authz.operators.grant, { tokenIdentifier: tokenOf("newop"), reason: "onboarding" });
     expect(await w.t.withIdentity(who("newop")).query(api.identity.session.current, {})).toEqual({ state: "ready", role: "operator", sessionType: "operator-web" });
   });
 
   it("refuses an unknown user, and writes no audit entry", async () => {
     const w = await buildWorld();
-    const outcome = await w.t.mutation(internal.authz.operators.grant, { tokenIdentifier: "https://issuer.test|nobody", reason: "x" }).then(() => "ok", (e) => String(e.data ?? e.message));
+    const outcome = await w.t.mutation(internal.authz.operators.grant, { tokenIdentifier: tokenOf("nobody"), reason: "x" }).then(() => "ok", (e) => String(e.data ?? e.message));
     expect(outcome).toContain("user_not_found");
     expect(await w.t.run((ctx) => ctx.db.query("auditLog").collect())).toEqual([]);
   });
 
   it("refuses someone who already is an operator", async () => {
     const w = await buildWorld();
-    const outcome = await w.t.mutation(internal.authz.operators.grant, { tokenIdentifier: "https://issuer.test|operator", reason: "x" }).then(() => "ok", (e) => String(e.data ?? e.message));
+    const outcome = await w.t.mutation(internal.authz.operators.grant, { tokenIdentifier: tokenOf("operator"), reason: "x" }).then(() => "ok", (e) => String(e.data ?? e.message));
     expect(outcome).toContain("already_operator");
   });
 
   it("refuses a candidate with candidate data, so operators never hold candidate data", async () => {
     const w = await buildWorld();
-    const outcome = await w.t.mutation(internal.authz.operators.grant, { tokenIdentifier: "https://issuer.test|candidate", reason: "x" }).then(() => "ok", (e) => String(e.data ?? e.message));
+    const outcome = await w.t.mutation(internal.authz.operators.grant, { tokenIdentifier: tokenOf("candidate"), reason: "x" }).then(() => "ok", (e) => String(e.data ?? e.message));
     expect(outcome).toContain("has_candidate_data");
     expect((await w.t.run((ctx) => ctx.db.get(w.ids.candidate)))?.role).toBe("candidate");
   });
@@ -55,31 +55,31 @@ describe("operator grant", () => {
   it("refuses a non-candidate account that still holds candidate data", async () => {
     const w = await buildWorld();
     const id = await w.t.run(async (ctx) => {
-      const user = await ctx.db.insert("users", { tokenIdentifier: "https://issuer.test|mixed", role: "recruiter", createdAt: 1 });
+      const user = await insertUser(ctx, "mixed", "recruiter", 1);
       await ctx.db.insert("candidateSettings", { userId: user, visible: true, deleted: false });
       return user;
     });
-    const outcome = await w.t.mutation(internal.authz.operators.grant, { tokenIdentifier: "https://issuer.test|mixed", reason: "x" }).then(() => "ok", (e) => String(e.data ?? e.message));
+    const outcome = await w.t.mutation(internal.authz.operators.grant, { tokenIdentifier: tokenOf("mixed"), reason: "x" }).then(() => "ok", (e) => String(e.data ?? e.message));
     expect(outcome).toContain("has_candidate_data");
     expect((await w.t.run((ctx) => ctx.db.get(id)))?.role).toBe("recruiter");
   });
 
   it("refuses an active company member", async () => {
     const w = await buildWorld();
-    const outcome = await w.t.mutation(internal.authz.operators.grant, { tokenIdentifier: "https://issuer.test|recruiter", reason: "x" }).then(() => "ok", (e) => String(e.data ?? e.message));
+    const outcome = await w.t.mutation(internal.authz.operators.grant, { tokenIdentifier: tokenOf("recruiter"), reason: "x" }).then(() => "ok", (e) => String(e.data ?? e.message));
     expect(outcome).toContain("has_company_membership");
   });
 
   it("requires a reason", async () => {
     const w = await buildWorld();
-    await w.t.run((ctx) => ctx.db.insert("users", { tokenIdentifier: "https://issuer.test|newop", role: "recruiter", createdAt: 1 }));
-    const outcome = await w.t.mutation(internal.authz.operators.grant, { tokenIdentifier: "https://issuer.test|newop", reason: "  " }).then(() => "ok", (e) => String(e.data ?? e.message));
+    await w.t.run((ctx) => insertUser(ctx, "newop", "recruiter", 1));
+    const outcome = await w.t.mutation(internal.authz.operators.grant, { tokenIdentifier: tokenOf("newop"), reason: "  " }).then(() => "ok", (e) => String(e.data ?? e.message));
     expect(outcome).toContain("reason_required");
   });
 
   it("revoke returns an operator to recruiter and is audited too", async () => {
     const w = await buildWorld();
-    await w.t.mutation(internal.authz.operators.revoke, { tokenIdentifier: "https://issuer.test|operator", reason: "left the team" });
+    await w.t.mutation(internal.authz.operators.revoke, { tokenIdentifier: tokenOf("operator"), reason: "left the team" });
     expect((await w.t.run((ctx) => ctx.db.get(w.ids.operator)))?.role).toBe("recruiter");
     const log = await w.t.run((ctx) => ctx.db.query("auditLog").collect());
     expect(log.map((row) => row.action)).toEqual(["operator.revoke"]);
@@ -87,7 +87,7 @@ describe("operator grant", () => {
 
   it("revoke refuses someone who is not an operator", async () => {
     const w = await buildWorld();
-    const outcome = await w.t.mutation(internal.authz.operators.revoke, { tokenIdentifier: "https://issuer.test|recruiter", reason: "x" }).then(() => "ok", (e) => String(e.data ?? e.message));
+    const outcome = await w.t.mutation(internal.authz.operators.revoke, { tokenIdentifier: tokenOf("recruiter"), reason: "x" }).then(() => "ok", (e) => String(e.data ?? e.message));
     expect(outcome).toContain("not_operator");
   });
 
@@ -96,17 +96,17 @@ describe("operator grant", () => {
     const request = { op: "operator.companyMetadata", companyId: w.ids.company } as const;
     const ask = () => w.t.withIdentity(who("operator")).run((ctx) => authorize(ctx, request));
     expect((await ask()).allowed).toBe(true);
-    await w.t.mutation(internal.authz.operators.revoke, { tokenIdentifier: "https://issuer.test|operator", reason: "left the team" });
+    await w.t.mutation(internal.authz.operators.revoke, { tokenIdentifier: tokenOf("operator"), reason: "left the team" });
     expect(await ask()).toEqual({ allowed: false, reason: "wrong_role" });
   });
 
-  it("fails closed, without changing anything, if two user records share a token identifier", async () => {
+  it("fails closed, without changing anything, if two identity links share a token identifier", async () => {
     const w = await buildWorld();
     await w.t.run(async (ctx) => {
-      await ctx.db.insert("users", { tokenIdentifier: "https://issuer.test|dup", role: "recruiter", createdAt: 1 });
-      await ctx.db.insert("users", { tokenIdentifier: "https://issuer.test|dup", role: "recruiter", createdAt: 2 });
+      await insertUser(ctx, "dup", "recruiter", 1);
+      await insertUser(ctx, "dup", "recruiter", 2);
     });
-    const outcome = await w.t.mutation(internal.authz.operators.grant, { tokenIdentifier: "https://issuer.test|dup", reason: "x" }).then(() => "granted", () => "refused");
+    const outcome = await w.t.mutation(internal.authz.operators.grant, { tokenIdentifier: tokenOf("dup"), reason: "x" }).then(() => "granted", () => "refused");
     expect(outcome).toBe("refused");
     expect((await w.t.run((ctx) => ctx.db.query("users").collect())).filter((u) => u.role === "operator")).toHaveLength(1); // only the seeded operator
     expect(await w.t.run((ctx) => ctx.db.query("auditLog").collect())).toEqual([]);

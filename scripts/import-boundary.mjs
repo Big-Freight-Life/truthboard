@@ -6,6 +6,8 @@ const PROTECTED = new Set(['companies', 'memberships', 'jobs', 'candidateSetting
 const LOGS = new Set(['auditLog', 'accessLog']);
 // Tables owned by the candidate domain (convex/candidate): reachable only from there and from convex/authz.
 const CANDIDATE_OWNED = new Set(['sources', 'excerpts', 'receipts']);
+// Tables owned by the identity adapter (convex/identity, ID1): reachable only from there and from convex/authz.
+const IDENTITY_OWNED = new Set(['identities', 'webhookEvents']);
 const CANDIDATE_VALIDATOR_TABLES = new Set([...CANDIDATE_OWNED, 'users', '_storage']);
 const PUBLIC_BUILDERS = new Set(['query', 'mutation', 'action']);
 const BY_ID_METHODS = new Set(['get', 'patch', 'replace', 'delete']);
@@ -86,6 +88,7 @@ export function findViolations(sources) {
     if (exempt(normalized, source)) continue;
     const inAuthz = normalized.startsWith('convex/authz/');
     const inCandidate = normalized.startsWith('convex/candidate/');
+    const inIdentity = normalized.startsWith('convex/identity/');
     const isLogs = normalized === 'convex/authz/logs.ts';
     const builderNames = inCandidate ? publicBuilderNames(source) : null;
     const reported = new Set();
@@ -99,6 +102,7 @@ export function findViolations(sources) {
       }
       if (isLiteral(node) && !isValidatorId(node)) {
         if (!inAuthz && !inCandidate && CANDIDATE_OWNED.has(node.text)) report('candidate-owned table named outside convex/candidate and convex/authz');
+        if (!inAuthz && !inIdentity && IDENTITY_OWNED.has(node.text)) report('identity-owned table named outside convex/identity and convex/authz');
         if (!inAuthz && PROTECTED.has(node.text)) report('protected table named outside convex/authz');
         if (!isLogs && LOGS.has(node.text)) report('log table named outside convex/authz/logs.ts');
       }

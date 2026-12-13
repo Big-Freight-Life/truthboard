@@ -261,3 +261,21 @@ test('only the storage metadata read of the system tables is allowed, and only i
     assert.ok(findViolations([{ file: 'convex/candidate/x.ts', text: bad }]).length > 0, bad);
   }
 });
+
+test('identity-owned tables are named only in convex/identity and convex/authz', () => {
+  for (const table of ['identities', 'webhookEvents']) {
+    for (const file of ['convex/candidate/x.ts', 'convex/jobs/x.ts', 'convex/http.ts']) {
+      assert.ok(findViolations([{ file, text: `ctx.db.query("${table}").collect()` }]).length >= 1, `${file} ${table}`);
+      assert.ok(findViolations([{ file, text: `ctx.db.insert("${table}", {})` }]).length >= 1, `${file} ${table} insert`);
+    }
+    for (const file of ['convex/identity/x.ts', 'convex/authz/x.ts']) {
+      assert.deepEqual(findViolations([{ file, text: `ctx.db.query("${table}").collect(); ctx.db.insert("${table}", {})` }]), [], `${file} ${table}`);
+    }
+  }
+});
+
+test('the identity folder gets no by-id access and no protected tables', () => {
+  for (const text of ['ctx.db.get(id)', 'ctx.db.patch(id, {})', 'ctx.db.delete(id)', 'ctx.db.query("memberships")']) {
+    assert.ok(findViolations([{ file: 'convex/identity/x.ts', text }]).length >= 1, text);
+  }
+});
