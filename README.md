@@ -55,6 +55,10 @@ The current Next.js app is an early skeleton. `prototype/` is the approved desig
 
 Report vulnerabilities privately; see [SECURITY.md](SECURITY.md).
 
+## Contributing
+
+Not open to outside contributions yet; see [CONTRIBUTING.md](CONTRIBUTING.md).
+
 ## License
 
 Truthboard is open source under the [Apache License 2.0](LICENSE). "Truthboard"™ and the logo are trademarks and

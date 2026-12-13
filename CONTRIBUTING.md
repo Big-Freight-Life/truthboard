@@ -1,5 +1,12 @@
 # Contributing
 
+> **We're not accepting outside contributions yet.** Truthboard is early-stage and is being built by its maintainers.
+> Pull requests, issues and comments from outside the project are turned off for now. You're welcome to read, clone
+> and fork the code under the Apache License 2.0 (see [TRADEMARKS.md](TRADEMARKS.md) for use of the name). To report
+> a security problem, see [SECURITY.md](SECURITY.md). For anything else: hello@bfl.design.
+
+The rest of this page applies to maintainers and to contributions once they open.
+
 Thanks for helping. Truthboard is licensed under the Apache License 2.0. By contributing, you agree that your
 contribution is licensed under the same license.
 
