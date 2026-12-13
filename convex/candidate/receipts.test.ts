@@ -45,6 +45,7 @@ describe("every public candidate function is guarded", () => {
       const calls = {
         list: () => c.query(ref.list, {}),
         capacity: () => c.query(ref.checkApprovalCapacity, {}),
+        preview: () => c.query(ref.preview, { receiptId: mine.receiptId }),
         approve: () => c.mutation(ref.approve, { receiptId: mine.receiptId, viewHash: mine.viewHash }),
         reject: () => c.mutation(ref.reject, { receiptId: mine.receiptId }),
         withdraw: () => c.mutation(ref.withdraw, { receiptId: mine.receiptId }),
@@ -259,5 +260,44 @@ describe("the twelve-receipt cap", () => {
     expect(await as(w, "candidate").query(api.candidate.receipts.checkApprovalCapacity, {})).toMatchObject({ ok: true });
     expect(await outcome(as(w, "candidate").mutation(api.candidate.receipts.approve, { receiptId: mine.receiptId, viewHash: mine.viewHash }))).toBe("ok");
     expect((await row(w, mine.receiptId))?.state).toBe("approved");
+  });
+});
+
+describe("preview and capacity counts", () => {
+  it("shows exactly the claim and excerpts the stored hash binds, and nothing identifying", async () => {
+    const w = await buildWorld();
+    const mine = await makeReceipt(w, w.ids.candidate, { claim: "shipped it" });
+    const view = await as(w, "candidate").query(api.candidate.receipts.preview, { receiptId: mine.receiptId });
+    expect(view).toMatchObject({ claim: "shipped it", viewHash: mine.viewHash, current: true, state: "suggested", version: 1 });
+    expect(view.excerpts).toEqual([{ id: mine.excerptId, location: "p1", text: "excerpt text" }]);
+    expect(Object.keys(view).sort()).toEqual(["claim", "current", "excerpts", "receiptId", "state", "version", "viewHash"]);
+  });
+  it("reports a stored hash that no longer matches the content as not current", async () => {
+    const w = await buildWorld();
+    const mine = await makeReceipt(w, w.ids.candidate);
+    await w.t.run((ctx) => ctx.db.patch(mine.excerptId, { text: "changed underneath" }));
+    expect((await as(w, "candidate").query(api.candidate.receipts.preview, { receiptId: mine.receiptId })).current).toBe(false);
+  });
+  it("never shows another candidate's excerpt even if a receipt points at it", async () => {
+    const w = await buildWorld();
+    const mine = await makeReceipt(w, w.ids.candidate);
+    const theirs = await makeReceipt(w, w.ids.otherCandidate);
+    await w.t.run((ctx) => ctx.db.patch(mine.receiptId, { excerptIds: [theirs.excerptId] }));
+    const view = await as(w, "candidate").query(api.candidate.receipts.preview, { receiptId: mine.receiptId });
+    expect(view.excerpts).toEqual([]);
+    expect(view.current).toBe(false);
+  });
+  it("hides another candidate's receipt as not_found", async () => {
+    const w = await buildWorld();
+    const theirs = await makeReceipt(w, w.ids.otherCandidate);
+    expect(await outcome(as(w, "candidate").query(api.candidate.receipts.preview, { receiptId: theirs.receiptId }))).toBe("not_found");
+  });
+  it("counts approved receipts against the limit of 12", async () => {
+    const w = await buildWorld();
+    expect(await as(w, "candidate").query(api.candidate.receipts.checkApprovalCapacity, {})).toMatchObject({ ok: true, approvedCount: 0, limit: 12 });
+    for (let i = 0; i < 3; i++) await makeReceipt(w, w.ids.candidate, { state: "approved" });
+    await makeReceipt(w, w.ids.candidate, { state: "withdrawn" });
+    await makeReceipt(w, w.ids.otherCandidate, { state: "approved" });
+    expect(await as(w, "candidate").query(api.candidate.receipts.checkApprovalCapacity, {})).toMatchObject({ ok: true, approvedCount: 3, limit: 12 });
   });
 });

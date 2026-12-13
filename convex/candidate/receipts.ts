@@ -1,5 +1,5 @@
 import { ConvexError, v } from "convex/values";
-import { approve as approveCore, checkApprovalCapacity as checkCapacityCore, invalidate as invalidateCore, reject as rejectCore, reviseReceipt as reviseCore, withdraw as withdrawCore, type ReceiptRecord } from "@truthboard/core";
+import { MAX_APPROVED_RECEIPTS, approve as approveCore, checkApprovalCapacity as checkCapacityCore, invalidate as invalidateCore, reject as rejectCore, reviseReceipt as reviseCore, withdraw as withdrawCore, type ReceiptRecord } from "@truthboard/core";
 import type { Id } from "../_generated/dataModel";
 import { mutation, query, type MutationCtx } from "../_generated/server";
 import { requireCandidate } from "../authz/candidate";
@@ -35,7 +35,29 @@ export const checkApprovalCapacity = query({
   handler: async (ctx) => {
     const { candidateId } = await requireCandidate(ctx);
     const rows = await ctx.db.query("receipts").withIndex("by_candidate", (q) => q.eq("candidateId", candidateId)).collect();
-    return checkCapacityCore(rows.filter((r) => r.state === "approved").map((r) => r._id), "capacity-check");
+    const approved = rows.filter((r) => r.state === "approved").map((r) => r._id);
+    return { ...checkCapacityCore(approved, "capacity-check"), approvedCount: approved.length, limit: MAX_APPROVED_RECEIPTS };
+  },
+});
+
+/**
+ * The exact view a recruiter would see for one receipt: the claim and the excerpts in order, nothing more (no identity,
+ * no source URL). `viewHash` is the stored one a confirmation binds to; `current` says it still matches the content.
+ */
+export const preview = query({
+  args: receiptArgs,
+  handler: async (ctx, { receiptId }) => {
+    const { candidateId } = await requireCandidate(ctx);
+    const row = await ctx.db.get(receiptId);
+    if (!row || row.candidateId !== candidateId) throw new ConvexError("not_found");
+    const found = await Promise.all(row.excerptIds.map((id) => ctx.db.get(id)));
+    const excerpts = found.filter((e): e is NonNullable<typeof e> => e !== null && e.candidateId === candidateId);
+    const recomputed = excerpts.length === row.excerptIds.length ? await viewHashFor(row.claim, excerpts) : null;
+    return {
+      receiptId: row._id, state: row.state, version: row.version, claim: row.claim, viewHash: row.viewHash,
+      current: recomputed === row.viewHash,
+      excerpts: excerpts.map((e) => ({ id: e._id, location: e.location, text: e.text })),
+    };
   },
 });
 
