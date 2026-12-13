@@ -23,6 +23,8 @@ test("the hook blocks pushes to main, skipped hooks and pull request merges", ()
     "git push --all",
     "git push origin feature --no-verify",
     "git config core.hooksPath /dev/null",
+    "git config --unset core.hooksPath",
+    "git -c core.hooksPath=/dev/null push origin claude/x",
     "gh pr merge 22 --squash",
     "gh api -X PUT repos/o/r/pulls/22/merge",
   ]) {
@@ -43,6 +45,8 @@ test("the hook allows branch pushes, pull requests and ordinary commands", () =>
     "npm test",
     "git push origin claude/maintenance",
     "scripts/merge.sh 22",
+    "git config core.hooksPath",
+    "git config --get core.hooksPath",
     'git commit -qm "guards: agents can\'t push to main" && git push origin claude/x',
     "git add . && git commit -m 'docs: never push to main' && git push -q origin claude/prototype-sales-ideas",
   ]) {

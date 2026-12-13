@@ -50,7 +50,9 @@ test('only the top-level dev-server scratch directory is skipped; a nested direc
   }
 });
 
-test('an unreadable file fails the scan instead of being treated as clean', async () => {
+// Root ignores file permissions (cloud sandboxes run as root), so a file can't be made unreadable there.
+const runningAsRoot = typeof process.getuid === 'function' && process.getuid() === 0;
+test('an unreadable file fails the scan instead of being treated as clean', { skip: runningAsRoot && 'root ignores file permissions' }, async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'marker-'));
   try {
     const file = path.join(dir, 'locked.js');
