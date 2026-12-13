@@ -16,7 +16,9 @@ Truthboard is a U.S.-only evidence review layer for hiring. Candidates approve m
 
 ### Try the prototype
 
-The prototype is plain HTML and JavaScript with no build step:
+**Live demo:** https://big-freight-life.github.io/truthboard/ (sample data, kept in your browser; nothing is collected).
+
+Or run it locally. It's plain HTML and JavaScript with no build step:
 
 ```sh
 python3 prototype/serve.py
