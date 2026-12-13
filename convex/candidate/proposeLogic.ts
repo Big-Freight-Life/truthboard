@@ -1,4 +1,5 @@
-import { MAX_CLAIM_LENGTH, MAX_EXCERPTS_PER_RECEIPT } from "./validation";
+import { maskLinksAndEmails } from "./judgmentText";
+import { MAX_CLAIM_LENGTH, MAX_EXCERPTS_PER_RECEIPT } from "./receiptLimits";
 
 export const MAX_PROPOSALS = 20;
 export const MAX_GENERATION_EXCERPT_CHARS = 4_000;
@@ -8,13 +9,17 @@ export const MAX_GENERATION_OUTPUT_CHARS = 32_000;
 type Excerpt = { id: string; text: string };
 type Proposal = { claim: string; excerptIds: string[] };
 
-/** Only excerpts are projected; source titles, URLs, candidate ids and storage metadata cannot enter generation state. */
+/**
+ * Only excerpts are projected; source titles, URLs, candidate ids and storage metadata cannot enter generation state.
+ * Every cap counts code points (one unit throughout, so an emoji is one, never two), and the budget never goes negative.
+ */
 export function buildProposalState(excerpts: readonly Excerpt[]) {
   let remaining = MAX_GENERATION_STATE_CHARS;
   const projected = excerpts.map(({ id, text }) => {
-    const boundedText = Array.from(text).slice(0, Math.min(MAX_GENERATION_EXCERPT_CHARS, remaining)).join("");
-    const safeText = boundedText.replace(/\b(?:https?:\/\/|www\.)[^\s<>"']+/giu, "[link omitted]");
-    remaining -= boundedText.length; // the pre-redaction length, so removing links never frees budget for later excerpts
+    const bounded = Array.from(text).slice(0, Math.min(MAX_GENERATION_EXCERPT_CHARS, Math.max(0, remaining)));
+    remaining -= bounded.length; // the pre-redaction length, so removing links never frees budget for later excerpts
+    // Mask, then cut back to the bounded length: a placeholder longer than the link it replaced cannot break a cap.
+    const safeText = Array.from(maskLinksAndEmails(bounded.join(""))).slice(0, bounded.length).join("");
     return { excerptId: id, text: safeText };
   }).filter((item) => item.text.length > 0);
   return JSON.stringify({ excerpts: projected });

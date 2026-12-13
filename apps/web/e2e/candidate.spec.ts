@@ -58,6 +58,20 @@ test.describe('candidate workspace (stand-in candidate session, seeded receipts)
     await expect(page.getByRole('button', { name: 'Approve and share' })).toBeDisabled();
   });
 
+  test('shows why a revised receipt is not validated and offers a re-check', async ({ page }) => {
+    await page.getByRole('button', { name: 'Edit' }).first().click();
+    await page.getByLabel('Claim').fill('A claim waiting for its check');
+    await page.getByRole('button', { name: 'Save and review' }).click();
+    await expect(page.getByText('Version 2')).toBeVisible();
+    await page.getByRole('button', { name: 'My evidence' }).click();
+    // No judgment client runs in e2e, so the server records the check as unavailable for this version.
+    const card = page.getByRole('article').filter({ has: page.getByRole('heading', { name: 'A claim waiting for its check' }) });
+    await expect(card.getByText(/couldn.t check this evidence right now/)).toBeVisible();
+    await expect(card.getByRole('button', { name: 'Review and approve' })).toBeDisabled();
+    await card.getByRole('button', { name: 'Check again' }).click();
+    await expect(page.locator('#candidate-feedback')).toContainText('Try again in a minute');
+  });
+
   test('withdraws an approved receipt', async ({ page }) => {
     await page.getByRole('button', { name: 'Withdraw' }).first().click();
     await expect(page.getByRole('status')).toContainText('withdrawn');

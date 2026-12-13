@@ -8,7 +8,7 @@ import { buildProposalState, parseProposals } from "./proposeLogic";
 import { checkExcerptSupport, getJudgmentClient, getTextGenerator } from "./modelClients";
 
 type ProposeResult = { status: "unavailable" } | { status: "error" } | { status: "complete"; created: number; skipped: number };
-type ValidateResult = { status: "unavailable" | "unsupported" | "validated" | "stale" };
+type ValidateResult = { status: "unavailable" | "unsupported" | "masking_refused" | "validated" | "stale" };
 
 export const proposeForSource = internalAction({
   args: { candidateId: v.id("users"), sourceId: v.id("sources") },
@@ -53,12 +53,18 @@ export const validateReceipt = internalAction({
   args: { receiptId: v.id("receipts") },
   handler: async (ctx, { receiptId }): Promise<ValidateResult> => {
     const input = await ctx.runQuery(internal.candidate.validation.getForValidation, { receiptId });
-    if (!input) return { status: "unavailable" as const };
+    if (!input || input.excerpts.length === 0) return { status: "unavailable" as const };
+    // The candidate sees why a version was not validated; a newer version than the one checked ignores the result.
+    const outcome = async (status: "unavailable" | "unsupported" | "masking_refused") => {
+      await ctx.runMutation(internal.candidate.validation.recordCheck, { receiptId: input.receiptId, version: input.version, status });
+      return { status };
+    };
     const client = getJudgmentClient();
-    if (!client) return { status: "unavailable" as const };
+    if (!client) return outcome("unavailable");
     // Every cited excerpt must support the claim: one supporting excerpt cannot vouch for the others.
     for (const excerpt of input.excerpts) {
-      if (!(await checkExcerptSupport(client, excerpt.text, input.claim))) return { status: "unsupported" as const };
+      const support = await checkExcerptSupport(client, excerpt.text, input.claim, input.hiddenTerms);
+      if (support !== "supported") return outcome(support);
     }
     try {
       await ctx.runMutation(internal.candidate.validation.recordValidation, {

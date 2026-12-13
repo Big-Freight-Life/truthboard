@@ -4,6 +4,7 @@ import type { TextGenerator } from "../../packages/judgment/ai";
 import { createJudgmentClient } from "../../packages/judgment/client";
 import { decideNoul } from "../../packages/judgment/noul";
 import { supportRequest } from "../../packages/judgment/requests";
+import { maskLinksAndEmails } from "./judgmentText";
 
 type JudgmentClient = ReturnType<typeof createJudgmentClient>;
 type GeneratorFactory = () => TextGenerator | null;
@@ -20,12 +21,25 @@ export function configureModelClientsForTests(factories: { generator?: Generator
 export function getTextGenerator() { return generatorFactory(); }
 export function getJudgmentClient() { return judgmentFactory(); }
 
-export async function checkExcerptSupport(client: JudgmentClient, excerpt: string, claim: string): Promise<boolean> {
+export type SupportOutcome = "supported" | "unsupported" | "masking_refused" | "unavailable";
+
+/**
+ * One support judgment. Links and emails are masked first (as in generation state); text the judgment state checker
+ * still refuses is reported as masking_refused, never as unsupported, and is never sent. A provider error or an
+ * incomplete answer is unavailable: neither is evidence that the excerpt fails to support the claim.
+ */
+export async function checkExcerptSupport(client: JudgmentClient, excerpt: string, claim: string, hiddenTerms: readonly string[] = []): Promise<SupportOutcome> {
+  let request: ReturnType<typeof supportRequest>;
   try {
-    const request = supportRequest({ excerpt, claim }, []);
-    const result = await client(request);
-    return result.status === "complete" && decideNoul(result.answers.excerptSupportsClaim.noul) === "yes";
+    request = supportRequest({ excerpt: maskLinksAndEmails(excerpt), claim: maskLinksAndEmails(claim) }, hiddenTerms);
   } catch {
-    return false;
+    return "masking_refused";
+  }
+  try {
+    const result = await client(request);
+    if (result.status !== "complete") return "unavailable";
+    return decideNoul(result.answers.excerptSupportsClaim.noul) === "yes" ? "supported" : "unsupported";
+  } catch {
+    return "unavailable";
   }
 }

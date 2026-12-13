@@ -287,6 +287,19 @@ describe("refresh", () => {
     expect((await w.t.run((ctx) => ctx.db.get(sourceId)))?.status).toBe("ingested");
   });
 
+  it("re-runs the proposer only for a new snapshot: refreshing an unchanged page schedules no proposal", async () => {
+    const proposals = (w: Awaited<ReturnType<typeof buildWorld>>) => w.t.run(async (ctx) =>
+      (await ctx.db.system.query("_scheduled_functions").collect()).filter((job) => job.name.includes("proposeForSource")).length);
+    const w = await buildWorld();
+    const { sourceId } = await ingestedWithReceipt(w);
+    await refresh(w, "candidate", sourceId);
+    expect(await w.t.mutation(sources.applyIngestion as any, { generation: 2, candidateId: w.ids.candidate, sourceId, status: "ingested", text: "old text", snapshotHash: "same" })).toBe("ingested");
+    expect(await proposals(w)).toBe(0);
+    await w.t.run((ctx) => ctx.db.patch(sourceId, { status: "pending", fetchGeneration: 3 })); // a later fetch, past the refresh cooldown
+    expect(await w.t.mutation(sources.applyIngestion as any, { generation: 3, candidateId: w.ids.candidate, sourceId, status: "ingested", text: "brand new text", snapshotHash: "different" })).toBe("ingested");
+    expect(await proposals(w)).toBe(1);
+  });
+
   it("a changed page replaces the excerpts and invalidates dependent receipts", async () => {
     const w = await buildWorld();
     const { sourceId, excerptId, receiptId } = await ingestedWithReceipt(w);

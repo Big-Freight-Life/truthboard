@@ -2,6 +2,8 @@ import { claimHash } from "@truthboard/core";
 import { ConvexError, v } from "convex/values";
 import { internalMutation, internalQuery } from "../_generated/server";
 import { inputsHashFor, viewHashFor } from "./hashes";
+import { hiddenTermsFor } from "./hiddenTerms";
+import { MAX_CLAIM_LENGTH, MAX_EXCERPTS_PER_RECEIPT } from "./receiptLimits";
 
 /**
  * The only place a receipt is created from a proposal and the only place a receipt's `validation` record is written
@@ -9,8 +11,7 @@ import { inputsHashFor, viewHashFor } from "./hashes";
  * support check, which run the model) can call them, never a browser. Everything the model returned is treated as
  * untrusted input and re-checked here against the stored excerpts.
  */
-export const MAX_CLAIM_LENGTH = 500;
-export const MAX_EXCERPTS_PER_RECEIPT = 5;
+export { MAX_CLAIM_LENGTH, MAX_EXCERPTS_PER_RECEIPT };
 export const MAX_OPEN_SUGGESTIONS_PER_SOURCE = 20;
 
 const proposal = v.object({ claim: v.string(), excerptIds: v.array(v.id("excerpts")) });
@@ -51,10 +52,13 @@ export const getForValidation = internalQuery({
   handler: async (ctx, { receiptId }) => {
     const row = await ctx.db.get(receiptId);
     if (!row || row.state !== "suggested") return null;
+    // A claim with no excerpts has nothing to check, so it can never be validated (the support loop would not run).
+    if (row.excerptIds.length < 1 || row.excerptIds.length > MAX_EXCERPTS_PER_RECEIPT) return null;
     const found = await Promise.all(row.excerptIds.map((id) => ctx.db.get(id)));
     const excerpts = found.filter((e): e is NonNullable<typeof e> => e !== null && e.candidateId === row.candidateId && e.sourceId === row.sourceId);
     if (excerpts.length !== row.excerptIds.length) return null;
-    return { receiptId: row._id, version: row.version, claim: row.claim, claimHash: claimHash(row.claim), inputsHash: row.inputsHash, excerpts: excerpts.map((e) => ({ id: e._id, location: e.location, text: e.text })) };
+    const hiddenTerms = await hiddenTermsFor(ctx, row.candidateId);
+    return { receiptId: row._id, version: row.version, claim: row.claim, claimHash: claimHash(row.claim), inputsHash: row.inputsHash, hiddenTerms, excerpts: excerpts.map((e) => ({ id: e._id, location: e.location, text: e.text })) };
   },
 });
 
@@ -65,11 +69,29 @@ export const recordValidation = internalMutation({
     const row = await ctx.db.get(args.receiptId);
     if (!row || row.state !== "suggested") throw new ConvexError("not_found");
     if (row.version !== args.version || claimHash(row.claim) !== args.claimHash || row.inputsHash !== args.inputsHash) throw new ConvexError("stale_validation");
+    if (row.excerptIds.length < 1) throw new ConvexError("no_excerpts");
     const found = await Promise.all(row.excerptIds.map((id) => ctx.db.get(id)));
     const excerpts = found.filter((e): e is NonNullable<typeof e> => e !== null && e.candidateId === row.candidateId && e.sourceId === row.sourceId);
     // A missing excerpt changes the recomputed hash, so one comparison covers changed and vanished excerpts.
     if ((await inputsHashFor(excerpts)) !== row.inputsHash) throw new ConvexError("stale_validation");
-    await ctx.db.patch(row._id, { validation: { receiptId: row._id, receiptVersion: row.version, claimHash: args.claimHash, inputsHash: args.inputsHash }, updatedAt: Date.now() });
+    await ctx.db.patch(row._id, { validation: { receiptId: row._id, receiptVersion: row.version, claimHash: args.claimHash, inputsHash: args.inputsHash }, check: undefined, updatedAt: Date.now() });
     return null;
+  },
+});
+
+export const CHECK_OUTCOMES = ["checking", "unavailable", "unsupported", "masking_refused"] as const;
+const checkOutcome = v.union(...CHECK_OUTCOMES.map((status) => v.literal(status)));
+
+/**
+ * Records why the support check did not validate this version (or that one is running), for the candidate to see.
+ * Only for the version that was checked: a result for an older version is dropped, and it never touches `validation`.
+ */
+export const recordCheck = internalMutation({
+  args: { receiptId: v.id("receipts"), version: v.number(), status: checkOutcome },
+  handler: async (ctx, { receiptId, version, status }) => {
+    const row = await ctx.db.get(receiptId);
+    if (!row || row.state !== "suggested" || row.version !== version || row.validation !== null) return false;
+    await ctx.db.patch(receiptId, { check: { version, status, at: Date.now() }, updatedAt: Date.now() });
+    return true;
   },
 });
