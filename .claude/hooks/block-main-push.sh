@@ -10,16 +10,23 @@ block() { echo "Blocked by .claude/hooks/block-main-push.sh: $1. Push to a claud
 # Look at commands, not at quoted text (commit messages, PR bodies): drop quoted strings, then check each command
 # between ; & | and newlines. A quoted ref slips past this layer; the git pre-push guard still refuses it.
 bare="$(printf '%s' "$cmd" | sed -E "s/'[^']*'//g; s/\"[^\"]*\"//g")"
+gitseg='^[[:space:]]*([A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*[[:space:]]+)*git\b'
 while IFS= read -r seg || [ -n "$seg" ]; do
-  if printf '%s' "$seg" | grep -Eq '^[[:space:]]*([A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*[[:space:]]+)*git\b.*[[:space:]]push\b'; then
+  printf '%s' "$seg" | grep -Eq "$gitseg" || continue
+  if printf '%s' "$seg" | grep -Eq '[[:space:]]push\b'; then
     if printf '%s' "$seg" | grep -Eq '(^|[[:space:]:+])(refs/heads/)?main([[:space:]]|$)|[[:space:]]--(all|mirror)\b'; then
       block "git push to main"
+    fi
+  fi
+  # Changing or unsetting the hooks path disables the pre-push guard; reading it is fine.
+  if printf '%s' "$seg" | grep -Eq 'core\.hooksPath'; then
+    if printf '%s' "$seg" | grep -Eq -- 'core\.hooksPath=|--unset|--replace-all|--add|core\.hooksPath[[:space:]]+[^-[:space:]]'; then
+      block "changing core.hooksPath disables the pre-push guard"
     fi
   fi
 done < <(printf '%s' "$bare" | tr ';' '\n' | tr '&' '\n' | tr '|' '\n')
 # Skipping git hooks
 printf '%s' "$bare" | grep -Eq '(^|[[:space:]])--no-verify\b' && block "--no-verify skips the pre-push guard"
-printf '%s' "$bare" | grep -Eq 'core\.hooksPath' && block "changing core.hooksPath disables the pre-push guard"
 # Merging pull requests
 printf '%s' "$bare" | grep -Eq '(^|[;&|[:space:]])gh[[:space:]]+pr[[:space:]]+merge\b' && block "gh pr merge"
 printf '%s' "$cmd" | grep -Eq 'gh[[:space:]]+api\b.*pulls/[0-9]+/merge' && block "merging a pull request through the GitHub API"
