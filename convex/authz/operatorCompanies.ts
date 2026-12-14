@@ -1,3 +1,4 @@
+import { companyMessage } from "@truthboard/core";
 import { ConvexError, v } from "convex/values";
 import type { Id } from "../_generated/dataModel";
 import { mutation, type MutationCtx } from "../_generated/server";
@@ -23,6 +24,25 @@ async function operatorOnly(ctx: MutationCtx, request: RequestFor<"operator.comp
   return decision.capability.actor;
 }
 
+/**
+ * (J1) A decision as the company sees it in its review history: the plain action, plus the operator's optional
+ * message to the company (prototype company.js: the reviewer's note is shown "so the company knows why"). The
+ * operator's internal reason is a separate field that goes to the audit log only and never reaches the company.
+ */
+const REVIEW_LABEL = { approved: "Approved", rejected: "Rejected", "needs-info": "Needs info" } as const;
+/** Statuses that wait for the operator's review: listed in the queue only once the company was submitted. */
+const AWAITING_REVIEW: ReadonlySet<string> = new Set(["unreviewed", "needs-info"]);
+async function companyNote(ctx: MutationCtx, companyId: Id<"companies">, action: string, message: string | null) {
+  await ctx.db.insert("companyReviewNotes", { companyId, from: "operator", action, ...(message ? { text: message } : {}), at: Date.now() });
+}
+
+/** The optional company-facing message, checked before anything changes. */
+function messageFor(message: string | undefined): string | null {
+  const checked = companyMessage(message);
+  if ("problem" in checked) throw new ConvexError(checked.problem);
+  return checked.message;
+}
+
 function requireReason(reason: string): string {
   const trimmed = reason.trim();
   if (!trimmed) throw new ConvexError("reason_required");
@@ -38,7 +58,11 @@ export const queue = mutation({
       ? await ctx.db.query("companies").withIndex("by_creation_time").collect() // full-read: the operator asked for the whole review queue
       : await ctx.db.query("companies").withIndex("by_status", (q) => q.eq("status", wanted)).collect();
     await appendAudit(ctx, { actorId: actor.userId, action: "company.queue.read", targetKind: "queue", targetId: wanted ?? "all" });
+    // (J1) A company waiting for review (unreviewed, needs-info) is listed once its Admin submitted it (verified domain,
+    // a published job). Approved, rejected and suspended companies are always listed, submitted or not (e.g. approved
+    // automatically on a single-company instance), so the operator can always reach Suspend and Reinstate.
     return companies
+      .filter((company) => !AWAITING_REVIEW.has(company.status) || company.submittedAt !== undefined)
       .map((company) => ({
         id: company._id,
         name: company.name,
@@ -77,15 +101,21 @@ export const review = mutation({
     companyId: v.id("companies"),
     outcome: v.union(v.literal("approved"), v.literal("rejected"), v.literal("needs-info")),
     reason: v.string(),
+    message: v.optional(v.string()),
   },
-  handler: async (ctx, { companyId, outcome, reason }) => {
+  handler: async (ctx, { companyId, outcome, reason, message }) => {
     const actor = await operatorOnly(ctx, { op: "operator.manageCompany", companyId });
     const why = requireReason(reason);
+    const toCompany = messageFor(message);
     // A single-company instance has no operator review queue (spec 14.1): its company is approved on domain verification.
     if (companyApprovalRoute(await instanceMode(ctx)) !== "operator_review") throw new ConvexError("single_company_instance");
     const company = (await ctx.db.get(companyId))!;
     if (company.status !== "unreviewed" && company.status !== "needs-info") throw new ConvexError("invalid_transition");
+    // (J1) Only a company its Admin submitted, with its domain verified, can be reviewed.
+    if (company.submittedAt === undefined) throw new ConvexError("not_submitted");
+    if (!company.domainVerified) throw new ConvexError("domain_unverified");
     await ctx.db.patch(companyId, { status: outcome });
+    await companyNote(ctx, companyId, REVIEW_LABEL[outcome], toCompany);
     await appendAudit(ctx, { actorId: actor.userId, action: `company.review.${outcome}`, targetKind: "company", targetId: companyId, reason: why });
   },
 });
@@ -109,14 +139,16 @@ async function revokeActiveGrants(ctx: MutationCtx, companyId: Id<"companies">) 
 
 /** Suspension revokes this company's active reveal grants for good. Nothing in this file ever re-activates one. */
 export const suspend = mutation({
-  args: { companyId: v.id("companies"), reason: v.string() },
-  handler: async (ctx, { companyId, reason }) => {
+  args: { companyId: v.id("companies"), reason: v.string(), message: v.optional(v.string()) },
+  handler: async (ctx, { companyId, reason, message }) => {
     const actor = await operatorOnly(ctx, { op: "operator.manageCompany", companyId });
     const why = requireReason(reason);
+    const toCompany = messageFor(message);
     const company = (await ctx.db.get(companyId))!;
     if (company.status === "suspended") throw new ConvexError("invalid_transition");
     await ctx.db.patch(companyId, { status: "suspended", statusBeforeSuspension: company.status });
     await revokeActiveGrants(ctx, companyId);
+    await companyNote(ctx, companyId, "Suspended", toCompany);
     await appendAudit(ctx, { actorId: actor.userId, action: "company.suspend", targetKind: "company", targetId: companyId, reason: why });
   },
 });
@@ -126,14 +158,16 @@ export const suspend = mutation({
  * Suspension already revoked every grant, so any grant active now was created during the suspension: revoke it too.
  */
 export const reinstate = mutation({
-  args: { companyId: v.id("companies"), reason: v.string() },
-  handler: async (ctx, { companyId, reason }) => {
+  args: { companyId: v.id("companies"), reason: v.string(), message: v.optional(v.string()) },
+  handler: async (ctx, { companyId, reason, message }) => {
     const actor = await operatorOnly(ctx, { op: "operator.manageCompany", companyId });
     const why = requireReason(reason);
+    const toCompany = messageFor(message);
     const company = (await ctx.db.get(companyId))!;
     if (company.status !== "suspended") throw new ConvexError("invalid_transition");
     await revokeActiveGrants(ctx, companyId);
     await ctx.db.patch(companyId, { status: company.statusBeforeSuspension ?? "needs-info", statusBeforeSuspension: undefined });
+    await companyNote(ctx, companyId, "Reinstated", toCompany);
     await appendAudit(ctx, { actorId: actor.userId, action: "company.reinstate", targetKind: "company", targetId: companyId, reason: why });
   },
 });

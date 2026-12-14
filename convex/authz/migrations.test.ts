@@ -1,10 +1,10 @@
+import { companyNameKey } from "@truthboard/core";
 import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { internal } from "../_generated/api";
 import type { Id } from "../_generated/dataModel";
 import type { MutationCtx } from "../_generated/server";
 import * as migrations from "./migrations";
-import { companyNameKey } from "@truthboard/core";
 import { checkRegistry, MIGRATIONS, MIGRATION_ID, registry, resetDryRun, runStep, runToEnd, type Migration, type MigrationBatchResult } from "./migrations";
 import { REAL_ISSUER_ENV } from "../identity/authProviders";
 import { appendAccess } from "./logs";
@@ -53,7 +53,7 @@ async function seed(w: World) {
   return w.t.run(async (ctx) => {
     const ids: Id<"companies">[] = [];
     for (const site of ["https://ONE.example", "https://two.example", "https://Three.example", "https://FOUR.example", "https://five.example"]) {
-      ids.push(await ctx.db.insert("companies", { name: "Seed", website: site, domainVerified: false, status: "unreviewed", revealQuota: 0 }));
+      ids.push(await ctx.db.insert("companies", { name: "Seed", nameKey: "seed", website: site, domainVerified: false, status: "unreviewed", revealQuota: 0 }));
     }
     await ctx.db.insert("jobs", { companyId: ids[0]!, status: "draft" });
     await ctx.db.insert("jobs", { companyId: ids[1]!, status: "draft" });
@@ -160,9 +160,9 @@ describe("(SC1) dry run, resume, record and audit", () => {
     };
     const writes: ((db: MutationCtx["db"], id: Id<"companies">) => Promise<unknown>)[] = [
       (db, id) => db.patch(id, { website: "x" }),
-      (db, id) => db.replace(id, { name: "x", website: "x", domainVerified: false, status: "unreviewed", revealQuota: 0 }),
+      (db, id) => db.replace(id, { name: "x", nameKey: "x", website: "x", domainVerified: false, status: "unreviewed", revealQuota: 0 }),
       (db, id) => db.delete(id),
-      (db) => db.insert("companies", { name: "x", website: "x", domainVerified: false, status: "unreviewed", revealQuota: 0 }),
+      (db) => db.insert("companies", { name: "x", nameKey: "x", website: "x", domainVerified: false, status: "unreviewed", revealQuota: 0 }),
     ];
     const w = await buildWorld();
     await seed(w);
@@ -307,7 +307,7 @@ describe("(SC1) dry run, resume, record and audit", () => {
       async batch({ db }) {
         expect(Object.keys(db).sort()).toEqual(["delete", "get", "insert", "normalizeId", "patch", "query", "replace", "system"]);
         expect(Object.isFrozen(db)).toBe(true);
-        const id = await db.insert("companies", { name: "Allowed", website: "https://allowed.example", domainVerified: false, status: "unreviewed", revealQuota: 0 });
+        const id = await db.insert("companies", { name: "Allowed", nameKey: "allowed", website: "https://allowed.example", domainVerified: false, status: "unreviewed", revealQuota: 0 });
         await db.patch(id, { website: "https://allowed.example/a" });
         await db.patch("companies", id, { revealQuota: 1 });
         return { cursor: null, done: true, changed: 1 };
@@ -448,14 +448,14 @@ describe("(SC1) the migration functions are internal and run the production regi
     for (const m of MIGRATIONS) expect(m.id < SMOKE_MIGRATION.id).toBe(true);
   });
 
-  it("the smoke migration backfills missing company name keys, and only those", async () => {
+  it("the smoke migration backfills missing company creation times, and only those", async () => {
     const w = await buildWorld();
     const ids = await seed(w);
-    await w.t.run((ctx) => ctx.db.patch(ids[0]!, { nameKey: "kept" }));
-    // The world's two companies already have keys; four of the five seeded ones have none.
-    expect(await toEnd(w, [SMOKE_MIGRATION], SMOKE_MIGRATION.id, false)).toMatchObject({ changed: 4 });
+    await w.t.run((ctx) => ctx.db.patch(ids[0]!, { createdAt: 42 }));
+    // The world's two companies and four of the five seeded ones have none.
+    expect(await toEnd(w, [SMOKE_MIGRATION], SMOKE_MIGRATION.id, false)).toMatchObject({ changed: 6 });
     const companies = await w.t.run((ctx) => ctx.db.query("companies").collect());
-    for (const c of companies) expect(c.nameKey).toBe(c._id === ids[0] ? "kept" : companyNameKey(c.name));
+    for (const c of companies) expect(c.createdAt).toBe(c._id === ids[0] ? 42 : c._creationTime);
   });
 
   it("the run action resets a dry run first, and runs the smoke migration where it is registered", async () => {
@@ -463,14 +463,14 @@ describe("(SC1) the migration functions are internal and run the production regi
     vi.stubEnv("CONVEX_CLOUD_URL", "http://127.0.0.1:3210");
     const w = await buildWorld();
     await seed(w);
-    // An interrupted dry run: two batches recorded, two of the five changes already counted. Resuming would report 3.
+    // An interrupted dry run: two batches recorded, four of the seven changes already counted. Resuming would report 3.
     await w.t.mutation(internal.authz.migrations.startDryRun, { migrationId: SMOKE_MIGRATION.id });
     await w.t.mutation(internal.authz.migrations.step, { migrationId: SMOKE_MIGRATION.id, dryRun: true });
     await w.t.mutation(internal.authz.migrations.step, { migrationId: SMOKE_MIGRATION.id, dryRun: true });
     const dry = await w.t.action(internal.authz.migrations.run, { migrationId: SMOKE_MIGRATION.id, dryRun: true });
-    expect(dry).toMatchObject({ skipped: false, changed: 5 });
+    expect(dry).toMatchObject({ skipped: false, changed: 7 });
     const all = await w.t.action(internal.authz.migrations.runAll, { dryRun: false });
-    expect(all).toEqual([{ migrationId: SMOKE_MIGRATION.id, skipped: false, batches: expect.any(Number), changed: 5 }]);
+    expect(all).toEqual([{ migrationId: SMOKE_MIGRATION.id, skipped: false, batches: expect.any(Number), changed: 7 }]);
     const after = await w.t.action(internal.authz.migrations.runAll, { dryRun: true });
     expect(after).toEqual([{ migrationId: SMOKE_MIGRATION.id, skipped: false, batches: expect.any(Number), changed: 0 }]);
     vi.unstubAllEnvs();
@@ -482,15 +482,19 @@ describe("(SC1) the migration functions are internal and run the production regi
     vi.stubEnv("CONVEX_CLOUD_URL", "http://127.0.0.1:3210");
     const w = await buildWorld();
     const base = { domainVerified: false, status: "unreviewed" as const, revealQuota: 0 };
+    // Only the smoke rows lack a creation time (what the smoke migration backfills): every other company has one.
+    await w.t.run(async (ctx) => { for (const c of await ctx.db.query("companies").collect()) await ctx.db.patch(c._id, { createdAt: 1 }); });
+    const others = { ...base, createdAt: 1 };
     const importSmoke = () => w.t.run(async (ctx) => {
-      for (const name of SMOKE_COMPANY_NAMES) await ctx.db.insert("companies", { name, website: SMOKE_WEBSITE, ...base });
+      for (const name of SMOKE_COMPANY_NAMES) await ctx.db.insert("companies", { name, nameKey: companyNameKey(name), website: SMOKE_WEBSITE, ...base });
     });
     const smokeRows = () => w.t.run(async (ctx) => (await ctx.db.query("companies").collect()).filter((c) => c.website === SMOKE_WEBSITE && (SMOKE_COMPANY_NAMES as readonly string[]).includes(c.name)));
-    // Lookalikes the reset must keep: a smoke name on another website, another name on the smoke website, and another
-    // migration's record.
+    // Lookalikes the reset must keep: a smoke name on another website, another name on the smoke website, a name with
+    // a smoke name's key but not its exact name, and another migration's record.
     const kept = await w.t.run(async (ctx) => [
-      await ctx.db.insert("companies", { name: "Smoke One", nameKey: companyNameKey("Smoke One"), website: "https://real.example", ...base }),
-      await ctx.db.insert("companies", { name: "Smoke Four", nameKey: companyNameKey("Smoke Four"), website: SMOKE_WEBSITE, ...base }),
+      await ctx.db.insert("companies", { name: "SMOKE  one", nameKey: companyNameKey("SMOKE  one"), website: SMOKE_WEBSITE, ...others }),
+      await ctx.db.insert("companies", { name: "Smoke One", nameKey: companyNameKey("Smoke One"), website: "https://real.example", ...others }),
+      await ctx.db.insert("companies", { name: "Smoke Four", nameKey: companyNameKey("Smoke Four"), website: SMOKE_WEBSITE, ...others }),
       await ctx.db.insert("migrations", { migrationId: "2026-12-14-01-other", dryRun: false, status: "done", started: 1, finished: 2, batches: 1, changed: 0, cursor: null }),
     ]);
     const reset = () => w.t.mutation(internal.authz.migrations.resetSmoke, {});
@@ -506,10 +510,10 @@ describe("(SC1) the migration functions are internal and run the production regi
     expect((await smokeRows()).length).toBe(3);
     expect(await changed(true)).toMatchObject({ skipped: false, changed: 3 });
     expect(await changed(false)).toMatchObject({ skipped: false, changed: 3 });
-    // A run that stopped after its import (rows not keyed yet) is reset too, and nothing is imported twice.
+    // A run that stopped after its import (rows not migrated yet) is reset too, and nothing is imported twice.
     expect(await reset()).toEqual({ records: 2, companies: 3 });
     await importSmoke();
-    kept.push(await w.t.run((ctx) => ctx.db.insert("companies", { name: "Smoke Five", website: SMOKE_WEBSITE, ...base })));
+    kept.push(await w.t.run((ctx) => ctx.db.insert("companies", { name: "Smoke Five", nameKey: companyNameKey("Smoke Five"), website: SMOKE_WEBSITE, ...others })));
     expect(await reset()).toEqual({ records: 0, companies: 3 });
     expect(await smokeRows()).toEqual([]);
     expect(await w.t.run(async (ctx) => Promise.all(kept.map((id) => ctx.db.get(id))))).not.toContain(null);

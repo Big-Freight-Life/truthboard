@@ -63,6 +63,8 @@ describe("authz contract (types)", () => {
       | "self.account"
       | "public.status"
       | "public.policyVersions"
+      // J1
+      | "employer.companySetup"
     >();
   });
 

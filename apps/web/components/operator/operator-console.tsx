@@ -40,6 +40,7 @@ export function OperatorConsole() {
   const [selected, setSelected] = useState<Id<'companies'> | null>(null);
   const [detail, setDetail] = useState<CompanyView | null>(null);
   const [reason, setReason] = useState('');
+  const [toCompany, setToCompany] = useState('');
   const [quota, setQuota] = useState('');
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -91,6 +92,7 @@ export function OperatorConsole() {
       await action();
       setNotice(message);
       setReason('');
+      setToCompany('');
       await openCompany(selected);
       await loadQueue(filter);
     } catch (cause) {
@@ -101,6 +103,8 @@ export function OperatorConsole() {
   }
 
   const trimmedReason = reason.trim();
+  // The optional message is the only text the company sees; the internal reason stays in the audit log.
+  const companyMessage = toCompany.trim() ? toCompany : undefined;
   const canReview = detail?.company.status === 'unreviewed' || detail?.company.status === 'needs-info';
   const statusClass = (status: CompanyRow['status']) => `operator-status status-${status.replace('-', '')}`;
 
@@ -132,11 +136,12 @@ export function OperatorConsole() {
             <dl className="metadata-grid"><div><dt>Website</dt><dd>{detail.company.website || 'Not provided'}</dd></div><div><dt>Domain</dt><dd>{detail.company.domainVerified ? 'Verified' : 'Not verified'}</dd></div><div><dt>Daily reveal quota</dt><dd>{detail.company.revealQuota}</dd></div><div><dt>Active memberships</dt><dd>Admins {detail.memberships.active.admin} · Recruiters {detail.memberships.active.recruiter} · Viewers {detail.memberships.active.viewer}</dd></div><div><dt>Removed memberships</dt><dd>{detail.memberships.removed}</dd></div></dl>
             <div className="detail-section"><div className="section-heading"><h3>Jobs</h3><span>{detail.jobs.length}</span></div>{detail.jobs.length ? <ul className="job-list">{detail.jobs.map((job) => <li key={job.id}><span>Job record</span><span className="job-status">{job.status}</span></li>)}</ul> : <p className="muted-copy">No jobs on record.</p>}</div>
             <div className="detail-section action-section"><h3>Company actions</h3>
-              {canReview && <div className="action-block"><p>Choose a review outcome.</p><div className="action-buttons"><button className="action-primary" disabled={busy || !trimmedReason} onClick={() => void runAction(() => review({ companyId: selected!, outcome: 'approved', reason }), 'Company approved.')}>Approve</button><button disabled={busy || !trimmedReason} onClick={() => void runAction(() => review({ companyId: selected!, outcome: 'needs-info', reason }), 'Information requested.')}>Needs info</button><button className="action-danger" disabled={busy || !trimmedReason} onClick={() => void runAction(() => review({ companyId: selected!, outcome: 'rejected', reason }), 'Company rejected.')}>Reject</button></div></div>}
+              {canReview && <div className="action-block"><p>Choose a review outcome.</p><div className="action-buttons"><button className="action-primary" disabled={busy || !trimmedReason} onClick={() => void runAction(() => review({ companyId: selected!, outcome: 'approved', reason, message: companyMessage }), 'Company approved.')}>Approve</button><button disabled={busy || !trimmedReason} onClick={() => void runAction(() => review({ companyId: selected!, outcome: 'needs-info', reason, message: companyMessage }), 'Information requested.')}>Needs info</button><button className="action-danger" disabled={busy || !trimmedReason} onClick={() => void runAction(() => review({ companyId: selected!, outcome: 'rejected', reason, message: companyMessage }), 'Company rejected.')}>Reject</button></div></div>}
               <div className="action-block quota-block"><label htmlFor="operator-quota">Daily reveal quota</label><div className="quota-entry"><input id="operator-quota" inputMode="numeric" type="number" step="1" value={quota} onChange={(event) => setQuota(event.target.value)} /><button disabled={busy || !selected || !trimmedReason} onClick={() => void runAction(() => setQuotaMutation({ companyId: selected!, quota: Number(quota), reason }), 'Quota updated.')}>Update quota</button></div><p className="muted-copy">The service checks the permitted quota range.</p></div>
-              <div className="action-block"><label htmlFor="operator-reason">Reason for this change</label><textarea id="operator-reason" rows={3} maxLength={128} value={reason} onChange={(event) => setReason(event.target.value)} placeholder="Required for every change" /></div>
-              {detail.company.status === 'approved' && <div className="action-block"><button className="action-danger" disabled={busy || !trimmedReason} onClick={() => void runAction(() => suspend({ companyId: selected!, reason }), 'Company suspended.')}>Suspend company</button><p className="muted-copy">Suspension permanently revokes active reveal grants.</p></div>}
-              {detail.company.status === 'suspended' && <div className="action-block"><button className="action-primary" disabled={busy || !trimmedReason} onClick={() => void runAction(() => reinstate({ companyId: selected!, reason }), 'Company reinstated.')}>Reinstate company</button><p className="muted-copy">Previously revoked grants stay revoked.</p></div>}
+              <div className="action-block"><label htmlFor="operator-reason">Internal reason (not shown to the company)</label><textarea id="operator-reason" rows={3} maxLength={128} value={reason} onChange={(event) => setReason(event.target.value)} placeholder="Required for every change" /></div>
+              {(canReview || detail.company.status === 'approved' || detail.company.status === 'suspended') && <div className="action-block"><label htmlFor="operator-message">Message to the company (optional)</label><textarea id="operator-message" rows={3} maxLength={2000} value={toCompany} onChange={(event) => setToCompany(event.target.value)} placeholder="Shown in the company's review history" /></div>}
+              {detail.company.status === 'approved' && <div className="action-block"><button className="action-danger" disabled={busy || !trimmedReason} onClick={() => void runAction(() => suspend({ companyId: selected!, reason, message: companyMessage }), 'Company suspended.')}>Suspend company</button><p className="muted-copy">Suspension permanently revokes active reveal grants.</p></div>}
+              {detail.company.status === 'suspended' && <div className="action-block"><button className="action-primary" disabled={busy || !trimmedReason} onClick={() => void runAction(() => reinstate({ companyId: selected!, reason, message: companyMessage }), 'Company reinstated.')}>Reinstate company</button><p className="muted-copy">Previously revoked grants stay revoked.</p></div>}
             </div>
           </> : <div className="detail-placeholder"><span className="placeholder-mark">↗</span><h2>Select a company</h2><p>Company details and available actions will appear here.</p></div>}
         </section>

@@ -148,7 +148,12 @@ export type AuthzRequest =
   /** (Z2) The public status page: open incidents (IN1). Read-only, anyone, signed in or not. */
   | { op: "public.status" }
   /** (Z2) Published policy versions (RC1). Read-only, anyone, signed in or not. */
-  | { op: "public.policyVersions" };
+  | { op: "public.policyVersions" }
+  /**
+   * (J1) Company setup: a signed-in recruiter who is an active member of no company creates a company or accepts an
+   * invitation sent to their verified work email. The capability carries their user id, from the session.
+   */
+  | { op: "employer.companySetup" };
 
 export type Operation = AuthzRequest["op"];
 
@@ -181,6 +186,8 @@ export const DENY_REASONS = [
   "invalid_request",
   // C4: the candidate's consent is not the current version with every point on, or publication rights are not attested.
   "consent_not_in_force",
+  // J1: company setup is only for a recruiter who is not yet an active member of a company.
+  "already_member",
 ] as const;
 export type DenyReason = (typeof DENY_REASONS)[number];
 
@@ -325,7 +332,7 @@ export type Capability<Op extends Operation = Operation, R extends AuthzRequest 
   /** (Z1) How the caller may see the candidate: `review` (Admin or Recruiter) or `share` (hiring manager, masked). */
   readonly via?: "review" | "share";
   readonly roundId?: Id<"interviewRounds">;
-  /** (Z2) For `self.*` operations: the caller's own user id, the only rows the capability reaches. */
+  /** (Z2) For `self.*` operations, and (J1) `employer.companySetup`: the caller's own user id, the only rows the capability reaches. */
   readonly userId?: Id<"users">;
 };
 

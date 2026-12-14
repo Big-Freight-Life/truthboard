@@ -10,8 +10,10 @@ type World = Awaited<ReturnType<typeof buildWorld>>;
 const as = (w: World, name: string) => w.t.withIdentity(who(name));
 const fail = (promise: Promise<unknown>) => promise.then(() => "ok", (e) => String(e.data ?? e.message));
 const auditRows = (w: World) => w.t.run((ctx) => ctx.db.query("auditLog").withIndex("by_seq").collect());
-const newCompany = (w: World, status: "unreviewed" | "approved" | "needs-info" | "rejected" | "suspended" = "unreviewed") =>
-  w.t.run((ctx) => ctx.db.insert("companies", { name: "Fresh", website: "https://fresh.example", domainVerified: true, status, revealQuota: 3 }));
+const newCompany = (w: World, status: "unreviewed" | "approved" | "needs-info" | "rejected" | "suspended" = "unreviewed", submitted = true) =>
+  w.t.run((ctx) => ctx.db.insert("companies", { name: "Fresh", nameKey: "fresh", website: "https://fresh.example", domainVerified: true, status, revealQuota: 3, ...(submitted ? { submittedAt: 1 } : {}) }));
+const notes = (w: World, id: Id<"companies">) =>
+  w.t.run(async (ctx) => (await ctx.db.query("companyReviewNotes").withIndex("by_company", (q) => q.eq("companyId", id)).collect()).map((n) => ({ from: n.from, action: n.action, text: n.text ?? null })));
 const company = (w: World, id: Id<"companies">) => w.t.run((ctx) => ctx.db.get(id));
 
 describe("access control for every operator company function", () => {
@@ -68,6 +70,33 @@ describe("queue and view (operator reads are audited)", () => {
     expect(suspended.map((r) => r.id)).toEqual([middle]);
   });
 
+  it("lists reviewable companies only once submitted, with or without a status filter", async () => {
+    const w = await buildWorld();
+    const submitted = await newCompany(w, "unreviewed");
+    const draft = await newCompany(w, "unreviewed", false);
+    const askedButNotSubmitted = await newCompany(w, "needs-info", false);
+    const all = (await as(w, "operator").mutation(api.authz.operatorCompanies.queue, {})).map((r) => r.id);
+    expect(all).toContain(submitted);
+    expect(all).not.toContain(draft);
+    expect(all).not.toContain(askedButNotSubmitted);
+    expect((await as(w, "operator").mutation(api.authz.operatorCompanies.queue, { status: "unreviewed" })).map((r) => r.id)).toEqual([submitted]);
+    expect((await as(w, "operator").mutation(api.authz.operatorCompanies.queue, { status: "needs-info" })).map((r) => r.id)).toEqual([]);
+  });
+
+  it("always lists approved, rejected and suspended companies, submitted or not, so the operator can reach Suspend", async () => {
+    const w = await buildWorld();
+    // e.g. approved automatically on a single-company instance (IN1), or a row from before submission existed
+    const approved = await newCompany(w, "approved", false);
+    const rejected = await newCompany(w, "rejected", false);
+    const suspended = await newCompany(w, "suspended", false);
+    const all = (await as(w, "operator").mutation(api.authz.operatorCompanies.queue, {})).map((r) => r.id);
+    for (const id of [approved, rejected, suspended]) expect(all).toContain(id);
+    for (const [status, id] of [["approved", approved], ["rejected", rejected], ["suspended", suspended]] as const) {
+      expect((await as(w, "operator").mutation(api.authz.operatorCompanies.queue, { status })).map((r) => r.id)).toContain(id);
+    }
+    expect(await fail(as(w, "operator").mutation(api.authz.operatorCompanies.suspend, { companyId: approved, reason: "fraud report" }))).toBe("ok");
+  });
+
   it("view returns company, job and membership-role metadata with no people and no candidate data", async () => {
     const w = await buildWorld();
     await w.t.run((ctx) => ctx.db.insert("memberships", { companyId: w.ids.company, userId: w.ids.outsider, role: "admin", status: "removed" }));
@@ -83,7 +112,7 @@ describe("queue and view (operator reads are audited)", () => {
   it("view of a missing company is refused and logs nothing", async () => {
     const w = await buildWorld();
     const gone = await w.t.run(async (ctx) => {
-      const id = await ctx.db.insert("companies", { name: "x", website: "x", domainVerified: false, status: "unreviewed", revealQuota: 0 });
+      const id = await ctx.db.insert("companies", { name: "x", nameKey: "x", website: "x", domainVerified: false, status: "unreviewed", revealQuota: 0 });
       await ctx.db.delete(id);
       return id;
     });
@@ -115,6 +144,47 @@ describe("review", () => {
       expect(await auditRows(w)).toEqual([]);
     });
   }
+
+  it("refuses a company that was not submitted, or whose domain is not verified, with no change and no audit entry", async () => {
+    const w = await buildWorld();
+    const draft = await newCompany(w, "unreviewed", false);
+    expect(await fail(as(w, "operator").mutation(api.authz.operatorCompanies.review, { companyId: draft, outcome: "approved", reason: "x" }))).toBe("not_submitted");
+    const unverified = await newCompany(w, "unreviewed");
+    await w.t.run((ctx) => ctx.db.patch(unverified, { domainVerified: false }));
+    expect(await fail(as(w, "operator").mutation(api.authz.operatorCompanies.review, { companyId: unverified, outcome: "approved", reason: "x" }))).toBe("domain_unverified");
+    expect((await company(w, draft))?.status).toBe("unreviewed");
+    expect((await company(w, unverified))?.status).toBe("unreviewed");
+    expect(await auditRows(w)).toEqual([]);
+  });
+
+  it("shows the company only the optional message (or the plain action), never the internal reason", async () => {
+    const w = await buildWorld();
+    const id = await newCompany(w, "unreviewed");
+    await as(w, "operator").mutation(api.authz.operatorCompanies.review, { companyId: id, outcome: "needs-info", reason: "registry mismatch", message: "  Please share your registration.  " });
+    await as(w, "operator").mutation(api.authz.operatorCompanies.review, { companyId: id, outcome: "approved", reason: "registry ok" });
+    await as(w, "operator").mutation(api.authz.operatorCompanies.suspend, { companyId: id, reason: "fraud report 17" });
+    await as(w, "operator").mutation(api.authz.operatorCompanies.reinstate, { companyId: id, reason: "report withdrawn", message: "Your account is active again." });
+    expect(await notes(w, id)).toEqual([
+      { from: "operator", action: "Needs info", text: "Please share your registration." },
+      { from: "operator", action: "Approved", text: null },
+      { from: "operator", action: "Suspended", text: null },
+      { from: "operator", action: "Reinstated", text: "Your account is active again." },
+    ]);
+    expect((await auditRows(w)).map((r) => r.reason)).toEqual(["registry mismatch", "registry ok", "fraud report 17", "report withdrawn"]);
+  });
+
+  it("refuses an over-long message to the company, with no change and no audit entry", async () => {
+    const w = await buildWorld();
+    const id = await newCompany(w, "unreviewed");
+    const long = "x".repeat(2001);
+    expect(await fail(as(w, "operator").mutation(api.authz.operatorCompanies.review, { companyId: id, outcome: "approved", reason: "x", message: long }))).toBe("message_too_long");
+    expect(await fail(as(w, "operator").mutation(api.authz.operatorCompanies.suspend, { companyId: id, reason: "x", message: long }))).toBe("message_too_long");
+    await w.t.run((ctx) => ctx.db.patch(id, { status: "suspended" }));
+    expect(await fail(as(w, "operator").mutation(api.authz.operatorCompanies.reinstate, { companyId: id, reason: "x", message: long }))).toBe("message_too_long");
+    expect((await company(w, id))?.status).toBe("suspended");
+    expect(await notes(w, id)).toEqual([]);
+    expect(await auditRows(w)).toEqual([]);
+  });
 
   it("cannot be used to set unreviewed or suspended (the outcome is restricted)", async () => {
     const w = await buildWorld();

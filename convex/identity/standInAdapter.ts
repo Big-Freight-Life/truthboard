@@ -61,6 +61,14 @@ export function createStandInAdapter(env: Env, options: StandInOptions = {}): Id
       },
     },
 
+    emails: {
+      // The stand-in token carries `email` and `email_verified` only when a local test sign-in asked for them.
+      verified({ email, emailVerified }) {
+        if (emailVerified !== true || typeof email !== "string") return null;
+        return normalizeEmail(email);
+      },
+    },
+
     sso: {
       async connectionForEmail(email) {
         const normalized = normalizeEmail(email);

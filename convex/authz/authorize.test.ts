@@ -248,7 +248,7 @@ describe("candidate.self and operator.companyMetadata", () => {
   it("denies an operator for a company that does not exist", async () => {
     const w = await buildWorld();
     const gone = await w.t.run(async (ctx) => {
-      const id = await ctx.db.insert("companies", { name: "x", website: "x", domainVerified: false, status: "unreviewed", revealQuota: 0 });
+      const id = await ctx.db.insert("companies", { name: "x", nameKey: "x", website: "x", domainVerified: false, status: "unreviewed", revealQuota: 0 });
       await ctx.db.delete(id);
       return id;
     });
@@ -281,7 +281,7 @@ describe("operator company operations", () => {
   it("denies managing a company that does not exist", async () => {
     const w = await buildWorld();
     const gone = await w.t.run(async (ctx) => {
-      const id = await ctx.db.insert("companies", { name: "x", website: "x", domainVerified: false, status: "unreviewed", revealQuota: 0 });
+      const id = await ctx.db.insert("companies", { name: "x", nameKey: "x", website: "x", domainVerified: false, status: "unreviewed", revealQuota: 0 });
       await ctx.db.delete(id);
       return id;
     });

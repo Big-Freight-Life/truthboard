@@ -1,2 +1,2 @@
-export { createEgressClient, EgressError } from "./egress";
-export type { EgressDependencies, EgressErrorCode, EgressOptions, EgressResponse, EgressWireResponse } from "./egress";
+export { createEgressClient, EgressError, resolveTxt } from "./egress";
+export type { TxtOptions, TxtResolverLike, EgressDependencies, EgressErrorCode, EgressOptions, EgressResponse, EgressWireResponse } from "./egress";

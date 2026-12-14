@@ -23,6 +23,10 @@ separate reviewer agent and Ray's sign-off.
   for that provider and subject gives the user (never the raw issuer string, so one person is one user however the
   issuer is spelled), `users` gives the role. Fails closed to anonymous for an issuer not trusted right now, a subject the
   provider reported deleted, or a link whose user is missing; two links for one person throw.
+- `verifiedEmail.ts` (J1): the signed-in person's provider-verified email, through the adapter's `emails.verified`, for a
+  ready session only. Convex maps an OIDC provider's `email_verified` claim to `emailVerified` but passes a custom-JWT
+  issuer's claims through raw, so either name is read; only a boolean `true` counts. Authz reads it for company setup
+  and invitation acceptance; it is never stored as an authority.
 - `session.ts`: `current` (what the browser may know about itself) and `chooseRole` (writes the user and its link).
 - `webhooks.ts`: internal-only `receive` (verify through the adapter, then record) and `record` (insert-only and
   idempotent per provider and event id).
@@ -44,4 +48,5 @@ separate reviewer agent and Ray's sign-off.
   `receive`) is decided in F1. No public route reaches `receive` today.
 - Session expiry and "Sign out other sessions" belong to AC1 (build plan), which adds them to this adapter with stand-ins
   and contract tests.
-- Persistence for organizations and invitations, and invitation acceptance, arrive with J1.
+- Invitations are kept and accepted in `convex/authz` (J1, `invitations`). Mirroring them to the real provider's
+  organizations and invite emails arrives with F1.

@@ -162,12 +162,14 @@ describe("roles matrix", () => {
       for (const request of refused) expect(await ask(w, name, request)).toEqual({ allowed: false, reason: "wrong_role" });
       const open: AuthzRequest[] = [{ op: "self.notifications" }, { op: "self.policyAcceptance" }, { op: "self.account" }, { op: "public.status" }, { op: "public.policyVersions" }];
       for (const request of open) expect(await allowed(w, name, request)).toBe(true);
+      // (J1) Company setup is for a recruiter who belongs to no company: every company role already does.
+      expect(await ask(w, name, { op: "employer.companySetup" })).toEqual({ allowed: false, reason: "already_member" });
     });
   }
 
   it("(Z2) every operation authorize knows was probed above", () => {
     expect(OPERATIONS.filter((op) => !probed.has(op))).toEqual([]);
-    expect(OPERATIONS.length).toBe(34);
+    expect(OPERATIONS.length).toBe(35);
   });
 
   it("matches spec 6b", () => {

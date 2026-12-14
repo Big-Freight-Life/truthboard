@@ -32,8 +32,8 @@ export async function buildWorld() {
     const candidate = await user("candidate", "candidate");
     const otherCandidate = await user("candidate2", "candidate");
     const operator = await user("operator", "operator");
-    const company = await ctx.db.insert("companies", { name: "Acme", nameKey: "acme", website: "https://acme.example", domainVerified: true, status: "approved", revealQuota: 5 });
-    const otherCompany = await ctx.db.insert("companies", { name: "Other", nameKey: "other", website: "https://other.example", domainVerified: true, status: "approved", revealQuota: 5 });
+    const company = await ctx.db.insert("companies", { name: "Acme", nameKey: "acme", website: "https://acme.example", domainVerified: true, status: "approved", revealQuota: 5, submittedAt: 1 });
+    const otherCompany = await ctx.db.insert("companies", { name: "Other", nameKey: "other", website: "https://other.example", domainVerified: true, status: "approved", revealQuota: 5, submittedAt: 1 });
     await ctx.db.insert("memberships", { companyId: company, userId: recruiter, role: "recruiter", status: "active" });
     await ctx.db.insert("memberships", { companyId: company, userId: viewer, role: "viewer", status: "active" });
     await ctx.db.insert("memberships", { companyId: otherCompany, userId: outsider, role: "admin", status: "active" });

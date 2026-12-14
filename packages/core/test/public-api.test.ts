@@ -23,10 +23,14 @@ const FUNCTIONS = [
   "isPublicIp", "pickPinnedAddress", "validateVideoUrl", "validateRedirect", "validateGenericHttpsUrl",
   // consent, profile and account (C4)
   "consentInForce", "readyForEmployers", "visibleText", "companyNameKey", "companyNameProblem", "profileProblem", "requestProblem",
+  // company, verification and team (J1)
+  "normalizeDomain", "isFreeEmailDomain", "emailDomain", "emailMatchesDomain", "validWebsite", "companyProfileProblem", "verificationHost",
+  "txtRecordsVerify", "wellKnownVerifies", "inviteProblem", "reviewReplyProblem",
 ] as const;
 
 const VALUES = ["CORE_DIMENSION_IDS", "CORE_DIMENSIONS", "BOUNDS", "US_STATE_CODES", "BLOCKED_IPV4_CIDRS", "BLOCKED_IPV6_CIDRS", "MAX_APPROVED_RECEIPTS", "MIN_RECEIPTS_BOUNDS",
-  "CONSENT_VERSION", "CONSENT_POINTS", "NOTIFICATION_KINDS", "DEFAULT_NOTIFICATION_PREFS", "REQUEST_TYPES"] as const;
+  "CONSENT_VERSION", "CONSENT_POINTS", "NOTIFICATION_KINDS", "DEFAULT_NOTIFICATION_PREFS", "REQUEST_TYPES",
+  "COMPANY_INDUSTRIES", "COMPANY_SIZES", "HQ_STATES", "FREE_EMAIL_DOMAINS", "VERIFY_TOKEN_PREFIX", "WELL_KNOWN_VERIFY_PATH", "INVITE_ROLES", "MAX_PENDING_INVITES"] as const;
 
 describe("public API", () => {
   it("exports every function that adapters are required to use", () => {

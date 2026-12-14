@@ -137,3 +137,56 @@ describe("e2e seed: C4 account state", () => {
     expect(new Set(log.map((entry) => entry.companyId)).size).toBe(1);
   });
 });
+
+describe("e2e seed: J1 company fixtures", () => {
+  beforeEach(() => {
+    vi.stubEnv("TRUTHBOARD_E2E_SEED", "1");
+    vi.stubEnv("CONVEX_CLOUD_URL", "http://127.0.0.1:3210");
+  });
+  afterEach(() => vi.unstubAllEnvs());
+  const seedCompany = (t: ReturnType<typeof convexTest>, scenario: "newcomer" | "admin" | "needs-info" | "invitee" | "unverified" | "approved", subject = "e2e-admin") =>
+    t.mutation(internal.authz.e2eSeed.seedCompany, { subject, email: `sam@larkspur.example`, domain: "larkspur.example", scenario });
+  const homeOf = (t: ReturnType<typeof convexTest>, subject = "e2e-admin") =>
+    t.withIdentity({ subject, issuer: STAND_IN_ISSUER, email: "sam@larkspur.example", emailVerified: true }).query(api.employer.company.home, {});
+
+  it("seeds an approved, submitted company with no industry, size or state (as a company from before those fields)", async () => {
+    const t = convexTest(schema, modules);
+    await seedCompany(t, "approved");
+    const admin = await homeOf(t);
+    if (admin.state !== "admin") throw new Error("expected admin");
+    expect(admin.company).toMatchObject({ status: "approved", verified: true, industry: null, size: null, state: null, submittedAt: expect.any(Number) });
+  });
+
+  it("seeds an Admin the company page reads like any other, and a newcomer again on the next run", async () => {
+    const t = convexTest(schema, modules);
+    await seedCompany(t, "admin");
+    const admin = await homeOf(t);
+    expect(admin.state).toBe("admin");
+    if (admin.state !== "admin") return;
+    expect(admin.company).toMatchObject({ name: "Larkspur Labs", verified: true, status: "unreviewed", hasPublishedJob: true });
+    expect(admin.team.invitations).toHaveLength(1);
+    await seedCompany(t, "newcomer");
+    expect(await homeOf(t)).toMatchObject({ state: "none", canCreate: true, invitations: [] });
+    expect(await t.run((ctx) => ctx.db.query("companies").collect())).toEqual([]);
+  });
+
+  it("gives the invitee one pending invitation they can see, and the needs-info Admin the operator's question", async () => {
+    const t = convexTest(schema, modules);
+    await seedCompany(t, "invitee");
+    expect(await homeOf(t)).toMatchObject({ state: "none", invitations: [expect.objectContaining({ companyName: "Harbor Freight Labs", role: "hiring_manager" })] });
+    await seedCompany(t, "needs-info");
+    const home = await homeOf(t);
+    expect(home).toMatchObject({ state: "admin", company: { status: "needs-info" } });
+  });
+
+  it("refuses to make a recruiter out of a seeded candidate's identity, and keeps every gate", async () => {
+    const t = convexTest(schema, modules);
+    await seed(t, "e2e-shared");
+    expect(await outcome(seedCompany(t, "admin", "e2e-shared"))).toMatch(/another role/);
+    vi.stubEnv("CONVEX_CLOUD_URL", "https://happy-animal-123.convex.cloud");
+    expect(await outcome(seedCompany(t, "admin"))).toMatch(/non-local/);
+    vi.stubEnv("CONVEX_CLOUD_URL", "http://127.0.0.1:3210");
+    vi.stubEnv("TRUTHBOARD_E2E_SEED", "0");
+    expect(await outcome(seedCompany(t, "admin"))).toMatch(/not enabled/);
+  });
+});
