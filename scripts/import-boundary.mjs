@@ -356,18 +356,33 @@ const RANGE_METHODS = new Set(['eq', 'gt', 'gte', 'lt', 'lte']);
 export const MAX_TAKE = 1000;
 const FULL_READ = /^\/\/\s*full-read:\s*(\S.*?)\s*$/;
 
-/** `.withIndex(name, callback)` where the callback (an inline function) calls a range method somewhere in its body. */
+/**
+ * `.withIndex(name, callback)` where the callback (an inline function) calls a range method on a chain that starts from
+ * its own first parameter: `(q) => q.eq("a", 1).gt("b", 2)`. A range method on anything else does not count.
+ */
 function isIndexRange(args) {
   const callback = args[1];
   if (!callback || !(ts.isArrowFunction(callback) || ts.isFunctionExpression(callback))) return false;
+  const param = callback.parameters[0]?.name;
+  if (!param || !ts.isIdentifier(param)) return false;
   let found = false;
   const visit = (node) => {
     if (found) return;
-    if (ts.isCallExpression(node) && RANGE_METHODS.has(calledMethod(node))) found = true;
+    if (ts.isCallExpression(node) && RANGE_METHODS.has(calledMethod(node)) && chainRoot(node)?.text === param.text) found = true;
     else ts.forEachChild(node, visit);
   };
   visit(callback.body);
   return found;
+}
+
+/** The identifier a call chain starts from: `q` in `q.eq("a", 1).gt("b", 2)`; undefined for anything else. */
+function chainRoot(node) {
+  let current = node;
+  for (;;) {
+    if (ts.isCallExpression(current) || ts.isParenthesizedExpression(current) || ts.isNonNullExpression(current)) current = current.expression;
+    else if (ts.isPropertyAccessExpression(current) || ts.isElementAccessExpression(current)) current = current.expression;
+    else return ts.isIdentifier(current) ? current : undefined;
+  }
 }
 
 /** `.take(n)` with a number literal n of at most MAX_TAKE. */
@@ -489,9 +504,17 @@ function dbAliases(source) {
 
 const DATABASE_TYPES = new Set(['DatabaseReader', 'DatabaseWriter', 'GenericDatabaseReader', 'GenericDatabaseWriter']);
 
-/** A type naming the database: `DatabaseReader`, `DatabaseWriter`, their Generic forms, qualified or in a union. */
+/**
+ * A type naming the database: `DatabaseReader`, `DatabaseWriter`, their Generic forms, qualified or in a union, and an
+ * indexed access to `"db"` (`QueryCtx["db"]`). KNOWN GAP: a local alias (`type Reader = DatabaseReader`) is not followed;
+ * a test pins it.
+ */
 function isDatabaseType(type) {
   if (!type) return false;
+  if (ts.isIndexedAccessTypeNode(type)) {
+    const index = type.indexType;
+    return ts.isLiteralTypeNode(index) && ts.isStringLiteral(index.literal) && index.literal.text === 'db';
+  }
   if (ts.isUnionTypeNode(type) || ts.isIntersectionTypeNode(type)) return type.types.some(isDatabaseType);
   if (ts.isParenthesizedTypeNode(type)) return isDatabaseType(type.type);
   if (!ts.isTypeReferenceNode(type)) return false;

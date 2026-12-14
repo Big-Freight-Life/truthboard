@@ -5,7 +5,8 @@ import { internal } from "../_generated/api";
 import { REAL_ISSUER_ENV } from "../identity/authProviders";
 import schema from "../schema";
 import { modules } from "../test.setup";
-import { checkRateLimits, DEFAULT_SWEEP_BATCH, enforceLimit, MAX_CAPACITY, MAX_SUBJECT_LENGTH, MAX_SWEEP_BATCH, RATE_LIMITS, rateLimitedError, sweepFullBuckets, takeTokens, type RateLimit } from "./rateLimit";
+import { ConvexError } from "convex/values";
+import { checkRateLimits, DEFAULT_SWEEP_BATCH, limitAttempt, MAX_CAPACITY, MAX_SUBJECT_LENGTH, MAX_SWEEP_BATCH, RATE_LIMITS, rateLimitedAttempt, rateLimitedError, sweepFullBuckets, takeTokens, type AttemptOutcome, type RateLimit, type RateLimitRule, type RateLimitUse } from "./rateLimit";
 import { rateLimitSmokeEnabled } from "./rateLimitSmoke";
 
 const HOUR = 3_600_000;
@@ -14,8 +15,9 @@ const T0 = 1_800_000_000_000;
 
 const world = () => convexTest(schema, modules);
 type T = ReturnType<typeof world>;
-const take = (t: T, args: { use?: string; subject?: string; limit?: RateLimit; cost?: number; now: number }) =>
-  t.run((ctx) => takeTokens(ctx, { use: args.use ?? "public.support", subject: args.subject ?? "someone@example.com", limit: args.limit ?? limit, cost: args.cost, now: args.now }));
+const take = (t: T, args: { use?: string; subject?: string; limit?: RateLimit; global?: RateLimit; cost?: number; now: number }) =>
+  t.run((ctx) => takeTokens(ctx, { use: args.use ?? "public.support", subject: args.subject ?? "someone@example.com", limit: args.limit ?? limit, global: args.global, cost: args.cost, now: args.now }));
+const succeed = async (): Promise<AttemptOutcome<null>> => ({ ok: true, value: null });
 const t_sweep = (t: T, now: number, batchSize?: number) => t.run((ctx) => sweepFullBuckets(ctx, { now, batchSize }));
 const buckets = (t: T) => t.run((ctx) => ctx.db.query("rateBuckets").collect());
 const outcome = (p: Promise<unknown>) =>
@@ -30,6 +32,13 @@ const outcome = (p: Promise<unknown>) =>
 describe("(RL1) the limit table", () => {
   it("the registered limits are well formed", () => {
     expect(() => checkRateLimits(RATE_LIMITS)).not.toThrow();
+  });
+
+  it("refuses a bad global ceiling too", () => {
+    expect(() => checkRateLimits({ "public.support": { ...limit, global: { capacity: 100, refillEveryMs: 1000 } } })).not.toThrow();
+    for (const global of [{ capacity: 0, refillEveryMs: 1000 }, { capacity: 100, refillEveryMs: 999 }, { capacity: MAX_CAPACITY + 1, refillEveryMs: 1000 }]) {
+      expect(() => checkRateLimits({ "public.support": { ...limit, global } }), JSON.stringify(global)).toThrow("rate_limit_invalid");
+    }
   });
 
   it("refuses a bad use name, capacity or refill interval", () => {
@@ -177,7 +186,7 @@ describe("(RL1) a limited request gets a plain message, never a silent drop", ()
     const t = world();
     await t.run((ctx) => ctx.db.insert("users", { role: "candidate", createdAt: 1 }));
     const refusal = async (use: string, subject: string) => {
-      const enforce = () => t.run((ctx) => enforceLimit(ctx, { use, subject, limit, now: T0 }));
+      const enforce = () => t.run((ctx) => limitAttempt(ctx, { use, subject, limit, now: T0 }, succeed));
       for (let i = 0; i < 3; i++) await enforce();
       return enforce().then(
         () => null,
@@ -194,15 +203,133 @@ describe("(RL1) a limited request gets a plain message, never a silent drop", ()
     for (const word of [...subjects, "example.com", "public", "agent", "support"]) expect(text).not.toContain(word);
   });
 
-  it("enforceLimit throws rate_limited with the message once the bucket is empty, and lets earlier requests through", async () => {
+  it("limitAttempt throws rate_limited with the message once the bucket is empty, and lets earlier requests through", async () => {
     const t = world();
-    const enforce = () => t.run((ctx) => enforceLimit(ctx, { use: "public.support", subject: "s", limit, now: T0 }));
-    for (let i = 0; i < 3; i++) await enforce();
+    const enforce = () => t.run((ctx) => limitAttempt(ctx, { use: "public.support", subject: "s", limit, now: T0 }, succeed));
+    for (let i = 0; i < 3; i++) expect(await enforce()).toEqual({ ok: true, value: null });
     const refused = await enforce().then(
       () => null,
       (error: unknown) => (error as { data?: unknown }).data,
     );
     expect(refused).toEqual({ code: "rate_limited", retryAfterSeconds: 1200, message: "Too many attempts. Try again in about 20 minutes." });
+  });
+});
+
+describe("(RL1) a failed attempt returns, so its take is kept", () => {
+  const code = (p: Promise<unknown>) => outcome(p).then((o) => (typeof o === "object" && o !== null ? (o as { code?: string }).code : o));
+
+  it("an attempt that returns a failure keeps the take, so guesses run out", async () => {
+    const t = world();
+    let tries = 0;
+    const guess = () =>
+      t.run((ctx) => limitAttempt(ctx, { use: "public.privacy-code", subject: "someone@example.com", limit, now: T0 }, async () => {
+        tries += 1;
+        return { ok: false, reason: "wrong_code" };
+      }));
+    for (let i = 0; i < 3; i++) expect(await guess()).toEqual({ ok: false, reason: "wrong_code" });
+    expect(await code(guess())).toBe("rate_limited");
+    // The refused fourth guess never reached the attempt.
+    expect(tries).toBe(3);
+    expect((await buckets(t)).map((b) => b.tokens)).toEqual([0]);
+  });
+
+  it("PITFALL, pinned: an attempt that throws rolls its take back, so a throwing caller gets unlimited guesses", async () => {
+    const t = world();
+    const guess = () =>
+      t.run((ctx) => limitAttempt(ctx, { use: "public.privacy-code", subject: "someone@example.com", limit, now: T0 }, async () => {
+        throw new ConvexError("wrong_code");
+      }));
+    for (let i = 0; i < 10; i++) expect(await outcome(guess())).toBe("wrong_code");
+    expect(await buckets(t)).toEqual([]);
+  });
+
+  it("a successful attempt returns its value; a malformed outcome is refused as a bug", async () => {
+    const t = world();
+    const run = (attempt: () => Promise<unknown>) =>
+      t.run((ctx) => limitAttempt(ctx, { use: "public.support", subject: `s-${Math.random()}`, limit, now: T0 }, attempt as () => Promise<AttemptOutcome<unknown>>));
+    expect(await run(async () => ({ ok: true, value: 7 }))).toEqual({ ok: true, value: 7 });
+    expect(await run(async () => ({ ok: false, reason: "no" }))).toEqual({ ok: false, reason: "no" });
+    for (const bad of [undefined, null, 3, {}, { ok: "yes" }, { ok: false }, { ok: false, reason: "" }, { ok: false, reason: 4 }]) {
+      expect(await outcome(run(async () => bad)), JSON.stringify(bad)).toBe("rate_limit_bad_outcome");
+    }
+  });
+
+  it("rateLimitedAttempt applies a registered use's limit and its global ceiling", async () => {
+    const rules = RATE_LIMITS as Record<string, RateLimitRule>;
+    rules["test.registered"] = { capacity: 2, refillEveryMs: HOUR, global: { capacity: 3, refillEveryMs: HOUR } };
+    try {
+      expect(() => checkRateLimits(rules)).not.toThrow();
+      const t = world();
+      const use = "test.registered" as RateLimitUse;
+      const attempt = (subject: string) => outcome(t.run((ctx) => rateLimitedAttempt(ctx, use, subject, succeed)));
+      expect(await attempt("a")).toBe("ok");
+      expect(await attempt("a")).toBe("ok");
+      expect((await attempt("a")) as { code?: string }).toMatchObject({ code: "rate_limited" }); // its own limit of 2
+      expect(await attempt("b")).toBe("ok");
+      expect((await attempt("c")) as { code?: string }).toMatchObject({ code: "rate_limited" }); // the global ceiling of 3
+    } finally {
+      delete rules["test.registered"];
+    }
+    expect(Object.keys(RATE_LIMITS)).toEqual([]);
+  });
+
+  it("rateLimitedAttempt takes only registered uses", async () => {
+    const t = world();
+    let ran = false;
+    const attempt = async (): Promise<AttemptOutcome<null>> => {
+      ran = true;
+      return { ok: true, value: null };
+    };
+    expect(await outcome(t.run((ctx) => rateLimitedAttempt(ctx, "public.support" as RateLimitUse, "s", attempt)))).toBe("rate_limit_unknown_use");
+    expect(ran).toBe(false);
+    expect(await buckets(t)).toEqual([]);
+  });
+});
+
+describe("(RL1) a global ceiling per use", () => {
+  const global: RateLimit = { capacity: 5, refillEveryMs: 60_000 };
+
+  it("a flood of made-up subjects stops at the global ceiling, with the same message", async () => {
+    const t = world();
+    for (let i = 0; i < 5; i++) expect((await take(t, { subject: `made-up-${i}@example.com`, global, now: T0 })).ok).toBe(true);
+    expect(await take(t, { subject: "made-up-5@example.com", global, now: T0 })).toEqual({ ok: false, retryAfterMs: 60_000 });
+    // A refused take takes from neither bucket: no bucket for the sixth subject, the global one still empty.
+    expect((await buckets(t)).length).toBe(6);
+    const refused = await outcome(t.run((ctx) => limitAttempt(ctx, { use: "public.support", subject: "made-up-6@example.com", limit, global, now: T0 }, succeed)));
+    expect(refused).toEqual(rateLimitedError(60_000));
+    // A minute later one more subject gets through.
+    expect(await take(t, { subject: "made-up-7@example.com", global, now: T0 + 60_000 })).toEqual({ ok: true, remaining: 0 });
+  });
+
+  it("a subject refused by its own limit takes nothing from the global bucket, and the wait is the longer of the two", async () => {
+    const t = world();
+    for (let i = 0; i < 3; i++) await take(t, { subject: "one", global, now: T0 });
+    const before = await buckets(t);
+    expect(await take(t, { subject: "one", global, now: T0 })).toEqual({ ok: false, retryAfterMs: limit.refillEveryMs });
+    expect(await buckets(t)).toEqual(before);
+    // The other two subjects use the global bucket's last two tokens; remaining is the smaller of the two buckets'.
+    expect(await take(t, { subject: "two", global, now: T0 })).toEqual({ ok: true, remaining: 1 });
+    expect(await take(t, { subject: "three", global, now: T0 })).toEqual({ ok: true, remaining: 0 });
+    // Now both buckets are empty for "one": its own refills in 20 minutes, the global one in a minute. The longer wait wins.
+    expect(await take(t, { subject: "one", global, now: T0 })).toEqual({ ok: false, retryAfterMs: limit.refillEveryMs });
+    expect(await take(t, { subject: "four", global, now: T0 })).toEqual({ ok: false, retryAfterMs: 60_000 });
+  });
+
+  it("the global bucket is one more hashed key per use, apart from every subject's", async () => {
+    const t = world();
+    for (const use of ["public.support", "public.report"]) {
+      for (const subject of ["a", "\u0001", "", "global"].filter(Boolean)) await take(t, { use, subject, global, now: T0 });
+    }
+    const keys = (await buckets(t)).map((b) => b.key);
+    expect(new Set(keys).size).toBe(keys.length);
+    expect(keys.length).toBe(2 * 3 + 2);
+    for (const key of keys) expect(key).toMatch(/^[0-9a-f]{64}$/);
+  });
+
+  it("a cost the global ceiling could never grant is refused", async () => {
+    const t = world();
+    expect(await outcome(take(t, { cost: 3, global: { capacity: 2, refillEveryMs: 1000 }, now: T0 }))).toBe("rate_limit_invalid_cost");
+    expect(await outcome(take(t, { global: { capacity: 0, refillEveryMs: 1000 }, now: T0 }))).toBe("rate_limit_invalid");
   });
 });
 
@@ -347,7 +474,7 @@ describe("(RL1) limits hold under concurrency", () => {
     vi.stubEnv("CONVEX_CLOUD_URL", "http://127.0.0.1:3210");
   };
 
-  it("many takes at once from one bucket grant exactly its capacity", async () => {
+  it("many takes from one bucket grant exactly its capacity (convex-test runs them one at a time: this checks the arithmetic; rate-limit-concurrency.sh on the local backend is the concurrency proof)", async () => {
     local();
     const t = world();
     const results = await Promise.all(Array.from({ length: 12 }, () => t.mutation(internal.authz.rateLimitSmoke.take, { subject: "burst", capacity: 5 })));

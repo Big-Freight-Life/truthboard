@@ -457,6 +457,13 @@ test('(RL1 review) an index range must call a range method, and a take must be a
     'export const f = query(async (ctx) => ctx.db.query("companies").withIndex("by_status", function (q) { return q; }).collect());',
     'export const f = query(async (ctx) => ctx.db.query("companies").withIndex("by_status", narrow).collect());',
     'export const f = query(async (ctx) => ctx.db.query("companies").withIndex("by_status", (q) => q.order("desc")).collect());',
+    // a range method on something other than the callback's own parameter does not count
+    'export const f = query(async (ctx) => ctx.db.query("companies").withIndex("by_status", (q) => other.eq("status", "x")).collect());',
+    'export const f = query(async (ctx) => ctx.db.query("companies").withIndex("by_status", (q) => (keep(other.eq("a", 1)), q)).collect());',
+    'export const f = query(async (ctx) => ctx.db.query("companies").withIndex("by_status", ({ eq }) => eq("status", "x")).collect());',
+    'export const f = query(async (ctx) => ctx.db.query("companies").withIndex("by_status", ({ eq }) => "s".eq("status", "x")).collect());',
+    'export const f = query(async (ctx) => ctx.db.query("companies").withIndex("by_status", () => q.eq("status", "x")).collect());',
+    'export const f = query(async (ctx) => ctx.db.query("companies").withIndex("by_status", (q) => "q".eq("status", "x")).collect());',
     // a take that is not a small number literal is not a limit
     'export const f = query(async (ctx) => ctx.db.query("companies").withIndex("by_status").take(limit));',
     'export const f = query(async (ctx) => ctx.db.query("companies").withIndex("by_status").take(1001));',
@@ -468,8 +475,11 @@ test('(RL1 review) an index range must call a range method, and a take must be a
   const bounded = [
     'export const f = query(async (ctx) => ctx.db.query("companies").withIndex("by_status", (q) => q.eq("status", "approved")).collect());',
     'export const f = query(async (ctx) => ctx.db.query("rateBuckets").withIndex("by_full_at", (q) => q.lte("fullAt", now)).take(n + 1));',
-    'export const f = query(async (ctx) => ctx.db.query("logs").withIndex("by_seq", (q) => q.gt("seq", 3).lt("seq", 9)).collect());',
-    'export const f = query(async (ctx) => ctx.db.query("logs").withIndex("by_seq", function (q) { return q.gte("seq", 3); }).collect());',
+    'export const f = query(async (ctx) => ctx.db.query("auditLog").withIndex("by_seq", (q) => q.gt("seq", 3).lt("seq", 9)).collect());',
+    'export const f = query(async (ctx) => ctx.db.query("auditLog").withIndex("by_seq", function (q) { return q.gte("seq", 3); }).collect());',
+    'export const f = query(async (ctx) => ctx.db.query("auditLog").withIndex("by_seq", (range) => range.eq("a", 1).lte("seq", 9)).collect());',
+    'export const f = query(async (ctx) => ctx.db.query("auditLog").withIndex("by_seq", (q) => (q).eq("a", 1)).collect());',
+    'export const f = query(async (ctx) => ctx.db.query("auditLog").withIndex("by_seq", (q) => q!.eq("a", 1)).collect());',
     'export const f = query(async (ctx) => ctx.db.query("companies").withIndex("by_status").take(1000));',
     'export const f = query(async (ctx) => ctx.db.query("companies").withIndex("by_status").take(1));',
   ];
@@ -510,6 +520,16 @@ test('(RL1 review) a parameter or variable typed as the database is a handle too
     'let store: DatabaseWriter; store.query("notes").collect();',
   ];
   for (const text of typed) assert.equal(findUnindexedQueries([{ file: 'convex/notes/list.ts', text }]).length, 1, text);
+  // QueryCtx["db"] (an indexed access to "db") is the database too.
+  for (const text of [
+    'const f = (store: QueryCtx["db"]) => store.query("notes").collect();',
+    "const f = (store: MutationCtx['db']) => store.query(\"notes\").collect();",
+  ]) assert.equal(findUnindexedQueries([{ file: 'convex/notes/list.ts', text }]).length, 1, text);
+  for (const other of ['auth', 'storage', 'scheduler']) {
+    assert.deepEqual(findUnindexedQueries([{ file: 'convex/notes/list.ts', text: `const f = (store: QueryCtx["${other}"]) => store.query("notes").collect();` }]), [], other);
+  }
+  // KNOWN GAP, pinned: a local type alias is not followed. A handle typed through one is missed; review catches it.
+  assert.deepEqual(findUnindexedQueries([{ file: 'convex/notes/list.ts', text: 'type Reader = DatabaseReader;\nconst f = (store: Reader) => store.query("notes").collect();' }]), []);
   // Another type is not the database.
   assert.deepEqual(findUnindexedQueries([{ file: 'convex/notes/list.ts', text: 'const f = (store: SearchClient) => store.query("notes").collect();' }]), []);
 });
