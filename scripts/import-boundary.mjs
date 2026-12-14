@@ -2,7 +2,13 @@ import { readdir } from 'node:fs/promises';
 import path from 'node:path';
 import ts from 'typescript';
 
-const PROTECTED = new Set(['companies', 'memberships', 'jobs', 'candidateSettings', 'blocks', 'revealGrants', 'eligibilityDecisions', 'auditLog', 'accessLog']);
+const PROTECTED = new Set([
+  'companies', 'memberships', 'jobs', 'candidateSettings', 'blocks', 'revealGrants', 'eligibilityDecisions', 'auditLog', 'accessLog',
+  // Z1 (rev 8): employer workflow tables. Some land with later slices; they are registered now so no slice can create
+  // or read them outside convex/authz.
+  'jobAccess', 'shares', 'comments', 'interviewRounds', 'interviewFeedback', 'jobRequests', 'companySettings', 'revealOks',
+  'inviteLinks', 'inviteTallies', 'reportTimes', 'instanceSettings',
+]);
 const LOGS = new Set(['auditLog', 'accessLog']);
 // Tables owned by the candidate domain (convex/candidate): reachable only from there and from convex/authz.
 const CANDIDATE_OWNED = new Set(['sources', 'excerpts', 'receipts']);

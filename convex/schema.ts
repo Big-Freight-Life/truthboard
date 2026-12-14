@@ -60,8 +60,9 @@ export default defineSchema({
   memberships: defineTable({
     companyId: v.id("companies"),
     userId: v.id("users"),
-    // `viewer` (the prototype's "Reviewer") cannot read candidates.
-    role: v.union(v.literal("admin"), v.literal("recruiter"), v.literal("viewer")),
+    // Z1 (spec 6b): `admin`, `recruiter`, `hiring_manager`. `viewer` (the dropped Reviewer role) stays only so existing
+    // rows parse; every employer operation refuses it.
+    role: v.union(v.literal("admin"), v.literal("recruiter"), v.literal("hiring_manager"), v.literal("viewer")),
     status: v.union(v.literal("active"), v.literal("removed")),
   })
     .index("by_user", ["userId"])
@@ -96,7 +97,49 @@ export default defineSchema({
     createdAt: v.number(),
   })
     .index("by_scope", ["recruiterId", "companyId", "jobId", "candidateId"])
-    .index("by_company", ["companyId", "status"]),
+    .index("by_company", ["companyId", "status"])
+    // Z1: interview feedback needs an active grant on the job for the candidate, whoever revealed.
+    .index("by_job_candidate", ["jobId", "candidateId", "status"]),
+
+  // Z1 stub (J1 extends): which jobs a member is assigned to. Only hiring managers are job-scoped today (spec 6b);
+  // whether Admins and Recruiters get per-job access is open (spec 13a item 5), so authz ignores their rows.
+  jobAccess: defineTable({
+    companyId: v.id("companies"),
+    jobId: v.id("jobs"),
+    userId: v.id("users"),
+    status: v.union(v.literal("active"), v.literal("removed")),
+  }).index("by_job_user", ["jobId", "userId"]),
+
+  // Z1 stub (HM1 extends): a candidate shared with one hiring manager for one job. A pointer only: no name, profile,
+  // source or link field, ever.
+  shares: defineTable({
+    companyId: v.id("companies"),
+    jobId: v.id("jobs"),
+    candidateId: v.id("users"),
+    hiringManagerId: v.id("users"),
+    sharedById: v.id("users"),
+    status: v.union(v.literal("active"), v.literal("ended")),
+    createdAt: v.number(),
+  }).index("by_manager_job_candidate", ["hiringManagerId", "jobId", "candidateId"]),
+
+  // Z1 stub (IV1 extends with name, type and focus requirements): an interview round of a job and who interviews.
+  interviewRounds: defineTable({
+    companyId: v.id("companies"),
+    jobId: v.id("jobs"),
+    interviewerIds: v.array(v.id("users")),
+  }).index("by_job", ["jobId"]),
+
+  // Z1 stub (E1 extends): company settings. `jobRequestApproverId` names the only Admin who may decide job requests
+  // while they are an active Admin; unset means any active Admin.
+  companySettings: defineTable({
+    companyId: v.id("companies"),
+    jobRequestApproverId: v.optional(v.id("users")),
+  }).index("by_company", ["companyId"]),
+
+  // Z1 stub (IN1 extends with instance name and company): one row at most. No row means `multiple` (operator review).
+  instanceSettings: defineTable({
+    mode: v.union(v.literal("single"), v.literal("multiple")),
+  }),
 
   // Stub: S6 replaces with the counsel-signed EligibilityDecision. No row means denied.
   eligibilityDecisions: defineTable({

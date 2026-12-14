@@ -54,7 +54,7 @@ export const view = mutation({
     const company = (await ctx.db.get(companyId))!;
     const jobs = await ctx.db.query("jobs").withIndex("by_company", (q) => q.eq("companyId", companyId)).collect();
     const memberships = await ctx.db.query("memberships").withIndex("by_company_user", (q) => q.eq("companyId", companyId)).collect();
-    const active = { admin: 0, recruiter: 0, viewer: 0 };
+    const active = { admin: 0, recruiter: 0, hiring_manager: 0, viewer: 0 };
     let removed = 0;
     for (const membership of memberships) {
       if (membership.status === "active") active[membership.role] += 1;

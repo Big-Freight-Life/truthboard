@@ -59,7 +59,7 @@ describe("queue and view (operator reads are audited)", () => {
     const view = await as(w, "operator").mutation(api.authz.operatorCompanies.view, { companyId: w.ids.company });
     expect(view.company).toMatchObject({ id: w.ids.company, name: "Acme", status: "approved" });
     expect(view.jobs).toEqual([{ id: w.ids.job, status: "published" }]);
-    expect(view.memberships).toEqual({ active: { admin: 0, recruiter: 1, viewer: 1 }, removed: 1 });
+    expect(view.memberships).toEqual({ active: { admin: 0, recruiter: 1, hiring_manager: 0, viewer: 1 }, removed: 1 });
     const text = JSON.stringify(view);
     for (const secret of [w.ids.recruiter, w.ids.viewer, w.ids.candidate, "tokenIdentifier", "truthboard.invalid"]) expect(text).not.toContain(secret);
     expect((await auditRows(w)).map((r) => r.action)).toEqual(["company.view"]);
