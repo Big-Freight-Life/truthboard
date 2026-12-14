@@ -56,6 +56,9 @@ jobs:
       # RL1: the token bucket grants exactly its capacity when many takes arrive at once on the real backend.
       - name: rate limit concurrency
         run: bash scripts/ci/rate-limit-concurrency.sh
+      # JOB1: many concurrent ticks run a job once per period on the real backend (Convex's OCC on the claim).
+      - name: job concurrency
+        run: bash scripts/ci/job-concurrency.sh
       - name: stop local convex
         if: always()
         run: bash scripts/ci/local-convex.sh stop
