@@ -453,10 +453,97 @@ describe("the clarity check", () => {
       expect(blocks("We pay fairly regardless of location; age is a factor.")).toBe(true);
     });
 
-    it("leaves experience in years alone", () => {
-      for (const s of ["You have over 5 years of experience in support.", "Over 3 years in a support role helps.", "We answer in under 2 hours."]) {
+    it("leaves experience and durations in years alone (round 3)", () => {
+      for (const s of [
+        "You have over 5 years of experience in support.",
+        "Over 3 years in a support role helps.",
+        "We answer in under 2 hours.",
+        "You bring over 5 years' experience in support.",
+        "You bring over 3 years’ experience in support.",
+        "You bring over 10 years' experience in support.",
+        "For over 10 years, we've built tools for carriers.",
+        "Over 3 years building tools is a plus.",
+        "Over 30 years building tools for carriers.",
+        "We have been around for over 20 years.",
+      ]) {
         expect(blocks(s), s).toBe(false);
       }
+    });
+
+    it("blocks an age given in years: years old, of age, yrs old, or a person being under or over N years", () => {
+      for (const s of ["Applicants under 30 years old.", "Applicants must be 30 years of age or younger.", "Applicants over 21 yrs old.", "A 30-year-old applicant.", "Must be under 30 years.", "Applicants should be over 40 years.", "Ideal age: under 30 years.", "Applicants under 30 years in age."]) {
+        expect(blocks(s), s).toBe(true);
+      }
+    });
+
+    it("blocks under, over, below, above, younger than or older than a two-digit or spelled-out age (round 3)", () => {
+      for (const s of [
+        "Applicants must be under 30.",
+        "Candidates over 50 need not apply.",
+        "Applicants above 45 will not be considered.",
+        "Applicants below 25 are preferred.",
+        "Must be younger than 40.",
+        "No one older than forty-five, please.",
+        "Ideal for someone under thirty.",
+        "Applicants must be under twenty-five.",
+        "Ideal for people in their twenties.",
+        "Best for someone in their late thirties.",
+        "Great for someone in their 20s.",
+        "A good fit for the mid-forties.",
+      ]) {
+        expect(blocks(s), s).toBe(true);
+      }
+    });
+
+    it("leaves counts and measures after under or over alone (round 3)", () => {
+      for (const s of [
+        "Expect over 40 hours a week in launch months.",
+        "You lift boxes under 50 lbs.",
+        "We serve over 20 countries.",
+        "Our team is over 30 people.",
+        "We have over 50 employees.",
+        "Replies take under 15 minutes.",
+        "Uptime above 99% is the goal.",
+        "Drive under 20 miles a day.",
+        "Spend under 30 dollars a month.",
+      ]) {
+        expect(blocks(s), s).toBe(false);
+      }
+    });
+
+    it("blocks an equal-opportunity age word followed in its sentence or the next by a number, range or preference (round 3)", () => {
+      for (const s of [
+        "We hire regardless of age, but candidates should ideally be 25 to 35.",
+        "We hire regardless of age, though in practice we look for someone still early in a career and preferably younger.",
+        "We hire regardless of age. Younger applicants are preferred.",
+        "We hire regardless of age. Strong candidates are ideally early in their careers.",
+        "People of all ages are welcome. Only those between twenty and thirty will be interviewed.",
+        "We hire regardless of age. Applicants older than most of the team may find the pace hard.",
+        "We hire regardless of age. Preference goes to people with a long career ahead.",
+        "We hire regardless of age. Only people early in their careers will be interviewed.",
+        "We hire regardless of age. Applicants 25 to 35 get priority.",
+        "People of all ages are welcome. Those twenty to thirty get priority.",
+      ]) {
+        expect(blocks(s), s).toBe(true);
+      }
+      // Two sentences on, the statement stands on its own.
+      expect(exempt("People of all ages are welcome. We value craft. Only the work counts.")).toBe(true);
+    });
+
+    it("lets a long standard equal-opportunity list name age (round 3)", () => {
+      for (const s of [
+        "We hire without regard to race, color, religion, creed, sex, sexual orientation, gender identity, gender expression, national origin, ancestry, age, disability, genetic information or veteran status.",
+        "Employment decisions are made regardless of race, color, religion, creed, sex, sexual orientation, gender identity, gender expression, pregnancy, national origin, ancestry, citizenship, marital status, age or disability.",
+        // The list runs from the last lead before the age word.
+        "We hire regardless of how long you have been working, and without regard to race or age.",
+      ]) {
+        expect(exempt(s), s).toBe(true);
+      }
+      // A list item longer than three words is not a trait; a list doesn't run past 25 traits or hold a number.
+      expect(blocks("We hire regardless of where you live, which tools you prefer to use, or age.")).toBe(true);
+      const many = Array.from({ length: 26 }, (_, i) => `trait${"abcdefghijklmnopqrstuvwxyz"[i]}`).join(", ");
+      expect(blocks(`We hire regardless of ${many} or age.`)).toBe(true);
+      expect(blocks("We hire regardless of 2 races, color, religion, creed, sex or age.")).toBe(true);
     });
   });
 

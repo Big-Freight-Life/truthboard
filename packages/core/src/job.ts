@@ -134,15 +134,49 @@ export function requirementKey(name: string, evidence: string): string {
 
 export type PersonCategory = "age" | "fit" | "personality" | "personal" | "appearance";
 
+/** Under, over and their kin, before a number that may be an age. */
+const AGE_COMPARE = String.raw`(?:under|over|below|above|younger than|older than)`;
+/** A two-digit number or a spelled-out one from twenty to ninety-nine. */
+const AGE_NUMBER = String.raw`(?:\d{2}|(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[- ](?:one|two|three|four|five|six|seven|eight|nine))?)`;
+/** What a count or a measure is followed by, so "over 40 hours" and "under 50 lbs" are not ages. Years are left to the years-old and age-word parts. */
+const COUNT_OR_MEASURE = String.raw`(?![\s+]*(?:%|(?:percent|years?|yrs|hours?|hrs?|minutes?|mins?|seconds?|secs?|days?|weeks?|months?|miles?|mi|km|kilomet\w*|meters?|metres?|feet|ft|lbs?|pounds?|kg|kilos?|dollars?|usd|people|persons|employees|staff|customers|clients|users|members|engineers|agents|tickets|calls|countries|states|cities|languages|locations|stores|sites|projects|products|teams)\b))`;
+const DECADES = String.raw`(?:twenties|thirties|forties|fifties|sixties|seventies|eighties|nineties|[2-9]0s)`;
+
+/**
+ * The age rule. Longer forms come before the single words, so the whole preference is the match:
+ * - "under/over N" within six words of an age word, either way, even across a full stop;
+ * - a person being under or over N years ("must be under 30 years");
+ * - under, over, below, above, younger than or older than a two-digit or spelled-out number that isn't a count or a
+ *   measure ("applicants must be under 30", "over 50 need not apply"; not "over 40 hours", "under 50 lbs");
+ * - N years old, N years of age, N yrs old, a 30-year-old;
+ * - "in their twenties", "late thirties", "mid-forties", "their 20s";
+ * - then the age words. A bare "age", "ages" or "aged" may be part of an equal-opportunity statement (see
+ *   `equalOpportunityAge`).
+ * "over 5 years' experience", "for over 10 years, we've built" and "over 3 years building tools" are not ages
+ * (round 3 of the J2 review).
+ */
+const AGE_RULE = new RegExp(
+  String.raw`\b(` +
+    [
+      String.raw`age[sd]?(?:\W+\w+){0,6}?\W+${AGE_COMPARE}\s+\d+`,
+      String.raw`${AGE_COMPARE}\s+\d+(?:\W+\w+){0,6}?\W+age[sd]?`,
+      String.raw`(?:be|are|is)\s+${AGE_COMPARE}\s+${AGE_NUMBER}\s*(?:years?|yrs)`,
+      String.raw`${AGE_COMPARE}\s+${AGE_NUMBER}\b${COUNT_OR_MEASURE}`,
+      String.raw`\d+[\s-]*(?:years?|yrs)\.?[\s-]+(?:old|of age)`,
+      String.raw`(?:in\s+(?:their|your|his|her)\s+|(?:early|mid|late)[- ])${DECADES}`,
+      String.raw`young\w*|youthful|energetic|digital natives?|recent (?:college )?grad\w*|mature|millennials?|gen[- ]?z|ages?|aged`,
+    ].join("|") +
+    String.raw`)\b`,
+  "i",
+);
+
 /**
  * Wording that describes the person rather than the work (prototype PERSON_RULES, moved into core so requirements,
  * job requests, comments and feedback share one rule). Evidence of work can't show any of these, and most are proxies
  * for protected traits.
  */
 export const PERSON_RULES: readonly (readonly [RegExp, string, PersonCategory])[] = Object.freeze([
-  // Age. Before the single words: "under/over N" within six words of an age word (either way, even across a full
-  // stop), and "under/over N years" unless it goes on to say experience ("over 5 years in support" is not an age).
-  Object.freeze([/\b(age[sd]?(?:\W+\w+){0,6}?\W+(?:under|over)\s+\d+|(?:under|over)\s+\d+(?:\W+\w+){0,6}?\W+age[sd]?|(?:under|over)\s+\d+\s*(?:years?|yrs)(?!\s+(?:of\s+)?(?:experience|exp|in|at|on|with|working)\b)|young\w*|youthful|energetic|digital natives?|recent (?:college )?grad\w*|\d+\s*years? old|mature|millennials?|gen[- ]?z|ages?|aged)\b/i, "age", "age"] as const),
+  Object.freeze([AGE_RULE, "age", "age"] as const),
   Object.freeze([/\b(culture[- ]?(?:fit|add)|fits? (?:in )?(?:with )?(?:our|the) (?:culture|team)|fit in)\b/i, "whether someone fits in", "fit"] as const),
   Object.freeze([/\b(personalit\w*|attitude|passionate|passion|charism\w*|outgoing|introvert\w*|extrovert\w*|likeab\w*|(?<!-)friendly|bubbly|rock ?stars?|ninjas?|self-starters?|hungry|hustle\w*|go-getters?|team players?|people person|vibes?)\b/i, "personality", "personality"] as const),
   Object.freeze([/\b(native (?:english )?speakers?|gender|male|female|men|women|married|single parent|pregnan\w*|maternity|religio\w*|christian|muslim|church|nationality|citizens? only|race(?!\s+conditions?)|racial|ethnic\w*|able-bodied|physically fit|healthy|childless|no kids|family status)\b/i, "a personal characteristic", "personal"] as const),
@@ -384,37 +418,60 @@ export interface Finding {
 const PROTOTYPE_AGE = /\b(young and energetic|digital native|young)\b/i;
 /** "age" or "aged" on its own names the trait without saying which age. */
 const BARE_AGE = /^(?:ages?|aged)$/i;
-/** An equal-opportunity statement up to the age word: a lead, then at most 10 words of trait list (letters only). */
-const EQUAL_OPPORTUNITY = /\b(?:regardless of|without regard to|irrespective of|no matter)\s+(?:[\p{L}'’/-]+,?\s+){0,10}$/iu;
+/** The phrases an equal-opportunity statement opens its list of traits with. */
+const EQUAL_OPPORTUNITY_LEADS = /\b(?:regardless of|without regard to|irrespective of|no matter)\s+/gi;
+/** A trait list: letters, spaces, commas, hyphens, slashes and apostrophes only, so no number hides in it. */
+const TRAIT_LIST = /^[\p{L}'’/\s,-]*$/u;
+/** At most this many traits, of at most this many words each ("sexual orientation", "national origin"). */
+const MAX_TRAITS = 25;
+const MAX_TRAIT_WORDS = 3;
 /** "people of all ages", "applicants of any age". */
 const ALL_OR_ANY = /\b(?:all|any)\s+$/i;
-/** How many words either side of the age word are checked for a number or a limit. */
+/** How many words before the age word, in its sentence, are checked for a number. */
 const AGE_WINDOW = 4;
-/** A word that turns an age into a preference: a number, a dash or plus (ranges, "21+"), or a limit word. */
-const AGE_LIMIT_WORD = /\d|^[+\-–—]|[+\-–—]$|^(?:under|over|between|to|plus|through|thru|range|limits?|requirements?|minimum|maximum|min|max|old|older|younger)$/i;
+/** After an exempt age word, anything here in the rest of its sentence or the next one makes it a preference. */
+const AGE_PREFERENCE_AFTER = /\d|\b(?:under|over|below|above|younger|older|prefer\w*|ideal\w*|only|between|range|limits?|requirements?|minimum|maximum|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|twenties|thirties|forties|fifties|sixties|seventies|eighties|nineties)\b/i;
 const words = (text: string): string[] => text.match(/[^\s.,;:!?()]+/gu) ?? [];
+/** Where the sentence that `text` begins in ends (just past its full stop), or the text's length. */
+const sentenceEnd = (text: string): number => {
+  const m = /[.;!?\n](?=\s|$)/.exec(text);
+  return m ? m.index + 1 : text.length;
+};
+
+/** Whether the text before an age word (in its sentence) ends in an equal-opportunity lead and a short trait list. */
+function inEqualOpportunityList(before: string): boolean {
+  const lead = [...before.matchAll(EQUAL_OPPORTUNITY_LEADS)].at(-1);
+  if (!lead) return false;
+  const list = before.slice(lead.index + lead[0].length);
+  if (!TRAIT_LIST.test(list)) return false;
+  const traits = list.split(/,|\band\/or\b|\band\b|\bor\b/i).map((t) => t.trim()).filter((t) => t.length > 0);
+  return traits.length <= MAX_TRAITS && traits.every((t) => t.split(/\s+/).length <= MAX_TRAIT_WORDS);
+}
 
 /**
- * Whether an age word is only part of an equal-opportunity statement: a bare "age" or "ages" inside "regardless of /
- * without regard to / irrespective of / no matter" and a short trait list, or after "all" or "any"; with no number
- * among the four words before it (in its sentence) and no number, range or limit word among the four after it (even
- * past a full stop). So "aged 25", "ages 20-30", "age limit", "age under 30" and "age of 18" never are. Anything
- * else (when in doubt) is a preference and a must-fix (re-review of J2).
+ * Whether an age word is only part of an equal-opportunity statement: a bare "age" or "ages" after "regardless of /
+ * without regard to / irrespective of / no matter" and a list of short traits, or after "all" or "any"; with no
+ * number among the four words before it (in its sentence), and no number, spelled-out age, range, limit or preference
+ * word ("under", "older", "preferably", "ideally", "only", "between"...) in the rest of its sentence or the next one.
+ * So "aged 25", "ages 20-30", "age limit", "age under 30", "age of 18" and "regardless of age, but ideally 25 to 35"
+ * never are. Anything else (when in doubt) is a preference and a must-fix (re-review of J2, rounds 2 and 3).
  */
 function equalOpportunityAge(text: string, word: string, index: number): boolean {
   if (!BARE_AGE.test(word)) return false;
   const sentence = text.slice(0, index).search(/[^.;!?\n]*$/);
   const before = text.slice(sentence, index);
-  if (!EQUAL_OPPORTUNITY.test(before) && !ALL_OR_ANY.test(before)) return false;
+  if (!inEqualOpportunityList(before) && !ALL_OR_ANY.test(before)) return false;
   if (words(before).slice(-AGE_WINDOW).some((w) => /\d/.test(w))) return false;
-  return !words(text.slice(index + word.length)).slice(0, AGE_WINDOW).some((w) => AGE_LIMIT_WORD.test(w));
+  const after = text.slice(index + word.length);
+  const thisSentence = sentenceEnd(after);
+  const scope = after.slice(0, thisSentence + sentenceEnd(after.slice(thisSentence)));
+  return !AGE_PREFERENCE_AFTER.test(scope);
 }
 
 /** Whether every age match in the text is only part of an equal-opportunity statement. */
 function onlyEqualOpportunityAge(text: string): boolean {
   const visible = ruleText(text);
-  const rule = PERSON_RULES.find(([, , category]) => category === "age")![0];
-  return [...visible.matchAll(new RegExp(rule.source, "gi"))].every((m) => equalOpportunityAge(visible, m[0], m.index));
+  return [...visible.matchAll(new RegExp(AGE_RULE.source, "gi"))].every((m) => equalOpportunityAge(visible, m[0], m.index));
 }
 const HYPE = /\b(rockstar|ninja|guru)\b/i;
 const PROOF = /\b(video|repo|walkthrough|write-up|portfolio)\b/i;
