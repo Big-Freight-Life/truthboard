@@ -1447,7 +1447,8 @@ MC = [
     ("convex/authz/employerJobs.ts", '  if (grant || share) fail("close_in_progress");', '  if (share) fail("close_in_progress");'),
     ("convex/authz/employerJobs.ts", "  if (firstEdit) await appendAudit(", '  if (job.status === "published") await appendAudit('),
     ("convex/authz/employerJobs.ts", "value >= MIN_SAMPLES_RANGE[0] && value <= MIN_SAMPLES_RANGE[1];", "value >= MIN_SAMPLES_RANGE[0];"),
-    ("convex/authz/employerJobs.ts", '.order("desc").take(MAX_JOBS_LISTED + 1);', '.order("desc").collect();'),
+    # .take -> .collect gives the same output (the rows are sliced and `more` is computed from them), so the slice is the mutant.
+    ("convex/authz/employerJobs.ts", "  for (const job of jobs.slice(0, MAX_JOBS_LISTED)) {", "  for (const job of jobs) {"),
     ("convex/authz/employerJobs.ts", '.withIndex("by_company_updated", (q) => q.eq("companyId", companyId)).order("desc")', '.withIndex("by_company_updated", (q) => q.eq("companyId", companyId)).order("asc")'),
     ("convex/authz/employerJobs.ts", '  if (job.status !== "closed") fail("invalid_transition");\n', ""),
     ("convex/authz/employerJobs.ts", '  const draft = await authorize(ctx, { op: "employer.jobs", companyId: membership.companyId, access: "draft" });\n  if (!draft.allowed) return { state: "member", role: membership.role };', '  const draft = await authorize(ctx, { op: "employer.jobs", companyId: membership.companyId, access: "draft" });\n  if (!draft.allowed) return { state: "forbidden" };'),

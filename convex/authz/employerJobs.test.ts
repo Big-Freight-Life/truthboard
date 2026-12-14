@@ -97,7 +97,10 @@ describe("creating a job", () => {
     for (const stored of [0, 5, 2.5, -1]) {
       const w = await buildJobsWorld();
       await w.t.run((ctx) => ctx.db.insert("companySettings", { companyId: w.ids.company, defaultMinSamples: stored }));
-      expect((await job(w, await create(w))).draft.minSamples, String(stored)).toBe(DEFAULT_MIN_SAMPLES);
+      let id: Id<"jobs"> | undefined;
+      const result = await create(w).then((made) => ((id = made), "ok"), (e) => String(e.data ?? e.message));
+      expect(result, String(stored)).toBe("ok");
+      expect((await job(w, id!)).draft.minSamples, String(stored)).toBe(DEFAULT_MIN_SAMPLES);
     }
   });
 
