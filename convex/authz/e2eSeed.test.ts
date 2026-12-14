@@ -190,3 +190,36 @@ describe("e2e seed: J1 company fixtures", () => {
     expect(await outcome(seedCompany(t, "admin"))).toMatch(/not enabled/);
   });
 });
+
+describe("e2e seed: IN1 operator", () => {
+  beforeEach(() => {
+    vi.stubEnv("TRUTHBOARD_E2E_SEED", "1");
+    vi.stubEnv("CONVEX_CLOUD_URL", "http://127.0.0.1:3210");
+  });
+  afterEach(() => vi.unstubAllEnvs());
+  const seedOperator = (t: ReturnType<typeof convexTest>, subject = "e2e-operator") => t.mutation(internal.authz.e2eSeed.seedOperator, { subject });
+  const companies = (t: ReturnType<typeof convexTest>) => t.run(async (ctx) => (await ctx.db.query("companies").collect()).map((c) => c.name));
+
+  it("seeds an operator the session resolves, and two fixture companies once; the instance setting is never touched", async () => {
+    const t = convexTest(schema, modules);
+    await seedOperator(t);
+    await seedOperator(t);
+    expect(await companies(t)).toEqual(["Instance Fixture One", "Instance Fixture Two"]);
+    expect(await t.run((ctx) => ctx.db.query("instanceSettings").collect())).toEqual([]);
+    const settings = await t.withIdentity({ subject: "e2e-operator", issuer: STAND_IN_ISSUER }).mutation(api.instance.settings.read, {});
+    expect(settings).toMatchObject({ mode: "multiple", blocked: "too_many_companies", companyCount: 2 });
+  });
+
+  it("refuses an identity seeded with another role, and every gate holds", async () => {
+    const t = convexTest(schema, modules);
+    await seed(t, "e2e-shared");
+    expect(await outcome(seedOperator(t, "e2e-shared"))).toMatch(/another role/);
+    vi.stubEnv("TRUTHBOARD_E2E_SEED", "0");
+    const fresh = convexTest(schema, modules);
+    expect(await outcome(seedOperator(fresh))).toMatch(/not enabled/);
+    vi.stubEnv("TRUTHBOARD_E2E_SEED", "1");
+    vi.stubEnv("CONVEX_CLOUD_URL", "https://happy-animal-123.convex.cloud");
+    expect(await outcome(seedOperator(fresh))).toMatch(/non-local/);
+    expect(await counts(fresh)).toEqual({ users: 0, links: 0 });
+  });
+});

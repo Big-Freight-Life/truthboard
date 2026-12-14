@@ -32,7 +32,7 @@ export function isLoopbackUrl(value: string | undefined): boolean {
 }
 
 /** The stand-in user for this subject: the one its identity link names, or a new candidate with a new link. */
-async function seededUser(ctx: MutationCtx, subject: string, role: "candidate" | "recruiter" = "candidate"): Promise<Id<"users">> {
+async function seededUser(ctx: MutationCtx, subject: string, role: "candidate" | "recruiter" | "operator" = "candidate"): Promise<Id<"users">> {
   const link = await findLink(ctx, "stand-in", subject);
   if (link) {
     const user = await ctx.db.get(link.userId);
@@ -202,5 +202,30 @@ export const seedCompany = internalMutation({
       await ctx.db.insert("companyReviewNotes", { companyId, from: "operator", action: "Needs info", text: "Please link a public page that names your hiring team.", at: now - 3_600_000 });
     }
     return { userId, companyId };
+  },
+});
+
+/** (IN1) The fixture companies the operator test needs: two, so single company is unavailable whatever ran before. */
+const INSTANCE_FIXTURES = [
+  { name: "Instance Fixture One", domain: "instance-one.example" },
+  { name: "Instance Fixture Two", domain: "instance-two.example" },
+] as const;
+
+/**
+ * (IN1) An operator for the Instance page tests, and two fixture companies (found through the name key, so seeding
+ * again adds none). It never touches the instance setting: the e2e specs share one deployment and run in parallel,
+ * and every other spec expects a multiple-company instance with operator review.
+ */
+export const seedOperator = internalMutation({
+  args: { subject: v.string() },
+  handler: async (ctx, { subject }) => {
+    assertSeedingAllowed();
+    const userId = await seededUser(ctx, subject, "operator");
+    for (const fixture of INSTANCE_FIXTURES) {
+      const nameKey = companyNameKey(fixture.name);
+      const existing = await ctx.db.query("companies").withIndex("by_name_key", (q) => q.eq("nameKey", nameKey)).first();
+      if (!existing) await ctx.db.insert("companies", { name: fixture.name, nameKey, domain: fixture.domain, website: `https://${fixture.domain}`, domainVerified: true, status: "approved", revealQuota: 5, createdAt: Date.now() });
+    }
+    return { userId };
   },
 });

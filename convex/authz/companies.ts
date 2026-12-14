@@ -389,6 +389,8 @@ export type CompanyHome =
       email: string | null;
       canCreate: boolean;
       blocked: "work_email_required" | "free_email_domain" | "instance_has_company" | null;
+      /** (IN1) The instance mode, for the page's steps and wording only (the server decides everything). */
+      mode: InstanceMode;
       /** (IN1) On a single-company instance whose company is set up: that company's name (setup is closed). */
       runFor: string | null;
       invitations: Awaited<ReturnType<typeof readOwnInvitations>>;
@@ -404,7 +406,7 @@ export async function companyHome(ctx: QueryCtx): Promise<CompanyHome> {
     const domain = email ? emailDomain(email) : null;
     const runFor = await singleInstanceCompany(ctx);
     const blocked = !email || !domain ? "work_email_required" : isFreeEmailDomain(domain) ? "free_email_domain" : runFor ? "instance_has_company" : null;
-    return { state: "none", email, canCreate: blocked === null, blocked, runFor: runFor?.name ?? null, invitations: await readOwnInvitations(ctx, setup.capability, email) };
+    return { state: "none", email, canCreate: blocked === null, blocked, mode: await instanceMode(ctx), runFor: runFor?.name ?? null, invitations: await readOwnInvitations(ctx, setup.capability, email) };
   }
   // Anyone else (a candidate, an operator, no session) gets the same bare state and nothing more.
   if (setup.reason !== "already_member") return { state: "forbidden" };

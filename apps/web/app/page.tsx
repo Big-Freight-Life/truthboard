@@ -1,5 +1,6 @@
 import { PublicShell, Icon, AccountAction } from './public-shell';
 import { Specimen } from './specimen';
+import { RunForLine, SetupLink } from '../components/public/public-instance';
 export const metadata = { title: 'Truthboard · Read the work first' };
 
 export default function Page() {
@@ -31,7 +32,8 @@ export default function Page() {
           <li><Icon />Read the work itself, with its citations.</li>
           <li><Icon />Reveal a person only when you’re ready, and record your own decision.</li>
         </ul>
-        <AccountAction className="link">Set up your company <Icon kind="arrow" /></AccountAction>
+        <SetupLink />
+        <RunForLine />
       </div>
     </section>
     <section className="band principles">

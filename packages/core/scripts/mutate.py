@@ -1250,6 +1250,10 @@ MC = [
     ("convex/authz/companies.ts", ': runFor ? "instance_has_company" : null;', ': null;'),
     ("convex/authz/companies.ts", 'runFor: runFor?.name ?? null, invitations', 'runFor: null, invitations'),
     ("convex/authz/operatorCompanies.ts", '    // (IN1) A single-company instance has no suspension by the approval rules: switch to multiple companies first.\n    if (companyApprovalRoute(await instanceMode(ctx)) !== "operator_review") throw new ConvexError("single_company_instance");\n', ""),
+    # IN1: the operator e2e seed keeps every gate and adds the fixture companies once; the company page gets the mode
+    ("convex/authz/e2eSeed.ts", '    assertSeedingAllowed();\n    const userId = await seededUser(ctx, subject, "operator");', '    const userId = await seededUser(ctx, subject, "operator");'),
+    ("convex/authz/e2eSeed.ts", '      if (!existing) await ctx.db.insert("companies", { name: fixture.name', '      await ctx.db.insert("companies", { name: fixture.name'),
+    ("convex/authz/companies.ts", 'blocked, mode: await instanceMode(ctx), runFor', 'blocked, mode: "multiple" as const, runFor'),
 ]
 
 # Egress package mutations (J1 review): the DNS TXT lookup's name rules and limits. Run from packages/egress.

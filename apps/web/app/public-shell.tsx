@@ -25,7 +25,7 @@ export function PublicShell({ children, landing = false }: { children: ReactNode
     <main className={landing ? 'pub landing' : 'pub docpage'} id="main" tabIndex={-1}>{children}</main>
     <footer className="pub-foot">
       <div><Brand /><p>Evidence first. People decide. Designed for the United States.</p></div>
-      <nav aria-label="Footer"><a href="/how-it-works">How assessment works</a><a href="/privacy">Privacy notice</a><a href="/terms">Terms</a><a href="/support">Support</a><AccountAction className="footer-link">Sign in</AccountAction></nav>
+      <nav aria-label="Footer"><a href="/how-it-works">How assessment works</a><a href="/privacy">Privacy notice</a><a href="/terms">Terms</a><a href="/support">Support</a><a href="/status">Status</a><AccountAction className="footer-link">Sign in</AccountAction></nav>
     </footer>
   </>;
 }

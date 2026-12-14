@@ -239,7 +239,7 @@ describe("single company: approval once the domain is verified", () => {
     const w = await buildInstanceWorld();
     await setMode(w, "single");
     await verify(w, await create(w, "sam"));
-    expect(await as(w, "ana").query(api.employer.company.home, {})).toMatchObject({ state: "none", canCreate: false, runFor: "Northwind Analytics" });
+    expect(await as(w, "ana").query(api.employer.company.home, {})).toMatchObject({ state: "none", canCreate: false, blocked: "instance_has_company", mode: "single", runFor: "Northwind Analytics" });
     expect(await as(w, "sam").query(api.employer.company.home, {})).toMatchObject({ state: "admin", mode: "single" });
   });
 
@@ -256,7 +256,7 @@ describe("single company: approval once the domain is verified", () => {
   it("on a multiple-company instance, a recruiter with no company can set one up and no company is named", async () => {
     const w = await buildInstanceWorld();
     await verify(w, await create(w, "sam"));
-    expect(await as(w, "ana").query(api.employer.company.home, {})).toMatchObject({ state: "none", canCreate: true, blocked: null, runFor: null });
+    expect(await as(w, "ana").query(api.employer.company.home, {})).toMatchObject({ state: "none", canCreate: true, blocked: null, mode: "multiple", runFor: null });
     expect(await as(w, "sam").query(api.employer.company.home, {})).toMatchObject({ state: "admin", mode: "multiple" });
   });
 
