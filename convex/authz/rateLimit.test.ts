@@ -262,6 +262,32 @@ describe("(RL1) a full bucket is the same as no bucket, and the sweep deletes it
     expect(compared).toBe(24);
   });
 
+  it("at fullAt a bucket is full even where float arithmetic would leave it a hair short", async () => {
+    // A state the walk can reach (fractional times): 0.0693… tokens, refill 3000 ms, capacity 7, full 20792 ms later.
+    // Plain refill arithmetic gives 6.999999999999999 there; treating it as full keeps it the same as no bucket.
+    const odd: RateLimit = { capacity: 7, refillEveryMs: 3000 };
+    const updatedAt = 1_800_000_006_440.2166;
+    const state = { tokens: 0.0693333333333328, updatedAt, fullAt: updatedAt + 20_792 };
+    expect(state.tokens + (state.fullAt - state.updatedAt) / odd.refillEveryMs).toBeLessThan(7);
+    const kept = world();
+    await take(kept, { limit: odd, now: T0 });
+    await kept.run(async (ctx) => ctx.db.patch((await ctx.db.query("rateBuckets").collect())[0]!._id, state));
+    expect(await take(kept, { limit: odd, cost: 7, now: state.fullAt })).toEqual({ ok: true, remaining: 0 });
+    expect(await take(world(), { limit: odd, cost: 7, now: state.fullAt })).toEqual({ ok: true, remaining: 0 });
+  });
+
+  it("a bucket never holds more than its capacity, even between full and its rounded-up fullAt", async () => {
+    const t = world();
+    const fast: RateLimit = { capacity: 3, refillEveryMs: 1000 };
+    await take(t, { limit: fast, cost: 3, now: T0 });
+    // 1.3005 tokens back, one taken: 0.3005 left, exactly full 2699.5 ms later, recorded as 2700 ms (rounded up).
+    await take(t, { limit: fast, now: T0 + 1300.5 });
+    expect(await row(t)).toEqual({ tokens: expect.closeTo(0.3005, 9), updatedAt: T0 + 1300.5, fullAt: T0 + 4000.5 });
+    // Between the two, plain arithmetic would give 3.00025 tokens: capped at 3, a take of 3 leaves exactly 0.
+    expect(await take(t, { limit: fast, cost: 3, now: T0 + 4000.25 })).toEqual({ ok: true, remaining: 0 });
+    expect((await row(t))!.tokens).toBe(0);
+  });
+
   it("a bucket that is not yet full is never swept, even a millisecond before", async () => {
     const t = world();
     for (let i = 0; i < 3; i++) await take(t, { now: T0 });
@@ -301,9 +327,10 @@ describe("(RL1) a full bucket is the same as no bucket, and the sweep deletes it
   it("the scheduled sweep is internal, uses the clock and the default batch", async () => {
     const t = world();
     const longAgo = Date.now() - 400 * 24 * HOUR;
-    for (let i = 0; i < DEFAULT_SWEEP_BATCH + 2; i++) await take(t, { subject: `old-${i}`, now: longAgo });
+    for (let i = 0; i < 102; i++) await take(t, { subject: `old-${i}`, now: longAgo });
     await take(t, { subject: "recent", cost: 3, now: Date.now() });
-    expect(await t.mutation(internal.authz.rateLimit.sweepRateBuckets, {})).toEqual({ deleted: DEFAULT_SWEEP_BATCH, more: true });
+    expect(DEFAULT_SWEEP_BATCH).toBe(100);
+    expect(await t.mutation(internal.authz.rateLimit.sweepRateBuckets, {})).toEqual({ deleted: 100, more: true });
     expect(await t.mutation(internal.authz.rateLimit.sweepRateBuckets, { batchSize: 5 })).toEqual({ deleted: 2, more: false });
     expect((await buckets(t)).length).toBe(1);
     expect(await outcome(t.mutation(internal.authz.rateLimit.sweepRateBuckets, { batchSize: 0 }))).toBe("rate_limit_invalid_batch");

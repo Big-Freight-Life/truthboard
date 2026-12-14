@@ -96,7 +96,7 @@ export async function takeTokens(
  */
 export function rateLimitedError(retryAfterMs: number): RateLimitedError {
   const retryAfterSeconds = Math.max(1, Math.ceil(retryAfterMs / 1000));
-  const minutes = Math.max(1, Math.ceil(retryAfterSeconds / 60));
+  const minutes = Math.ceil(retryAfterSeconds / 60); // at least 1, as retryAfterSeconds is
   const unit = minutes === 1 ? "minute" : "minutes";
   return { code: "rate_limited", message: `Too many attempts. Try again in about ${minutes} ${unit}.`, retryAfterSeconds };
 }
