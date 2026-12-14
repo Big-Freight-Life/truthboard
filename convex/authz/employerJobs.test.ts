@@ -5,7 +5,7 @@ import { api } from "../_generated/api";
 import type { Id } from "../_generated/dataModel";
 import schema from "../schema";
 import { modules } from "../test.setup";
-import { CLOSE_PAGE, closeJob, createJob, publishJob, reopenJob, saveJobDraft } from "./employerJobs";
+import { CLOSE_PAGE, closeJob, createJob, publishJob, readJob, reopenJob, saveJobDraft } from "./employerJobs";
 import { authorize } from "./index";
 import { CONSENT_IN_FORCE, insertUser, who } from "./world.test-helper";
 
@@ -378,6 +378,30 @@ describe("the writers check their capability first", () => {
     });
     for (const [label, result] of Object.entries(results)) expect(result, label).toBe("forbidden");
     expect((await job(w, id)).status).toBe("draft");
+  });
+
+  it("refuse another company's job even with a valid capability for the caller's own company", async () => {
+    const w = await buildJobsWorld();
+    const theirs = await create(w, "rival", { title: "Rival role" }, w.ids.other);
+    await ok(publish(w, theirs, "rival"));
+    const before = await job(w, theirs);
+    const results = await as(w, "admin").run(async (ctx) => {
+      const draftCap = await authorize(ctx, { op: "employer.jobs", companyId: w.ids.company, access: "draft" });
+      const publishCap = await authorize(ctx, { op: "employer.jobs", companyId: w.ids.company, access: "publish" });
+      if (!draftCap.allowed || !publishCap.allowed) throw new Error("setup");
+      const tries: [string, () => Promise<unknown>][] = [
+        ["save", () => saveJobDraft(ctx, draftCap.capability as never, theirs, { ...before.draft, title: "Taken" } as never)],
+        ["publish", () => publishJob(ctx, publishCap.capability as never, theirs)],
+        ["close", () => closeJob(ctx, draftCap.capability as never, theirs, "filled")],
+        ["reopen", () => reopenJob(ctx, draftCap.capability as never, theirs)],
+        ["read", () => readJob(ctx, draftCap.capability as never, theirs, true)],
+      ];
+      const out: Record<string, string> = {};
+      for (const [label, fn] of tries) out[label] = await fn().then(() => "ok", (e) => String(e.data ?? e.message));
+      return out;
+    });
+    for (const [label, result] of Object.entries(results)) expect(result, label).toBe("forbidden");
+    expect(await job(w, theirs)).toEqual(before);
   });
 });
 

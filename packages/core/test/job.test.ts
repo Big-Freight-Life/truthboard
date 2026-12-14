@@ -401,9 +401,21 @@ describe("requirement suggestions", () => {
     expect(renamed.list.map((l) => l.key)).not.toContain("dashboards");
   });
 
+  it("never suggests a core requirement, even when the description uses its words, and shows at most six", () => {
+    const desc = "Ship AI models that escalate to human review. Support tickets, automation scripts, dashboards, alerts, "
+      + "tests, APIs, data checks, documentation, and work with shift leads.";
+    const s = suggestRequirements(desc, [], []);
+    expect(s.fromDescription).toBe(true);
+    expect(s.list.map((l) => l.key)).toEqual(["custom_support_ops", "ops_automation", "dashboards", "exception_flags", "testing", "integrations"]);
+    // Dismissing some brings the next matches in, still never a core one.
+    const more = suggestRequirements(desc, [], ["custom_support_ops", "ops_automation"]);
+    expect(more.list.map((l) => l.key)).toEqual(["dashboards", "exception_flags", "testing", "integrations", "data_quality", "written_explanation"]);
+  });
+
   it("falls back to the common requirements when the description matches none", () => {
     const s = suggestRequirements("", [], []);
     expect(s.fromDescription).toBe(false);
+    expect(s.list.some((l) => l.core)).toBe(false);
     expect(s.list.every((l) => l.common)).toBe(true);
     expect(s.list.length).toBeGreaterThan(0);
   });
