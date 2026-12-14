@@ -11,6 +11,13 @@ describe('candidateErrorMessage', () => {
     expect(candidateErrorMessage(new Error('ConvexError: invalid_excerpts'))).toMatch(/one and five different excerpts/);
     expect(candidateErrorMessage(new Error('ConvexError: check_too_soon'))).toMatch(/Try again in a minute/);
   });
+  test('explains onboarding and settings refusals (C4)', () => {
+    expect(candidateErrorMessage(new Error('ConvexError: invalid_name'))).toBe('Enter your name.');
+    expect(candidateErrorMessage(new Error('ConvexError: invalid_linkedin'))).toMatch(/linkedin\.com\/in\/your-name/);
+    expect(candidateErrorMessage(new Error('ConvexError: invalid_company_name'))).toMatch(/company name/);
+    expect(candidateErrorMessage(new Error('ConvexError: consent_version_changed'))).toMatch(/consent text has changed/);
+    expect(candidateErrorMessage(new Error('ConvexError: detail_too_short'))).toMatch(/more detail/);
+  });
   test('does not expose unknown backend details', () => {
     expect(candidateErrorMessage(new Error('private stack trace'))).toBe('That action could not be completed. Try again.');
   });

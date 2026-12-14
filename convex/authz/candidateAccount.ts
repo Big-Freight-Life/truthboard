@@ -75,9 +75,10 @@ export async function writeProfile(ctx: MutationCtx, capability: Self, input: Pr
 /**
  * Record the candidate's answer to each consent point for the current version. Any point off hides them from every
  * employer read until it is on again; each change is kept in `consentHistory`. A version other than the current one is
- * refused, so a page showing older text can never record an acceptance of it.
+ * refused, so a page showing older text can never record an acceptance of it. Returns whether the consent is now in
+ * force, so onboarding can tell the candidate to turn every point on.
  */
-export async function writeConsent(ctx: MutationCtx, capability: Self, input: { version: string; points: ConsentPoints }): Promise<void> {
+export async function writeConsent(ctx: MutationCtx, capability: Self, input: { version: string; points: ConsentPoints }): Promise<{ consentInForce: boolean }> {
   if (input.version !== CONSENT_VERSION) throw new ConvexError("consent_version_changed");
   const points = Object.fromEntries(CONSENT_POINTS.map((point) => [point, input.points[point] === true])) as ConsentPoints;
   const candidateId = me(capability);
@@ -85,6 +86,7 @@ export async function writeConsent(ctx: MutationCtx, capability: Self, input: { 
   const at = Date.now();
   await ctx.db.patch(settings._id, { consent: { version: CONSENT_VERSION, acceptedAt: at, points } });
   await ctx.db.insert("consentHistory", { candidateId, kind: "consent", version: CONSENT_VERSION, points, at });
+  return { consentInForce: consentInForce({ version: CONSENT_VERSION, acceptedAt: at, points }) };
 }
 
 /** The publication-rights attestation, the last onboarding step: needs the profile and an in-force consent first. */

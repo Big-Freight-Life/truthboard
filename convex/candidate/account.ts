@@ -29,7 +29,7 @@ export const saveConsent = mutation({
   args: { version: v.string(), points },
   handler: async (ctx, input) => {
     const { capability } = await requireCandidate(ctx);
-    await writeConsent(ctx, capability, input);
+    return writeConsent(ctx, capability, input);
   },
 });
 

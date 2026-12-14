@@ -845,6 +845,7 @@ MC = [
     ("convex/authz/candidateAccount.ts", '  if (input.version !== CONSENT_VERSION) throw new ConvexError("consent_version_changed");\n', ""),
     ("convex/authz/candidateAccount.ts", "[point, input.points[point] === true]", "[point, true]"),
     ("convex/authz/candidateAccount.ts", '  await ctx.db.insert("consentHistory", { candidateId, kind: "consent", version: CONSENT_VERSION, points, at });\n', ""),
+    ("convex/authz/candidateAccount.ts", "return { consentInForce: consentInForce({ version: CONSENT_VERSION, acceptedAt: at, points }) };", "return { consentInForce: true };"),
     ("convex/authz/candidateAccount.ts", 'if (!(await profileRow(ctx, candidateId)) || !consentInForce(settings.consent)) throw new ConvexError("onboarding_incomplete");', 'if (!consentInForce(settings.consent)) throw new ConvexError("onboarding_incomplete");'),
     ("convex/authz/candidateAccount.ts", 'if (!(await profileRow(ctx, candidateId)) || !consentInForce(settings.consent)) throw new ConvexError("onboarding_incomplete");', 'if (!(await profileRow(ctx, candidateId))) throw new ConvexError("onboarding_incomplete");'),
     ("convex/authz/candidateAccount.ts", "const rows = await accessEntriesFor(ctx, candidateId);", "const rows = await accessEntriesFor(ctx, capability.actor.userId === candidateId ? (undefined as unknown as Id<\"users\">) : candidateId);"),

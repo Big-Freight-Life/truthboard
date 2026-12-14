@@ -87,9 +87,9 @@ describe("hidden until consent is in force (candidate gate)", () => {
 
   it("hides the candidate when they turn a point off in settings, and records each change in their history", async () => {
     const w = await buildWorld();
-    await as(w, "candidate").mutation(api.candidate.account.saveConsent, { version: CONSENT_VERSION, points: { ...ALL_ON, reveal: false } });
+    expect(await as(w, "candidate").mutation(api.candidate.account.saveConsent, { version: CONSENT_VERSION, points: { ...ALL_ON, reveal: false } })).toEqual({ consentInForce: false });
     expect(await masked(w)).toEqual({ allowed: false, reason: "consent_not_in_force" });
-    await as(w, "candidate").mutation(api.candidate.account.saveConsent, { version: CONSENT_VERSION, points: ALL_ON });
+    expect(await as(w, "candidate").mutation(api.candidate.account.saveConsent, { version: CONSENT_VERSION, points: ALL_ON })).toEqual({ consentInForce: true });
     expect((await masked(w)).allowed).toBe(true);
     const history = await w.t.run((ctx) => ctx.db.query("consentHistory").collect());
     expect(history.map((h) => [h.candidateId, h.kind, h.points?.reveal])).toEqual([

@@ -15,6 +15,15 @@ const MESSAGES: Record<string, string> = {
   file_too_large: 'This file is too large to add.',
   file_unavailable: 'The uploaded file could not be read.',
   storage_id_already_registered: 'This file has already been added.',
+  // C4: onboarding and settings.
+  invalid_name: 'Enter your name.',
+  invalid_linkedin: 'Use a LinkedIn profile URL such as https://www.linkedin.com/in/your-name.',
+  invalid_bio: 'Keep your bio to 280 characters.',
+  consent_version_changed: 'The consent text has changed. Reload the page and review the current version.',
+  onboarding_incomplete: 'Finish the earlier steps first.',
+  invalid_company_name: 'Enter a company name of up to 100 characters.',
+  detail_too_short: 'Add a little more detail so the reviewer can help.',
+  detail_too_long: 'Keep the details to 2,000 characters.',
   request_failed: 'That action could not be completed. Try again.',
 };
 
