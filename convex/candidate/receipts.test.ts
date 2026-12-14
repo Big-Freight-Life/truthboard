@@ -4,6 +4,7 @@ import { api } from "../_generated/api";
 import type { Id } from "../_generated/dataModel";
 import { buildWorld, who } from "../authz/world.test-helper";
 import { inputsHashFor, viewHashFor } from "./hashes";
+import { MAX_CLAIM_LENGTH } from "./receiptLimits";
 import { CHECK_AGAIN_COOLDOWN_MS } from "./receipts";
 
 type World = Awaited<ReturnType<typeof buildWorld>>;
@@ -343,6 +344,9 @@ describe("revise keeps a real, checkable receipt", () => {
     expect(await revise("too many", [r.excerptId, ...extra])).toBe("invalid_excerpts");
     expect(await revise("repeated", [r.excerptId, r.excerptId])).toBe("invalid_excerpts");
     expect(await revise("   \n\t ", [r.excerptId])).toBe("invalid_claim");
+    expect(await revise("\u200b", [r.excerptId])).toBe("invalid_claim");
+    expect(await revise("\u200b".repeat(MAX_CLAIM_LENGTH), [r.excerptId])).toBe("invalid_claim");
+    expect(await revise(" \u200b \u2060\ufeff\u00ad\u034f\ufe0f ", [r.excerptId])).toBe("invalid_claim");
     expect(await revise("x".repeat(501), [r.excerptId])).toBe("invalid_claim");
     expect(await revise("🚀".repeat(501), [r.excerptId])).toBe("invalid_claim");
     expect(JSON.stringify(await rows(w))).toBe(before);
@@ -355,6 +359,9 @@ describe("revise keeps a real, checkable receipt", () => {
     const c = as(w, "candidate");
     expect(await outcome(c.mutation(api.candidate.receipts.revise, { receiptId: r.receiptId, claim: `  ${"🚀".repeat(500)}  `, excerptIds: [r.excerptId, ...extra] }))).toBe("ok");
     expect(await row(w, r.receiptId)).toMatchObject({ claim: "🚀".repeat(500), version: 2, excerptIds: [r.excerptId, ...extra] });
+    // Invisible characters around visible text do not make a claim blank.
+    expect(await outcome(c.mutation(api.candidate.receipts.revise, { receiptId: r.receiptId, claim: "\u200bShipped a fix", excerptIds: [r.excerptId] }))).toBe("ok");
+    expect(await row(w, r.receiptId)).toMatchObject({ claim: "\u200bShipped a fix", version: 3 });
   });
 
   it("approval refuses a receipt that cites no excerpts, even with a validation forged to match", async () => {

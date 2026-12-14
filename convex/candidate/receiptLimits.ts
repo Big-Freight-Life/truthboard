@@ -10,13 +10,22 @@ export function claimLength(claim: string): number {
 }
 
 /**
- * A candidate's edit must keep a real receipt: a trimmed claim of 1..MAX_CLAIM_LENGTH code points and
+ * The claim as the judgment checker sees it (packages/judgment/state.ts): NFKC-normalised, with default-ignorable code
+ * points (zero-width spaces, joiners, soft hyphens, variation selectors…) removed, then trimmed. A claim that is empty
+ * here has no visible text, so it is refused even though its raw string is not empty.
+ */
+export function visibleClaim(claim: string): string {
+  return claim.normalize("NFKC").replace(/\p{Default_Ignorable_Code_Point}/gu, "").trim();
+}
+
+/**
+ * A candidate's edit must keep a real receipt: a trimmed claim of 1..MAX_CLAIM_LENGTH code points with visible text, and
  * 1..MAX_EXCERPTS_PER_RECEIPT distinct excerpt ids. A claim with no excerpts could never be checked, so it is refused here.
  * Returns the trimmed claim.
  */
 export function checkReceiptEdit(claim: string, excerptIds: readonly string[]): string {
   const trimmed = claim.trim();
-  if (trimmed.length === 0 || claimLength(trimmed) > MAX_CLAIM_LENGTH) throw new ConvexError("invalid_claim");
+  if (visibleClaim(trimmed).length === 0 || claimLength(trimmed) > MAX_CLAIM_LENGTH) throw new ConvexError("invalid_claim");
   if (excerptIds.length < 1 || excerptIds.length > MAX_EXCERPTS_PER_RECEIPT || new Set(excerptIds).size !== excerptIds.length) {
     throw new ConvexError("invalid_excerpts");
   }

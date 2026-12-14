@@ -44,10 +44,22 @@ describe("insertProposals", () => {
       { claim: "ok claim", excerptIds: mine.excerptIds },
       { claim: "ok claim", excerptIds: [] },
       { claim: "   ", excerptIds: [mine.excerptIds[0]!] },
+      { claim: "\u200b", excerptIds: [mine.excerptIds[0]!] },
+      { claim: " \u200b\u2060\ufeff\u00ad ", excerptIds: [mine.excerptIds[0]!] },
       { claim: "x".repeat(MAX_CLAIM_LENGTH + 1), excerptIds: [mine.excerptIds[0]!] },
+      { claim: "🚀".repeat(MAX_CLAIM_LENGTH + 1), excerptIds: [mine.excerptIds[0]!] },
     ];
     expect(await w.t.mutation(internal.candidate.validation.insertProposals, { candidateId: w.ids.candidate, sourceId: mine.sourceId, proposals })).toEqual({ created: 0, skipped: proposals.length });
     expect(await receipts(w)).toHaveLength(0);
+  });
+
+  it("measures a proposed claim in code points, like a candidate edit, so a claim at the limit in emoji is kept", async () => {
+    const w = await buildWorld();
+    const { sourceId, excerptIds } = await seed(w, w.ids.candidate);
+    const claim = "🚀".repeat(MAX_CLAIM_LENGTH);
+    expect(claim.length).toBe(2 * MAX_CLAIM_LENGTH);
+    expect(await w.t.mutation(internal.candidate.validation.insertProposals, { candidateId: w.ids.candidate, sourceId, proposals: [{ claim, excerptIds: [excerptIds[0]!] }] })).toEqual({ created: 1, skipped: 0 });
+    expect((await receipts(w))[0]).toMatchObject({ claim });
   });
 
   it("refuses another candidate's source and a source that is not ingested", async () => {

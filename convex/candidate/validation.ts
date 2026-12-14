@@ -3,7 +3,7 @@ import { ConvexError, v } from "convex/values";
 import { internalMutation, internalQuery } from "../_generated/server";
 import { inputsHashFor, viewHashFor } from "./hashes";
 import { hiddenTermsFor } from "./hiddenTerms";
-import { MAX_CLAIM_LENGTH, MAX_EXCERPTS_PER_RECEIPT } from "./receiptLimits";
+import { claimLength, MAX_CLAIM_LENGTH, MAX_EXCERPTS_PER_RECEIPT, visibleClaim } from "./receiptLimits";
 
 /**
  * The only place a receipt is created from a proposal and the only place a receipt's `validation` record is written
@@ -31,7 +31,7 @@ export const insertProposals = internalMutation({
       const ids = [...new Set(item.excerptIds)];
       const found = await Promise.all(ids.map((id) => ctx.db.get(id)));
       const excerpts = found.filter((e): e is NonNullable<typeof e> => e !== null && e.candidateId === candidateId && e.sourceId === sourceId);
-      const valid = claim.length > 0 && claim.length <= MAX_CLAIM_LENGTH && ids.length > 0 && ids.length <= MAX_EXCERPTS_PER_RECEIPT && excerpts.length === ids.length;
+      const valid = visibleClaim(claim).length > 0 && claimLength(claim) <= MAX_CLAIM_LENGTH && ids.length > 0 && ids.length <= MAX_EXCERPTS_PER_RECEIPT && excerpts.length === ids.length;
       if (!valid || open >= MAX_OPEN_SUGGESTIONS_PER_SOURCE) { skipped++; continue; }
       const inputsHash = await inputsHashFor(excerpts);
       const key = `${inputsHash}|${claim}`;
