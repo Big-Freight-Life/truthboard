@@ -5,6 +5,7 @@ import type { MutationCtx } from "../_generated/server";
 import * as migrations from "./migrations";
 import { companyNameKey } from "@truthboard/core";
 import { checkRegistry, MIGRATIONS, MIGRATION_ID, registry, resetDryRun, runStep, runToEnd, type Migration, type MigrationBatchResult } from "./migrations";
+import { REAL_ISSUER_ENV } from "../identity/authProviders";
 import { appendAccess } from "./logs";
 import { SMOKE_MIGRATION } from "./migrationSmoke";
 import { buildWorld } from "./world.test-helper";
@@ -438,7 +439,7 @@ describe("(SC1) the migration functions are internal and run the production regi
       { ...local, TRUTHBOARD_MIGRATION_SMOKE: undefined },
       { ...local, CONVEX_CLOUD_URL: "https://happy-animal-123.convex.cloud" },
       { ...local, CONVEX_CLOUD_URL: undefined },
-      { ...local, CLERK_JWT_ISSUER_DOMAIN: "https://clerk.example.com" },
+      { ...local, [REAL_ISSUER_ENV]: "https://issuer.example.com" },
     ]) {
       expect(registry(env), JSON.stringify(env)).toEqual(MIGRATIONS);
     }
@@ -450,7 +451,8 @@ describe("(SC1) the migration functions are internal and run the production regi
     const w = await buildWorld();
     const ids = await seed(w);
     await w.t.run((ctx) => ctx.db.patch(ids[0]!, { nameKey: "kept" }));
-    expect(await toEnd(w, [SMOKE_MIGRATION], SMOKE_MIGRATION.id, false)).toMatchObject({ changed: 6 });
+    // The world's two companies already have keys; four of the five seeded ones have none.
+    expect(await toEnd(w, [SMOKE_MIGRATION], SMOKE_MIGRATION.id, false)).toMatchObject({ changed: 4 });
     const companies = await w.t.run((ctx) => ctx.db.query("companies").collect());
     for (const c of companies) expect(c.nameKey).toBe(c._id === ids[0] ? "kept" : companyNameKey(c.name));
   });
@@ -460,13 +462,14 @@ describe("(SC1) the migration functions are internal and run the production regi
     vi.stubEnv("CONVEX_CLOUD_URL", "http://127.0.0.1:3210");
     const w = await buildWorld();
     await seed(w);
-    // An interrupted dry run: one batch recorded.
+    // An interrupted dry run: two batches recorded, two of the five changes already counted. Resuming would report 3.
     await w.t.mutation(internal.authz.migrations.startDryRun, { migrationId: SMOKE_MIGRATION.id });
     await w.t.mutation(internal.authz.migrations.step, { migrationId: SMOKE_MIGRATION.id, dryRun: true });
+    await w.t.mutation(internal.authz.migrations.step, { migrationId: SMOKE_MIGRATION.id, dryRun: true });
     const dry = await w.t.action(internal.authz.migrations.run, { migrationId: SMOKE_MIGRATION.id, dryRun: true });
-    expect(dry).toMatchObject({ skipped: false, changed: 7 });
+    expect(dry).toMatchObject({ skipped: false, changed: 5 });
     const all = await w.t.action(internal.authz.migrations.runAll, { dryRun: false });
-    expect(all).toEqual([{ migrationId: SMOKE_MIGRATION.id, skipped: false, batches: expect.any(Number), changed: 7 }]);
+    expect(all).toEqual([{ migrationId: SMOKE_MIGRATION.id, skipped: false, batches: expect.any(Number), changed: 5 }]);
     const after = await w.t.action(internal.authz.migrations.runAll, { dryRun: true });
     expect(after).toEqual([{ migrationId: SMOKE_MIGRATION.id, skipped: false, batches: expect.any(Number), changed: 0 }]);
     vi.unstubAllEnvs();

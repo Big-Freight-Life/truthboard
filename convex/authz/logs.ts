@@ -7,6 +7,8 @@ import type { MutationCtx, QueryCtx } from "../_generated/server";
  * Nothing here patches, replaces or deletes a log row (a test scans the codebase to keep it that way).
  */
 export const GENESIS_HASH = "0".repeat(64);
+/** The two hash-chained logs: written only by appendAudit and appendAccess here, never patched (SC1: a migration may not write them). */
+export const LOG_TABLES = ["auditLog", "accessLog"] as const;
 
 const MAX_FIELD = 128;
 const CONTROL = /[\u0000-\u001f\u007f]/;
