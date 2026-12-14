@@ -429,8 +429,9 @@ M = [
     ("job", '  if (typeof input.location !== "string" || !LOCATION_NAMES.has(input.location)) return { problem: "location_invalid" };\n', ""),
     ("job", "    const name = visibleText(String(r.name ?? \"\"));", "    const name = String(r.name ?? \"\");"),
     ("job", "  if (known) return known.key.startsWith(\"custom_\") ? known.key : `custom_${known.key}`;\n", ""),
-    # (weightsProblem's per-weight bounds line is not mutated: the normalizeWeights check after it gives the same
-    # "out_of_bounds" by design, so weakening either half of it changes nothing a test could see.)
+    # (Dropping the upper bound from weightsProblem's per-weight line is not a mutant: the normalizeWeights check after
+    # it gives the same "out_of_bounds" by design, so a test can't see it. Dropping the lower bound can be seen.)
+    ("job", "return w < lo || w > hi; })) return \"out_of_bounds\";", "return w > hi; })) return \"out_of_bounds\";"),
     ("job", '  if (weights.reduce((a, w, i) => a + (kinds[i] === "own" ? w : 0), 0) > OWN_TOTAL_MAX) return "own_total";\n', ""),
     ("job", '  if (weights.reduce((a, w) => a + w, 0) !== 100) return "total";\n', ""),
     ("job", 'recent (?:college )?grad\\w*|', ""),
