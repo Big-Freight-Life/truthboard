@@ -1,4 +1,4 @@
-import type { FullConfig } from '@playwright/test';
+import { request, type FullConfig } from '@playwright/test';
 
 /**
  * Next's dev server compiles a route the first time it is requested and then tells every open page to reload (Fast
@@ -15,7 +15,11 @@ export const ROUTES = [
 export default async function warmRoutes(config: FullConfig) {
   const baseURL = config.projects[0]?.use.baseURL;
   if (!baseURL) return;
-  for (const route of ROUTES) {
-    await fetch(new URL(route, baseURL), { redirect: 'manual', signal: AbortSignal.timeout(120_000) }).catch(() => undefined);
+  // The local test server only, through Playwright's own request client (as the specs reach it).
+  const client = await request.newContext({ baseURL });
+  try {
+    for (const route of ROUTES) await client.get(route, { maxRedirects: 0, timeout: 120_000, failOnStatusCode: false }).catch(() => undefined);
+  } finally {
+    await client.dispose();
   }
 }
