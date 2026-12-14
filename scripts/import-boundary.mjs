@@ -316,3 +316,46 @@ export function findBadModuleNames(paths) {
   }
   return bad;
 }
+
+/**
+ * (SC1) Every database query in convex/ reads through an index: a `.query(...)` call on the database handle must be
+ * followed directly by `.withIndex(...)` or `.withSearchIndex(...)`, so no read is a full-table scan by accident.
+ * Generated code and test files that never reach a server module are not checked. An index without a range may still
+ * read every row (the log chain check does on purpose); the index makes the read deliberate and reviewable.
+ */
+export function findUnindexedQueries(sources) {
+  const found = [];
+  for (const { file, text } of sources) {
+    const normalized = file.replaceAll('\\', '/');
+    const source = parse(normalized, text);
+    if (exempt(normalized, source)) continue;
+    const visit = (node) => {
+      if (isDbQueryCall(node)) {
+        const next = node.parent;
+        const indexed = ts.isPropertyAccessExpression(next) && next.expression === node &&
+          (next.name.text === 'withIndex' || next.name.text === 'withSearchIndex') &&
+          ts.isCallExpression(next.parent) && next.parent.expression === next;
+        if (!indexed) {
+          const { line } = source.getLineAndCharacterOfPosition(node.getStart(source));
+          found.push({ file: normalized, line: line + 1 });
+        }
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(source);
+  }
+  return found;
+}
+
+/** `<x>.db.query(...)`, `db.query(...)`, or `<x>["db"].query(...)`: any query on something named `db`. */
+function isDbQueryCall(node) {
+  if (!ts.isCallExpression(node)) return false;
+  const callee = node.expression;
+  const method = ts.isPropertyAccessExpression(callee) ? callee.name.text
+    : ts.isElementAccessExpression(callee) && isLiteral(callee.argumentExpression) ? callee.argumentExpression.text : null;
+  if (method !== 'query') return false;
+  const target = callee.expression;
+  return (ts.isIdentifier(target) && target.text === 'db') ||
+    (ts.isPropertyAccessExpression(target) && target.name.text === 'db') ||
+    (ts.isElementAccessExpression(target) && isLiteral(target.argumentExpression) && target.argumentExpression.text === 'db');
+}

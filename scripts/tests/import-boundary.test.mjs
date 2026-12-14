@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { convexFiles, findBadModuleNames, findViolations, OPERATOR_PAYLOAD_NAMES, REV9_OPERATOR_OPS, Z2_TABLES } from '../import-boundary.mjs';
+import { convexFiles, findBadModuleNames, findUnindexedQueries, findViolations, OPERATOR_PAYLOAD_NAMES, REV9_OPERATOR_OPS, Z2_TABLES } from '../import-boundary.mjs';
 
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 
@@ -363,4 +363,44 @@ test('C4 tables: profiles, consent history and name blocks are protected; upload
     assert.ok(findViolations([{ file: 'convex/jobs/list.ts', text: `ctx.db.query("${table}").collect()` }]).length >= 1, table);
     assert.deepEqual(findViolations([{ file: 'convex/candidate/x.ts', text: `ctx.db.query("${table}").collect()` }]), [], table);
   }
+});
+
+test('(SC1) every database query in convex/ reads through an index', async () => {
+  const files = await convexFiles(path.join(repo, 'convex'));
+  const sources = await Promise.all(files.map(async (file) => ({ file: path.relative(repo, file), text: await readFile(file, 'utf8') })));
+  assert.deepEqual(findUnindexedQueries(sources), []);
+});
+
+test('(SC1) the index check refuses a query that does not go straight to withIndex or withSearchIndex', () => {
+  const bad = [
+    'export const f = query(async (ctx) => ctx.db.query("notes").collect());',
+    'export const f = query(async (ctx) => ctx.db.query("notes").take(2));',
+    'export const f = query(async (ctx) => ctx.db.query("notes").filter((q) => q.eq(q.field("a"), 1)).withIndex("by_a"));',
+    'export const f = query(async (ctx) => ctx.db.query("notes").order("desc").first());',
+    'export const f = query(async (ctx) => { const q = ctx.db.query("notes"); return q.withIndex("by_a").collect(); });',
+    'export const f = query(async ({ db }) => db.query("notes").collect());',
+    'export const f = query(async (ctx) => ctx["db"].query("notes").collect());',
+    'export const f = query(async (ctx) => ctx.db["query"]("notes").collect());',
+    'export const f = query(async (ctx) => ctx.db.query("notes").withIndex);',
+  ];
+  for (const text of bad) assert.equal(findUnindexedQueries([{ file: 'convex/notes/list.ts', text }]).length, 1, text);
+  // a test file that reaches a server module may define functions, so it is checked too (the read in t.run counts as well)
+  const test = 'import { query } from "./_generated/server"; export const f = query(async (ctx) => ctx.db.query("notes").collect()); const rows = await t.run((ctx) => ctx.db.query("notes").collect());';
+  assert.equal(findUnindexedQueries([{ file: 'convex/notes/list.test.ts', text: test }]).length, 2);
+  // a test file that never reaches a server module is test-only data setup and is not checked
+  assert.deepEqual(findUnindexedQueries([{ file: 'convex/notes/list.test.ts', text: 'const rows = await t.run((ctx) => ctx.db.query("notes").collect());' }]), []);
+  assert.deepEqual(findUnindexedQueries([{ file: 'convex/notes/list.ts', text: 'const n = ctx.db.query("notes").collect();\nconst m = ctx.db.query("notes").collect();' }]),
+    [{ file: 'convex/notes/list.ts', line: 1 }, { file: 'convex/notes/list.ts', line: 2 }]);
+});
+
+test('(SC1) the index check accepts withIndex and withSearchIndex, with or without a range', () => {
+  const good = [
+    'export const f = query(async (ctx) => ctx.db.query("notes").withIndex("by_a", (q) => q.eq("a", 1)).collect());',
+    'export const f = query(async (ctx) => ctx.db.query("notes").withIndex("by_seq").order("desc").first());',
+    'export const f = query(async (ctx) => ctx.db.query("notes").withSearchIndex("search_body", (q) => q.search("body", "x")).take(5));',
+    'export const f = query(async ({ db }) => db.query("notes").withIndex("by_creation_time").take(2));',
+    'const s = "ctx.db.query(\\"notes\\").collect()"; // text only',
+  ];
+  for (const text of good) assert.deepEqual(findUnindexedQueries([{ file: 'convex/notes/list.ts', text }]), [], text);
+  assert.deepEqual(findUnindexedQueries([{ file: 'convex/_generated/server.ts', text: 'db.query("x").collect();' }]), []);
 });
