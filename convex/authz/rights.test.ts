@@ -79,8 +79,10 @@ describe("roles matrix", () => {
   });
 
   it("gives an unknown role nothing, and cannot be changed at runtime", () => {
-    expect(Object.values(rightsFor("owner" as MembershipRole)).every((r) => r === "no")).toBe(true);
-    expect(Object.values(rightsFor("toString" as MembershipRole)).every((r) => r === "no")).toBe(true);
+    const none = Object.fromEntries(RIGHT_NAMES.map((right) => [right, "no"]));
+    expect(rightsFor("owner" as MembershipRole)).toEqual(none);
+    expect(rightsFor("toString" as MembershipRole)).toEqual(none);
+    expect(rightsFor("__proto__" as MembershipRole)).toEqual(none);
     expect(() => {
       (rightsFor("hiring_manager") as Record<string, Right>).reveal = "yes";
     }).toThrow();

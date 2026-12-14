@@ -279,3 +279,15 @@ test('the identity folder gets no by-id access and no protected tables', () => {
     assert.ok(findViolations([{ file: 'convex/identity/x.ts', text }]).length >= 1, text);
   }
 });
+
+test('(Z1) the rev 8 employer tables are protected: only convex/authz may read or write them', () => {
+  const tables = ['jobAccess', 'shares', 'comments', 'interviewRounds', 'interviewFeedback', 'jobRequests', 'companySettings', 'revealOks', 'inviteLinks', 'inviteTallies', 'reportTimes', 'instanceSettings'];
+  for (const table of tables) {
+    for (const text of [`ctx.db.query("${table}").collect()`, `ctx.db.insert("${table}", {})`]) {
+      for (const file of ['convex/manager/shares.ts', 'convex/candidate/receipts.ts', 'convex/identity/session.ts']) {
+        assert.ok(findViolations([{ file, text }]).some((v) => v.rule.includes('protected')), `${file} ${text}`);
+      }
+      assert.deepEqual(findViolations([{ file: 'convex/authz/x.ts', text }]), [], `authz ${text}`);
+    }
+  }
+});

@@ -85,6 +85,13 @@ describe("employer.sharedCandidate", () => {
       expect(await ask(w, "manager", shared(w)), JSON.stringify(patch)).toEqual(denied("no_active_share"));
     }
   });
+  it("ignores a share row that names another company for this job", async () => {
+    const w = await buildRolesWorld();
+    await w.t.run((ctx) =>
+      ctx.db.insert("shares", { companyId: w.ids.otherCompany, jobId: w.ids.job, candidateId: w.ids.candidate, hiringManagerId: w.ids.manager, sharedById: w.ids.recruiter, status: "active", createdAt: 1 }),
+    );
+    expect(await ask(w, "manager", shared(w))).toEqual(denied("no_active_share"));
+  });
   it("refuses a share made by someone outside the company", async () => {
     const w = await buildRolesWorld();
     await share(w, { sharedBy: w.ids.outsider });
@@ -168,6 +175,14 @@ describe("employer.interviewFeedback", () => {
     const decision = await ask(w, "admin", feedback(w, "give"));
     expect(decision.allowed).toBe(true);
     if (decision.allowed) expect(decision.capability).toMatchObject({ op: "employer.interviewFeedback", roundId: w.ids.round, via: "review" });
+  });
+  it("ignores a grant row that names another company for this job", async () => {
+    const w = await buildRolesWorld();
+    await assignRound(w, w.ids.admin);
+    await w.t.run((ctx) =>
+      ctx.db.insert("revealGrants", { recruiterId: w.ids.outsider, companyId: w.ids.otherCompany, jobId: w.ids.job, candidateId: w.ids.candidate, status: "active", createdAt: 1 }),
+    );
+    expect(await ask(w, "admin", feedback(w, "give"))).toEqual(denied("no_active_grant"));
   });
   it("lets only assigned interviewers give feedback", async () => {
     const w = await buildRolesWorld();
@@ -315,7 +330,12 @@ describe("employer.jobRequest", () => {
   });
   it("reads another company's settings never: the approver is looked up for the requested company only", async () => {
     const w = await buildRolesWorld();
-    await w.t.run((ctx) => ctx.db.insert("companySettings", { companyId: w.ids.otherCompany, jobRequestApproverId: w.ids.outsider }));
+    await w.t.run(async (ctx) => {
+      const id = await ctx.db.insert("users", { role: "recruiter", createdAt: 1 });
+      await ctx.db.insert("memberships", { companyId: w.ids.company, userId: id, role: "admin", status: "active" });
+      // Another company's settings name an active Admin of this company: that must not restrict this company.
+      await ctx.db.insert("companySettings", { companyId: w.ids.otherCompany, jobRequestApproverId: id });
+    });
     expect(await allowedFor(w, "admin", jr(w, "decide"))).toBe(true);
   });
   it("refuses non-members, removed members and other platform roles", async () => {
@@ -377,6 +397,22 @@ describe("employer metadata operations", () => {
     expect(await ask(w, "unassigned", own)).toEqual(denied("not_assigned_to_job"));
     await w.t.run((ctx) => ctx.db.patch(w.ids.job, { status: "draft" }));
     expect(await ask(w, "admin", job)).toEqual(denied("job_not_open"));
+  });
+  it("refuses candidates, operators and anonymous callers every metadata and count operation", async () => {
+    const w = await buildRolesWorld();
+    const requests: AuthzRequest[] = [
+      { op: "employer.jobRequest", companyId: w.ids.company, access: "read" },
+      { op: "employer.companySettings", companyId: w.ids.company },
+      { op: "employer.jobs", companyId: w.ids.company },
+      { op: "employer.resultsSummary", companyId: w.ids.company },
+      { op: "employer.results", jobId: w.ids.job },
+      { op: "employer.inviteTallies", jobId: w.ids.job, view: "job" },
+      { op: "employer.inviteTallies", jobId: w.ids.job, view: "ownReferral" },
+    ];
+    for (const request of requests) {
+      for (const name of ["candidate", "operator"]) expect(await ask(w, name, request), `${name} ${request.op}`).toEqual(denied("wrong_role"));
+      expect(await ask(w, null, request)).toEqual(denied("not_authenticated"));
+    }
   });
   it("re-checks membership on every call", async () => {
     const w = await buildRolesWorld();
