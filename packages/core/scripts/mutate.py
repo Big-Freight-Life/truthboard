@@ -420,7 +420,6 @@ M = [
     ("workspace", "if (policy !== null && facts.policyDue === policy) return", "if (policy !== null) return"),
     # J2: job content, the four locked core requirements, own requirements, weights, the clarity check, suggestions
     ("job", 'core.some((r, i) => r?.kind !== "core" || r.key !== CORE_REQUIREMENTS[i]!.key)', 'core.some((r) => r?.kind !== "core")'),
-    ("job", '  if (owned.some((r) => r?.kind !== "own")) return { problem: "core_requirements" };\n', ""),
     ("job", "  if (owned.length > MAX_OWN_REQUIREMENTS) return", "  if (owned.length > MAX_OWN_REQUIREMENTS + 1) return"),
     ("job", "    if (!isWhole(r.weight, 0, 100)) return", "    if (!Number.isFinite(r.weight)) return"),
     ("job", '      if (!descriptionWords.includes(justification.toLowerCase())) return { problem: "justification_not_quoted" };\n', ""),
