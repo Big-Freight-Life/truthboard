@@ -1,4 +1,4 @@
-import { CONSENT_POINTS, CONSENT_VERSION, claimHash, companyNameKey } from "@truthboard/core";
+import { CONSENT_POINTS, CONSENT_VERSION, INVITE_TTL_MS, claimHash, companyNameKey } from "@truthboard/core";
 import { v } from "convex/values";
 import type { Id } from "../_generated/dataModel";
 import type { MutationCtx } from "../_generated/server";
@@ -159,13 +159,15 @@ const FIXTURE_COMPANY = { website: "https://larkspur.example", industry: "Techno
  * - `needs-info`: as `admin`, submitted, and the operator asked a question.
  * - `invitee`: no company, and an Admin's pending invitation for `email` at a verified company at `domain`.
  * - `unverified`: Admin of a company at `domain` whose domain is not verified yet.
+ * - `approved`: Admin of an approved, submitted company at `domain` with no industry, size or state, as a company from
+ *   before those fields (the profile form must not invent them, and an approved company's name is locked).
  */
 export const seedCompany = internalMutation({
   args: {
     subject: v.string(),
     email: v.string(),
     domain: v.string(),
-    scenario: v.union(v.literal("newcomer"), v.literal("admin"), v.literal("needs-info"), v.literal("invitee"), v.literal("unverified")),
+    scenario: v.union(v.literal("newcomer"), v.literal("admin"), v.literal("needs-info"), v.literal("invitee"), v.literal("unverified"), v.literal("approved")),
   },
   handler: async (ctx, { subject, email, domain, scenario }) => {
     assertSeedingAllowed();
@@ -176,23 +178,25 @@ export const seedCompany = internalMutation({
     const now = Date.now();
     const name = scenario === "invitee" ? "Harbor Freight Labs" : "Larkspur Labs";
     const verified = scenario !== "unverified";
+    const { industry, size, state, ...bare } = FIXTURE_COMPANY;
+    const details = scenario === "approved" ? bare : { ...bare, industry, size, state };
     const companyId = await ctx.db.insert("companies", {
-      name, nameKey: companyNameKey(name), domain, ...FIXTURE_COMPANY, domainVerified: verified, revealQuota: 5, createdAt: now - 86_400_000,
-      status: scenario === "needs-info" ? "needs-info" : "unreviewed",
+      name, nameKey: companyNameKey(name), domain, ...details, domainVerified: verified, revealQuota: 5, createdAt: now - 86_400_000,
+      status: scenario === "needs-info" ? "needs-info" : scenario === "approved" ? "approved" : "unreviewed",
       verifyToken: "truthboard-verify=00112233445566778899aabbccddeeff",
       ...(verified ? { verifiedAt: now - 3_600_000, verifiedMethod: "dns_txt" as const } : {}),
-      ...(scenario === "needs-info" ? { submittedAt: now - 7_200_000 } : {}),
+      ...(scenario === "needs-info" || scenario === "approved" ? { submittedAt: now - 7_200_000 } : {}),
     });
     const published = await ctx.db.insert("jobs", { companyId, status: "published" });
     await ctx.db.insert("jobs", { companyId, status: "draft" });
     const otherAdmin = await ctx.db.insert("users", { role: "recruiter", createdAt: now });
     await ctx.db.insert("memberships", { companyId, userId: otherAdmin, role: "admin", status: "active", email: `morgan@${domain}`, joinedAt: now - 86_400_000 });
     if (scenario === "invitee") {
-      await ctx.db.insert("invitations", { companyId, email, role: "hiring_manager", jobIds: [published], status: "pending", invitedBy: otherAdmin, createdAt: now });
+      await ctx.db.insert("invitations", { companyId, email, role: "hiring_manager", jobIds: [published], status: "pending", invitedBy: otherAdmin, createdAt: now, expiresAt: now + INVITE_TTL_MS });
       return { userId, companyId };
     }
     await ctx.db.insert("memberships", { companyId, userId, role: "admin", status: "active", email, joinedAt: now - 86_400_000 });
-    await ctx.db.insert("invitations", { companyId, email: `riley@${domain}`, role: "recruiter", jobIds: [], status: "pending", invitedBy: userId, createdAt: now });
+    await ctx.db.insert("invitations", { companyId, email: `riley@${domain}`, role: "recruiter", jobIds: [], status: "pending", invitedBy: userId, createdAt: now, expiresAt: now + INVITE_TTL_MS });
     if (scenario === "needs-info") {
       await ctx.db.insert("companyReviewNotes", { companyId, from: "company", action: "Company submitted for review", at: now - 7_200_000 });
       await ctx.db.insert("companyReviewNotes", { companyId, from: "operator", action: "Needs info", text: "Please link a public page that names your hiring team.", at: now - 3_600_000 });

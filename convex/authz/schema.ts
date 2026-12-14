@@ -53,7 +53,7 @@ export const authzTables = {
   })
     .index("by_name_key", ["nameKey"])
     .index("by_status", ["status"]) // (SC1) the operator review queue for one status
-    .index("by_domain", ["domain"]), // J1: one company per domain
+    .index("by_domain", ["domain"]), // J1: one VERIFIED company per domain; unverified claims are released when one verifies
 
   memberships: defineTable({
     companyId: v.id("companies"),
@@ -78,19 +78,23 @@ export const authzTables = {
     email: v.string(),
     role: v.union(v.literal("admin"), v.literal("recruiter"), v.literal("hiring_manager")),
     jobIds: v.array(v.id("jobs")),
-    status: v.union(v.literal("pending"), v.literal("accepted"), v.literal("cancelled")),
+    // `expired`: a lapsed pending invitation, marked when the same email is invited again. A pending row past
+    // `expiresAt` already counts as expired everywhere (invitationLive).
+    status: v.union(v.literal("pending"), v.literal("accepted"), v.literal("cancelled"), v.literal("expired")),
     invitedBy: v.id("users"),
     createdAt: v.number(),
+    expiresAt: v.number(),
     decidedAt: v.optional(v.number()),
   })
     .index("by_company_status", ["companyId", "status"])
     .index("by_email_status", ["email", "status"]),
 
-  // J1: the company's review history as the company sees it: the operator's note on each decision and the company's
-  // replies (company.js "Review history"). Operator-internal fields never land here.
+  // J1: the company's review history as the company sees it: the operator's optional message on each decision, the
+  // company's replies and Truthboard's own notices (`system`, e.g. a released domain claim). The operator's internal
+  // reason never lands here: it stays in the audit log.
   companyReviewNotes: defineTable({
     companyId: v.id("companies"),
-    from: v.union(v.literal("operator"), v.literal("company")),
+    from: v.union(v.literal("operator"), v.literal("company"), v.literal("system")),
     action: v.string(),
     text: v.optional(v.string()),
     at: v.number(),

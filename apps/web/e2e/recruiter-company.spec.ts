@@ -91,6 +91,29 @@ test.describe('recruiter company page (J1: company, team, domain verification)',
     await expect(page.getByText('Company replied')).toBeVisible();
   });
 
+  test('an approved company keeps its name, and the profile form invents no industry, size or state', async ({ page }) => {
+    await start(page, 'approved', 'e2e-rc-approved', 'saltmarsh.example');
+    await expect(page.getByRole('heading', { name: 'Company profile' })).toBeVisible();
+    await expect(page.getByLabel('Company name')).toHaveAttribute('readonly', '');
+    await expect(page.getByText(/The name of an approved company is locked/)).toBeVisible();
+    for (const [label, placeholder] of [['Industry', 'Select an industry'], ['Company size', 'Select company size'], ['State or territory', 'Select a state or territory']] as const) {
+      const select = page.getByLabel(label);
+      await expect(select).toHaveValue('');
+      await expect(select.locator('option:checked')).toHaveText(placeholder);
+      await expect(select).toHaveAttribute('required', '');
+    }
+    // The browser asks for the missing choices instead of saving invented ones.
+    await page.getByRole('button', { name: 'Save profile' }).click();
+    expect(await page.getByLabel('Industry').evaluate((el) => (el as HTMLSelectElement).validity.valueMissing)).toBe(true);
+    await expect(page.getByRole('status').filter({ hasText: 'Company profile saved.' })).toHaveCount(0);
+    await page.getByLabel('Industry').selectOption('Technology');
+    await page.getByLabel('Company size').selectOption('11–50');
+    await page.getByLabel('State or territory').selectOption('TX');
+    await page.getByRole('button', { name: 'Save profile' }).click();
+    await expect(page.getByText('Company profile saved.')).toBeVisible();
+    await expect(problem(page)).toHaveCount(0);
+  });
+
   test('an invited colleague accepts and joins as a member without Admin settings', async ({ page }) => {
     await start(page, 'invitee', 'e2e-rc-invitee', 'harborlabs.example', 'casey@harborlabs.example');
     await expect(page.getByRole('heading', { name: 'Invitations' })).toBeVisible();

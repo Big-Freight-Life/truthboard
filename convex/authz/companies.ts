@@ -1,10 +1,12 @@
 import {
+  INVITE_TTL_MS,
   MAX_PENDING_INVITES,
   VERIFY_TOKEN_PREFIX,
   companyNameKey,
   companyProfileProblem,
   emailDomain,
   emailMatchesDomain,
+  invitationLive,
   inviteProblem,
   isFreeEmailDomain,
   normalizeDomain,
@@ -16,9 +18,9 @@ import {
 } from "@truthboard/core";
 import { ConvexError, v } from "convex/values";
 import type { Doc, Id } from "../_generated/dataModel";
+import { internal } from "../_generated/api";
 import { internalMutation, type MutationCtx, type QueryCtx } from "../_generated/server";
 import { verifiedEmail } from "../identity/verifiedEmail";
-import { revokeGrants } from "./candidateAccount";
 import { FORBIDDEN, type Capability } from "./contract";
 import { requireActor, requireCapability } from "./guards";
 import { authorize } from "./index";
@@ -41,6 +43,10 @@ type Settings = Capability<"employer.companySettings">;
 export const NEW_COMPANY_REVEAL_QUOTA = 5;
 /** One domain check per company in this window, so a page cannot be used to hammer a domain's DNS or web server. */
 export const DOMAIN_CHECK_INTERVAL_MS = 15_000;
+/** Name blocks applied per scheduled step after a rename (each step reads the company's active grants once). */
+export const NAME_BLOCK_PAGE = 100;
+/** A company the operator approved (or later suspended) keeps its name: a rename goes through support or the operator. */
+const NAME_LOCKED_STATUSES: ReadonlySet<string> = new Set(["approved", "suspended"]);
 
 const setupActor = (capability: Setup) => requireActor(requireCapability(capability, "employer.companySetup", {}));
 function settingsCompany(capability: Settings): { actorId: Id<"users">; companyId: Id<"companies"> } {
@@ -84,20 +90,46 @@ function checkedProfile(input: CompanyProfileInput) {
   };
 }
 
-async function domainTaken(ctx: QueryCtx, domain: string, except?: Id<"companies">): Promise<boolean> {
-  const rows = await ctx.db.query("companies").withIndex("by_domain", (q) => q.eq("domain", domain)).collect();
-  return rows.some((row) => row._id !== except);
+const companiesWithDomain = (ctx: QueryCtx, domain: string) => ctx.db.query("companies").withIndex("by_domain", (q) => q.eq("domain", domain)).collect();
+
+/**
+ * A domain is taken only by a company that VERIFIED it. An unverified claim never blocks anyone, so a person with a
+ * mailbox at a domain cannot lock its real owner out by claiming it first; the first company to verify keeps it.
+ */
+async function domainTaken(ctx: QueryCtx, domain: string): Promise<boolean> {
+  return (await companiesWithDomain(ctx, domain)).some((row) => row.domainVerified);
 }
 
-/** Candidates who blocked this name key lose their active grants at this company (C4 name blocks, J1 rename). */
-async function applyNameBlocksTo(ctx: MutationCtx, companyId: Id<"companies">, nameKey: string): Promise<void> {
-  if (!nameKey) return;
-  for (const block of await ctx.db.query("nameBlocks").withIndex("by_name_key", (q) => q.eq("nameKey", nameKey)).collect()) {
-    await revokeGrants(ctx, companyId, block.candidateId);
+/**
+ * After `winner` verified `domain`: every other company claiming it loses the claim and is told why. They are all
+ * unverified: verification is refused while another company holds the domain verified.
+ */
+async function releaseOtherClaims(ctx: MutationCtx, domain: string, winner: Id<"companies">): Promise<void> {
+  for (const row of await companiesWithDomain(ctx, domain)) {
+    if (row._id === winner) continue;
+    await ctx.db.patch(row._id, { domain: undefined, verifyToken: undefined, lastCheckAt: undefined });
+    await note(ctx, row._id, "system", "Domain claim released", `Another company verified control of ${domain}, so this company's claim to it was removed. If ${domain} is your company's domain, contact support.`);
+    await appendAudit(ctx, { actorId: "system", action: "company.domain.released", targetKind: "company", targetId: row._id });
   }
 }
 
-async function note(ctx: MutationCtx, companyId: Id<"companies">, from: "operator" | "company", action: string, text?: string): Promise<void> {
+/** A company name as an audit field: control characters as spaces, at most 128 UTF-16 units, whole characters only. */
+function auditText(text: string): string {
+  let out = "";
+  for (const ch of text.replace(/[\u0000-\u001f\u007f]/g, " ")) {
+    if (out.length + ch.length > 128) break;
+    out += ch;
+  }
+  return out;
+}
+
+/** Whether the person who sent the invitation is still an active Admin of its company: if not, it no longer stands. */
+async function inviterIsAdmin(ctx: QueryCtx, invitation: Doc<"invitations">): Promise<boolean> {
+  const inviter = await ctx.db.query("memberships").withIndex("by_company_user", (q) => q.eq("companyId", invitation.companyId).eq("userId", invitation.invitedBy)).first();
+  return inviter?.status === "active" && inviter.role === "admin";
+}
+
+async function note(ctx: MutationCtx, companyId: Id<"companies">, from: "operator" | "company" | "system", action: string, text?: string): Promise<void> {
   await ctx.db.insert("companyReviewNotes", { companyId, from, action, ...(text ? { text } : {}), at: Date.now() });
 }
 
@@ -130,7 +162,9 @@ export async function readOwnInvitations(ctx: QueryCtx, capability: Setup, email
   setupActor(capability);
   if (!email || isFreeEmailDomain(emailDomain(email) ?? "")) return [];
   const out = [];
+  const now = Date.now();
   for (const row of await ctx.db.query("invitations").withIndex("by_email_status", (q) => q.eq("email", email).eq("status", "pending")).collect()) {
+    if (!invitationLive(row, now) || !(await inviterIsAdmin(ctx, row))) continue;
     const company = await ctx.db.get(row.companyId);
     if (!company || !company.domainVerified || !company.domain || !emailMatchesDomain(email, company.domain)) continue;
     out.push({ id: row._id, companyName: company.name, role: row.role, createdAt: row.createdAt });
@@ -140,7 +174,9 @@ export async function readOwnInvitations(ctx: QueryCtx, capability: Setup, email
 
 /**
  * Accept an invitation sent to the person's verified email. Anything that does not match (another person's invitation,
- * a cancelled or accepted one, a company whose verified domain is no longer the email's) is the same `not_found`.
+ * a cancelled, accepted or expired one, one whose inviter is no longer an active Admin there, a company whose verified
+ * domain is no longer the email's) is the same `not_found`. A hiring-manager invitation whose jobs have all closed is
+ * refused with `job_required`, so nobody joins with no job.
  */
 export async function acceptInvitation(ctx: MutationCtx, capability: Setup, rawInvitationId: string, email: string | null): Promise<void> {
   const actor = setupActor(capability);
@@ -148,24 +184,28 @@ export async function acceptInvitation(ctx: MutationCtx, capability: Setup, rawI
   const invitation = invitationId ? await ctx.db.get(invitationId) : null;
   const company = invitation ? await ctx.db.get(invitation.companyId) : null;
   const domain = email ? emailDomain(email) : null;
+  const now = Date.now();
   if (
-    !invitation || !company || !email || !domain || isFreeEmailDomain(domain) || invitation.status !== "pending" ||
-    invitation.email !== email || !company.domainVerified || company.domain !== domain
+    !invitation || !company || !email || !domain || isFreeEmailDomain(domain) || !invitationLive(invitation, now) ||
+    invitation.email !== email || !company.domainVerified || company.domain !== domain || !(await inviterIsAdmin(ctx, invitation))
   ) {
     return fail("not_found");
   }
-  const now = Date.now();
-  const existing = await ctx.db.query("memberships").withIndex("by_company_user", (q) => q.eq("companyId", company._id).eq("userId", actor.userId)).first();
-  if (existing) await ctx.db.patch(existing._id, { role: invitation.role, status: "active", email, joinedAt: now });
-  else await ctx.db.insert("memberships", { companyId: company._id, userId: actor.userId, role: invitation.role, status: "active", email, joinedAt: now });
+  const jobIds: Id<"jobs">[] = [];
   if (invitation.role === "hiring_manager") {
     for (const jobId of invitation.jobIds) {
       const job = await ctx.db.get(jobId);
-      if (!job || job.companyId !== company._id || job.status === "closed") continue;
-      const access = await ctx.db.query("jobAccess").withIndex("by_job_user", (q) => q.eq("jobId", jobId).eq("userId", actor.userId)).first();
-      if (access) await ctx.db.patch(access._id, { status: "active" });
-      else await ctx.db.insert("jobAccess", { companyId: company._id, jobId, userId: actor.userId, status: "active" });
+      if (job && job.companyId === company._id && job.status !== "closed") jobIds.push(jobId);
     }
+    if (jobIds.length === 0) fail("job_required");
+  }
+  const existing = await ctx.db.query("memberships").withIndex("by_company_user", (q) => q.eq("companyId", company._id).eq("userId", actor.userId)).first();
+  if (existing) await ctx.db.patch(existing._id, { role: invitation.role, status: "active", email, joinedAt: now });
+  else await ctx.db.insert("memberships", { companyId: company._id, userId: actor.userId, role: invitation.role, status: "active", email, joinedAt: now });
+  for (const jobId of jobIds) {
+    const access = await ctx.db.query("jobAccess").withIndex("by_job_user", (q) => q.eq("jobId", jobId).eq("userId", actor.userId)).first();
+    if (access) await ctx.db.patch(access._id, { status: "active" });
+    else await ctx.db.insert("jobAccess", { companyId: company._id, jobId, userId: actor.userId, status: "active" });
   }
   await ctx.db.patch(invitation._id, { status: "accepted", decidedAt: now });
   await appendAudit(ctx, { actorId: actor.userId, action: "team.invitation.accept", targetKind: "invitation", targetId: invitation._id });
@@ -190,7 +230,8 @@ export async function readCompany(ctx: QueryCtx, capability: Settings) {
     }
     memberRows.push({ id: m._id, email: m.email ?? null, role: m.role, you: m.userId === me, jobIds, joinedAt: m.joinedAt ?? null });
   }
-  const invitations = (await ctx.db.query("invitations").withIndex("by_company_status", (q) => q.eq("companyId", company._id).eq("status", "pending")).collect()).map((row) => ({
+  const now = Date.now();
+  const invitations = (await ctx.db.query("invitations").withIndex("by_company_status", (q) => q.eq("companyId", company._id).eq("status", "pending")).collect()).filter((row) => invitationLive(row, now)).map((row) => ({
     id: row._id, email: row.email, role: row.role, jobIds: row.jobIds, createdAt: row.createdAt,
   }));
   const notes = await ctx.db.query("companyReviewNotes").withIndex("by_company", (q) => q.eq("companyId", company._id)).collect();
@@ -220,24 +261,33 @@ export async function readCompany(ctx: QueryCtx, capability: Settings) {
 }
 
 /**
- * The profile. Renaming sets the name key (and applies candidates' name blocks to it). A verified domain is locked; an
- * unverified one may change to the editor's own email domain, which starts verification again with a new token.
+ * The profile. Renaming sets the name key (and applies candidates' name blocks to it, in scheduled pages); once the
+ * company is approved or suspended its name is locked (`name_locked`). A verified domain is locked; an unverified one
+ * may change to the editor's own email domain (if no company verified it), which starts verification again.
  */
 export async function updateCompanyProfile(ctx: MutationCtx, capability: Settings, input: CompanyProfileInput, email: string | null): Promise<void> {
   const { actorId, companyId } = settingsCompany(capability);
   const profile = checkedProfile(input);
   const company = (await ctx.db.get(companyId))!;
+  const renamed = profile.name !== company.name;
+  if (renamed && NAME_LOCKED_STATUSES.has(company.status)) fail("name_locked");
   const domainChanged = profile.domain !== company.domain;
   if (domainChanged) {
     if (company.domainVerified) fail("domain_locked");
     if (!emailMatchesDomain(email, profile.domain)) fail("email_domain_mismatch");
-    if (await domainTaken(ctx, profile.domain, companyId)) fail("domain_taken");
+    if (await domainTaken(ctx, profile.domain)) fail("domain_taken");
   }
   await ctx.db.patch(companyId, {
     ...profile,
     ...(domainChanged ? { verifyToken: newVerifyToken(), lastCheckAt: undefined } : {}),
   });
-  if (profile.nameKey !== company.nameKey) await applyNameBlocksTo(ctx, companyId, profile.nameKey);
+  if (renamed) {
+    await appendAudit(ctx, { actorId, action: "company.rename.from", targetKind: "company", targetId: companyId, reason: auditText(company.name) });
+    await appendAudit(ctx, { actorId, action: "company.rename.to", targetKind: "company", targetId: companyId, reason: auditText(profile.name) });
+  }
+  if (profile.nameKey !== company.nameKey) {
+    await ctx.scheduler.runAfter(0, internal.authz.companies.applyNameBlocksToCompany, { companyId, nameKey: profile.nameKey });
+  }
   await appendAudit(ctx, { actorId, action: domainChanged ? "company.profile.domain" : "company.profile", targetKind: "company", targetId: companyId });
 }
 
@@ -290,10 +340,14 @@ export async function inviteTeammate(
   }
   const members = await ctx.db.query("memberships").withIndex("by_company_user", (q) => q.eq("companyId", companyId)).collect();
   if (members.some((m) => m.status === "active" && m.email === email)) fail("already_member");
+  const now = Date.now();
   const pending = await ctx.db.query("invitations").withIndex("by_company_status", (q) => q.eq("companyId", companyId).eq("status", "pending")).collect();
-  if (pending.some((row) => row.email === email)) fail("already_invited");
-  if (pending.length >= MAX_PENDING_INVITES) fail("invite_limit");
-  const invitationId = await ctx.db.insert("invitations", { companyId, email, role: input.role, jobIds, status: "pending", invitedBy: actorId, createdAt: Date.now() });
+  const live = pending.filter((row) => invitationLive(row, now));
+  if (live.some((row) => row.email === email)) fail("already_invited");
+  if (live.length >= MAX_PENDING_INVITES) fail("invite_limit");
+  // A lapsed invitation to the same email is marked expired: the new one replaces it.
+  for (const row of pending) if (row.email === email) await ctx.db.patch(row._id, { status: "expired", decidedAt: now });
+  const invitationId = await ctx.db.insert("invitations", { companyId, email, role: input.role, jobIds, status: "pending", invitedBy: actorId, createdAt: now, expiresAt: now + INVITE_TTL_MS });
   await appendAudit(ctx, { actorId, action: `team.invite.${input.role}`, targetKind: "invitation", targetId: invitationId });
   return { invitationId };
 }
@@ -378,7 +432,27 @@ export const recordDomainCheck = internalMutation({
     const company = (await ctx.db.get(companyId))!;
     if (company.domainVerified) return;
     if (company.domain !== domain || company.verifyToken !== token) fail("check_stale");
+    if (await domainTaken(ctx, domain)) fail("domain_taken");
     await ctx.db.patch(companyId, { domainVerified: true, verifiedAt: Date.now(), verifiedMethod: method });
     await appendAudit(ctx, { actorId, action: `company.domain.verified.${method}`, targetKind: "company", targetId: companyId });
+    await releaseOtherClaims(ctx, domain, companyId);
+  },
+});
+
+/**
+ * Internal (scheduled by a rename only): candidates who blocked the company's new name key lose their active grants
+ * there. One page of name blocks per run, with one read of the company's active grants, then the next page is
+ * scheduled. The gate already denies them through the name key; this only ends grants. Skipped if renamed again since.
+ */
+export const applyNameBlocksToCompany = internalMutation({
+  args: { companyId: v.id("companies"), nameKey: v.string(), cursor: v.optional(v.string()) },
+  handler: async (ctx, { companyId, nameKey, cursor }) => {
+    const company = await ctx.db.get(companyId);
+    if (!company || company.nameKey !== nameKey) return;
+    const page = await ctx.db.query("nameBlocks").withIndex("by_name_key", (q) => q.eq("nameKey", nameKey)).paginate({ numItems: NAME_BLOCK_PAGE, cursor: cursor ?? null });
+    const blocked = new Set<string>(page.page.map((block) => block.candidateId));
+    const grants = await ctx.db.query("revealGrants").withIndex("by_company", (q) => q.eq("companyId", companyId).eq("status", "active")).collect();
+    for (const grant of grants) if (blocked.has(grant.candidateId)) await ctx.db.patch(grant._id, { status: "revoked" });
+    if (!page.isDone) await ctx.scheduler.runAfter(0, internal.authz.companies.applyNameBlocksToCompany, { companyId, nameKey, cursor: page.continueCursor });
   },
 });

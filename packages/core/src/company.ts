@@ -37,6 +37,7 @@ export const FREE_EMAIL_DOMAINS: ReadonlySet<string> = new Set([
   "gmail.com", "googlemail.com", "yahoo.com", "ymail.com", "rocketmail.com", "outlook.com", "hotmail.com", "live.com", "msn.com",
   "icloud.com", "me.com", "mac.com", "aol.com", "proton.me", "protonmail.com", "pm.me", "gmx.com", "gmx.net", "mail.com",
   "zoho.com", "yandex.com", "yandex.ru", "fastmail.com", "hey.com", "tutanota.com", "tuta.io", "qq.com", "163.com", "126.com",
+  "att.net", "comcast.net", "sbcglobal.net", "verizon.net", "yahoo.co.uk", "hotmail.co.uk", "outlook.co.uk", "web.de", "mail.ru",
 ]);
 
 const LABEL = /^(?!-)[a-z0-9-]{1,63}(?<!-)$/;
@@ -125,6 +126,22 @@ export const INVITE_ROLES = Object.freeze(["admin", "recruiter", "hiring_manager
 export type InviteRole = (typeof INVITE_ROLES)[number];
 export const MAX_PENDING_INVITES = 100;
 export const MAX_REVIEW_REPLY = 2000;
+/** An invitation lapses 14 days after it is sent; the Admin can send it again. */
+export const INVITE_TTL_MS = 14 * 24 * 60 * 60 * 1000;
+/** The operator's optional message to a company about a decision (the internal reason is never shown to the company). */
+export const MAX_COMPANY_MESSAGE = 2000;
+
+/** A pending invitation still counts (listed, acceptable, against the cap) until its expiry time. */
+export function invitationLive(invitation: { status: string; expiresAt: number }, now: number): boolean {
+  return invitation.status === "pending" && now < invitation.expiresAt;
+}
+
+/** The message as the company will see it (visible text), null when there is none, or the reason it is refused. */
+export function companyMessage(text: string | undefined): { message: string | null } | { problem: "message_too_long" } {
+  const visible = visibleText(text ?? "");
+  if ([...visible].length > MAX_COMPANY_MESSAGE) return { problem: "message_too_long" };
+  return { message: visible || null };
+}
 
 export type InviteProblem = "invalid_email" | "email_wrong_domain" | "invalid_role" | "job_required";
 

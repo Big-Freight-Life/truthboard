@@ -362,6 +362,18 @@ M = [
     ("company", '  if (!(INVITE_ROLES as readonly string[]).includes(input.role)) return "invalid_role";\n', ""),
     ("company", '  if (!visible) return "reply_required";\n', ""),
     ("company", '  if (at <= 0 || at !== trimmed.lastIndexOf("@") || /\\s/.test(trimmed)) return null;', '  if (at <= 0) return null;'),
+    # J1 review: invitation expiry, the operator's message to a company, the wider free-email list
+    ("company", "export const INVITE_TTL_MS = 14 * 24 * 60 * 60 * 1000;", "export const INVITE_TTL_MS = 7 * 24 * 60 * 60 * 1000;"),
+    ("company", '  return invitation.status === "pending" && now < invitation.expiresAt;', '  return invitation.status === "pending";'),
+    ("company", '  return invitation.status === "pending" && now < invitation.expiresAt;', '  return invitation.status === "pending" && now <= invitation.expiresAt;'),
+    ("company", '  return invitation.status === "pending" && now < invitation.expiresAt;', '  return now < invitation.expiresAt;'),
+    ("company", '  const visible = visibleText(text ?? "");\n  if ([...visible].length > MAX_COMPANY_MESSAGE)', '  const visible = (text ?? "").trim();\n  if ([...visible].length > MAX_COMPANY_MESSAGE)'),
+    ("company", '  if ([...visible].length > MAX_COMPANY_MESSAGE) return { problem: "message_too_long" };\n', ""),
+    ("company", '  if ([...visible].length > MAX_COMPANY_MESSAGE) return { problem: "message_too_long" };', '  if (visible.length >= MAX_COMPANY_MESSAGE) return { problem: "message_too_long" };'),
+    ("company", "  return { message: visible || null };", "  return { message: visible };"),
+    ("company", '"att.net", ', ""),
+    ("company", '"mail.ru",\n', "\n"),
+    ("company", '"yahoo.co.uk", ', ""),
 ]
 
 CONVEX_ROOT = pathlib.Path(__file__).resolve().parents[3]
@@ -1054,15 +1066,15 @@ MC = [
     ("convex/authz/companies.ts", '  if (isFreeEmailDomain(domain)) return fail("free_email_domain");\n', ""),
     ("convex/authz/companies.ts", '  if (!emailMatchesDomain(work, profile.domain)) fail("email_domain_mismatch");\n', ""),
     ("convex/authz/companies.ts", '  if (await domainTaken(ctx, profile.domain)) fail("domain_taken");\n', ""),
-    ("convex/authz/companies.ts", "  if (profile.nameKey !== company.nameKey) await applyNameBlocksTo(ctx, companyId, profile.nameKey);", "  if (false) await applyNameBlocksTo(ctx, companyId, profile.nameKey);"),
+    ("convex/authz/companies.ts", "  if (profile.nameKey !== company.nameKey) {\n    await ctx.scheduler.runAfter(", "  if (false) {\n    await ctx.scheduler.runAfter("),
     ("convex/authz/companies.ts", '    if (company.domainVerified) fail("domain_locked");\n', ""),
     ("convex/authz/companies.ts", '  if (!company.domainVerified) fail("domain_unverified");\n', ""),
     ("convex/authz/companies.ts", '  if (!jobs.some((job) => job.status === "published")) fail("published_job_required");\n', ""),
     ("convex/authz/companies.ts", '  if (company.status !== "needs-info") fail("invalid_transition");\n', ""),
     ("convex/authz/companies.ts", '  if (!company.domainVerified || !company.domain) return fail("domain_unverified");', '  if (!company.domain) return fail("domain_unverified");'),
     ("convex/authz/companies.ts", '      if (!job || job.companyId !== companyId || job.status === "closed") fail("job_not_found");', '      if (!job) fail("job_not_found");'),
-    ("convex/authz/companies.ts", '  if (pending.length >= MAX_PENDING_INVITES) fail("invite_limit");\n', ""),
-    ("convex/authz/companies.ts", '  if (pending.some((row) => row.email === email)) fail("already_invited");\n', ""),
+    ("convex/authz/companies.ts", '  if (live.length >= MAX_PENDING_INVITES) fail("invite_limit");\n', ""),
+    ("convex/authz/companies.ts", '  if (live.some((row) => row.email === email)) fail("already_invited");\n', ""),
     ("convex/authz/companies.ts", '    invitation.email !== email || !company.domainVerified || company.domain !== domain', '    !company.domainVerified || company.domain !== domain'),
     ("convex/authz/companies.ts", '    invitation.email !== email || !company.domainVerified || company.domain !== domain', '    invitation.email !== email || company.domain !== domain'),
     ("convex/authz/companies.ts", '  if (membership.userId === actorId) fail("cannot_remove_self");\n', ""),
@@ -1077,6 +1089,82 @@ MC = [
     ("convex/identity/verifiedEmail.ts", '  if (session.state !== "ready") return null;\n', ""),
     ("convex/identity/verifiedEmail.ts", "  const emailVerified = identity.emailVerified ?? (identity as { email_verified?: unknown }).email_verified;", "  const emailVerified = true;"),
     ("convex/employer/domainCheckLogic.ts", "  if (file && file.status === 200 && wellKnownVerifies(file.text, token))", "  if (file && wellKnownVerifies(file.text, token))"),
+    # J1 review (#26): the well-known file is fetched with no redirects
+    ("convex/employer/domainCheckLogic.ts", "export const WELL_KNOWN_FETCH = Object.freeze({ maxBytes: 4_096, timeoutMs: 5_000, maxRedirects: 0 });", "export const WELL_KNOWN_FETCH = Object.freeze({ maxBytes: 4_096, timeoutMs: 5_000, maxRedirects: 3 });"),
+    ("convex/employer/domainCheckLogic.ts", "`https://${domain}${WELL_KNOWN_VERIFY_PATH}`, { ...WELL_KNOWN_FETCH })", "`https://${domain}${WELL_KNOWN_VERIFY_PATH}`, { ...WELL_KNOWN_FETCH, maxRedirects: 5 })"),
+    # J1 review (#26): a profile domain change needs the editor's own email domain
+    ("convex/authz/companies.ts", '    if (!emailMatchesDomain(email, profile.domain)) fail("email_domain_mismatch");\n', ""),
+    # (1) a domain is taken only by a verified company; verifying releases every other claim
+    ("convex/authz/companies.ts", "  return (await companiesWithDomain(ctx, domain)).some((row) => row.domainVerified);", "  return (await companiesWithDomain(ctx, domain)).length > 0;"),
+    ("convex/authz/companies.ts", '    if (await domainTaken(ctx, domain)) fail("domain_taken");\n    await ctx.db.patch(companyId, { domainVerified: true', '    await ctx.db.patch(companyId, { domainVerified: true'),
+    ("convex/authz/companies.ts", "    await releaseOtherClaims(ctx, domain, companyId);\n", ""),
+    ("convex/authz/companies.ts", "    if (row._id === winner) continue;", "    if (false) continue;"),
+    ("convex/authz/companies.ts", "    await ctx.db.patch(row._id, { domain: undefined, verifyToken: undefined, lastCheckAt: undefined });", "    await ctx.db.patch(row._id, { domain: undefined, lastCheckAt: undefined });"),
+    ("convex/authz/companies.ts", "    await ctx.db.patch(row._id, { domain: undefined, verifyToken: undefined, lastCheckAt: undefined });", "    await ctx.db.patch(row._id, { domain: undefined, verifyToken: undefined });"),
+    ("convex/authz/companies.ts", '    await note(ctx, row._id, "system", "Domain claim released"', '    if (false) await note(ctx, row._id, "system", "Domain claim released"'),
+    ("convex/authz/companies.ts", '    await appendAudit(ctx, { actorId: "system", action: "company.domain.released"', '    if (false) await appendAudit(ctx, { actorId: "system", action: "company.domain.released"'),
+    # (3) invitations: expiry, a still-active Admin inviter, a hiring manager's open jobs
+    ("convex/authz/companies.ts", '  return inviter?.status === "active" && inviter.role === "admin";', '  return inviter?.status === "active";'),
+    ("convex/authz/companies.ts", '  return inviter?.status === "active" && inviter.role === "admin";', '  return inviter?.role === "admin";'),
+    ("convex/authz/companies.ts", "    if (!invitationLive(row, now) || !(await inviterIsAdmin(ctx, row))) continue;", "    if (!(await inviterIsAdmin(ctx, row))) continue;"),
+    ("convex/authz/companies.ts", "    if (!invitationLive(row, now) || !(await inviterIsAdmin(ctx, row))) continue;", "    if (!invitationLive(row, now)) continue;"),
+    ("convex/authz/companies.ts", "isFreeEmailDomain(domain) || !invitationLive(invitation, now) ||", 'isFreeEmailDomain(domain) || invitation.status !== "pending" ||'),
+    ("convex/authz/companies.ts", " || !(await inviterIsAdmin(ctx, invitation))\n", "\n"),
+    ("convex/authz/companies.ts", '    if (jobIds.length === 0) fail("job_required");\n', ""),
+    ("convex/authz/companies.ts", '      if (job && job.companyId === company._id && job.status !== "closed") jobIds.push(jobId);', "      if (job && job.companyId === company._id) jobIds.push(jobId);"),
+    ("convex/authz/companies.ts", ".filter((row) => invitationLive(row, now)).map((row) => ({", ".map((row) => ({"),
+    ("convex/authz/companies.ts", '  if (live.some((row) => row.email === email)) fail("already_invited");', '  if (pending.some((row) => row.email === email)) fail("already_invited");'),
+    ("convex/authz/companies.ts", '  if (live.length >= MAX_PENDING_INVITES) fail("invite_limit");', '  if (pending.length >= MAX_PENDING_INVITES) fail("invite_limit");'),
+    ("convex/authz/companies.ts", '  for (const row of pending) if (row.email === email) await ctx.db.patch(row._id, { status: "expired", decidedAt: now });\n', ""),
+    ("convex/authz/companies.ts", "createdAt: now, expiresAt: now + INVITE_TTL_MS });", "createdAt: now, expiresAt: now });"),
+    # (4) an approved or suspended company keeps its name; a rename records the old and new names
+    ("convex/authz/companies.ts", '  if (renamed && NAME_LOCKED_STATUSES.has(company.status)) fail("name_locked");\n', ""),
+    ("convex/authz/companies.ts", 'const NAME_LOCKED_STATUSES: ReadonlySet<string> = new Set(["approved", "suspended"]);', 'const NAME_LOCKED_STATUSES: ReadonlySet<string> = new Set(["approved"]);'),
+    ("convex/authz/companies.ts", 'const NAME_LOCKED_STATUSES: ReadonlySet<string> = new Set(["approved", "suspended"]);', 'const NAME_LOCKED_STATUSES: ReadonlySet<string> = new Set(["suspended"]);'),
+    ("convex/authz/companies.ts", "  const renamed = profile.name !== company.name;", "  const renamed = profile.nameKey !== company.nameKey;"),
+    ("convex/authz/companies.ts", '    await appendAudit(ctx, { actorId, action: "company.rename.from"', '    if (false) await appendAudit(ctx, { actorId, action: "company.rename.from"'),
+    ("convex/authz/companies.ts", '    await appendAudit(ctx, { actorId, action: "company.rename.to"', '    if (false) await appendAudit(ctx, { actorId, action: "company.rename.to"'),
+    ("convex/authz/companies.ts", "    if (out.length + ch.length > 128) break;", "    if (out.length > 128) break;"),
+    ("convex/authz/companies.ts", '  for (const ch of text.replace(/[\\u0000-\\u001f\\u007f]/g, " ")) {', "  for (const ch of text) {"),
+    # (6) name blocks after a rename: paged, one grants read per page, skipped if renamed again
+    ("convex/authz/companies.ts", "    if (!company || company.nameKey !== nameKey) return;", "    if (!company) return;"),
+    ("convex/authz/companies.ts", '    for (const grant of grants) if (blocked.has(grant.candidateId)) await ctx.db.patch(grant._id, { status: "revoked" });', '    for (const grant of grants) await ctx.db.patch(grant._id, { status: "revoked" });'),
+    ("convex/authz/companies.ts", "    if (!page.isDone) await ctx.scheduler.runAfter(", "    if (false) await ctx.scheduler.runAfter("),
+    # (2) the company sees only the optional message, never the internal reason; (5) review needs a submitted, verified company
+    ("convex/authz/operatorCompanies.ts", "    await companyNote(ctx, companyId, REVIEW_LABEL[outcome], toCompany);", "    await companyNote(ctx, companyId, REVIEW_LABEL[outcome], why);"),
+    ("convex/authz/operatorCompanies.ts", '    await companyNote(ctx, companyId, "Suspended", toCompany);', '    await companyNote(ctx, companyId, "Suspended", why);'),
+    ("convex/authz/operatorCompanies.ts", '    await companyNote(ctx, companyId, "Reinstated", toCompany);', '    await companyNote(ctx, companyId, "Reinstated", why);'),
+    ("convex/authz/operatorCompanies.ts", '  if ("problem" in checked) throw new ConvexError(checked.problem);\n', ""),
+    ("convex/authz/operatorCompanies.ts", "...(message ? { text: message } : {})", "text: message ?? \"\""),
+    ("convex/authz/operatorCompanies.ts", '    if (company.submittedAt === undefined) throw new ConvexError("not_submitted");\n', ""),
+    ("convex/authz/operatorCompanies.ts", '    if (!company.domainVerified) throw new ConvexError("domain_unverified");\n', ""),
+    ("convex/authz/operatorCompanies.ts", "      .filter((company) => company.submittedAt !== undefined)\n", ""),
+]
+
+# Egress package mutations (J1 review): the DNS TXT lookup's name rules and limits. Run from packages/egress.
+EGRESS_ROOT = CONVEX_ROOT / "packages/egress"
+ME = [
+    ("src/egress.ts", "const TXT_MAX_RECORDS = 20;", "const TXT_MAX_RECORDS = 21;"),
+    ("src/egress.ts", "const TXT_MAX_RECORD_LENGTH = 2048;", "const TXT_MAX_RECORD_LENGTH = 2049;"),
+    ("src/egress.ts", "    return records.filter((chunks) => chunks.join(\"\").length <= TXT_MAX_RECORD_LENGTH).slice(0, TXT_MAX_RECORDS);", "    return records.filter((chunks) => chunks.join(\"\").length < TXT_MAX_RECORD_LENGTH).slice(0, TXT_MAX_RECORDS);"),
+    ("src/egress.ts", "    return records.filter((chunks) => chunks.join(\"\").length <= TXT_MAX_RECORD_LENGTH).slice(0, TXT_MAX_RECORDS);", "    return records.filter((chunks) => chunks[0]!.length <= TXT_MAX_RECORD_LENGTH).slice(0, TXT_MAX_RECORDS);"),
+    ("src/egress.ts", "    return records.filter((chunks) => chunks.join(\"\").length <= TXT_MAX_RECORD_LENGTH).slice(0, TXT_MAX_RECORDS);", "    return records.slice(0, TXT_MAX_RECORDS);"),
+    ("src/egress.ts", "    return records.filter((chunks) => chunks.join(\"\").length <= TXT_MAX_RECORD_LENGTH).slice(0, TXT_MAX_RECORDS);", "    return records.filter((chunks) => chunks.join(\"\").length <= TXT_MAX_RECORD_LENGTH);"),
+    ("src/egress.ts", '  if (!Number.isFinite(timeoutMs) || timeoutMs < 1 || timeoutMs > HARD_TIMEOUT_MS) throw new EgressError("invalid_options");\n  if (!validTxtName', "  if (!validTxtName"),
+    ("src/egress.ts", '  if (!validTxtName(name)) throw new EgressError("invalid_url", "not a public DNS name");\n', ""),
+    ("src/egress.ts", '        if (errorCode === "ENODATA" || errorCode === "ENOTFOUND") return [];', '        if (errorCode === "ENODATA") return [];'),
+    ("src/egress.ts", "      resolver.cancel();\n      reject(new EgressError(\"timeout\"));", "      reject(new EgressError(\"timeout\"));"),
+    ("src/egress.ts", "  if (!name || name.length > 253 || isIP(name) !== 0) return false;", "  if (!name || name.length > 254 || isIP(name) !== 0) return false;"),
+    ("src/egress.ts", "  if (labels.length < 2) return false;\n", ""),
+    ("src/egress.ts", "  if (!labels.every((label) => TXT_LABEL.test(label))) return false;\n", ""),
+    ("src/egress.ts", "const TXT_LABEL = /^(?!-)[a-z0-9_-]{1,63}(?<!-)$/;", "const TXT_LABEL = /^(?!-)[a-z0-9_-]{1,64}(?<!-)$/;"),
+    ("src/egress.ts", "const TXT_LABEL = /^(?!-)[a-z0-9_-]{1,63}(?<!-)$/;", "const TXT_LABEL = /^[a-z0-9_-]{1,63}(?<!-)$/;"),
+    ("src/egress.ts", "const TXT_LABEL = /^(?!-)[a-z0-9_-]{1,63}(?<!-)$/;", "const TXT_LABEL = /^(?!-)[a-z0-9_-]{1,63}$/;"),
+    ("src/egress.ts", "const TXT_LABEL = /^(?!-)[a-z0-9_-]{1,63}(?<!-)$/;", "const TXT_LABEL = /^(?!-)[a-z0-9-]{1,63}(?<!-)$/;"),
+    ("src/egress.ts", "const TXT_LABEL = /^(?!-)[a-z0-9_-]{1,63}(?<!-)$/;", "const TXT_LABEL = /^(?!-)[a-z0-9_ -]{1,63}(?<!-)$/;"),
+    ("src/egress.ts", '  const labels = name.toLowerCase().split(".");', '  const labels = name.split(".");'),
+    ("src/egress.ts", "  if (/^\\d+$/.test(last)) return false;\n", ""),
+    ("src/egress.ts", "  return !INTERNAL_SUFFIXES.includes(last) && name.toLowerCase() !== \"localhost\";", "  return name.toLowerCase() !== \"localhost\";"),
 ]
 
 # Pure document parser package mutations. Run from packages/documents with its own Vitest suite.
@@ -1148,10 +1236,13 @@ def main():
         survivors = []
         if "core" in areas:
             survivors += sweep("core", M, lambda mod: pathlib.Path(f"src/{mod}.ts"))
-        # The identity adapter is part of the authorization surface: its sweep runs with authz.
-        convex = [e for e in MC if (("authz" in areas and e[0].startswith(("convex/authz/", "convex/identity/"))) or ("candidate" in areas and e[0].startswith("convex/candidate/")))]
+        # The identity adapter and the employer domain check (J1) are part of the authorization surface: they run with authz.
+        convex = [e for e in MC if (("authz" in areas and e[0].startswith(("convex/authz/", "convex/identity/", "convex/employer/"))) or ("candidate" in areas and e[0].startswith("convex/candidate/")))]
         if convex:
             survivors += sweep("convex " + "+".join(sorted(areas & {"authz", "candidate"})), convex, lambda mod: CONVEX_ROOT / mod, CONVEX_CMD, CONVEX_ROOT)
+        # The egress package has no area of its own: packages other than core and documents select core (scripts/gate/mutate-select.mjs).
+        if "core" in areas:
+            survivors += sweep("egress", ME, lambda mod: EGRESS_ROOT / mod, ["npx", "vitest", "run"], EGRESS_ROOT)
         if "documents" in areas:
             survivors += sweep("documents parser", MD, lambda mod: CONVEX_ROOT / "packages/documents" / mod, ["npx", "vitest", "run", "test/parser.test.ts"], CONVEX_ROOT / "packages/documents")
         print("\nSURVIVORS:", survivors if survivors else "none")
@@ -1178,6 +1269,7 @@ def main():
         return 1 if survivors else 0
     survivors = sweep("core", M, lambda mod: pathlib.Path(f"src/{mod}.ts"))
     survivors += sweep("convex authz", MC, lambda mod: CONVEX_ROOT / mod, CONVEX_CMD, CONVEX_ROOT)
+    survivors += sweep("egress", ME, lambda mod: EGRESS_ROOT / mod, ["npx", "vitest", "run"], EGRESS_ROOT)
     print("\nSURVIVORS:", survivors if survivors else "none")
     return 1 if survivors else 0
 

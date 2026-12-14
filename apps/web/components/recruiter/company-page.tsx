@@ -5,14 +5,14 @@ import type { FunctionReturnType } from 'convex/server';
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { api } from '../../../../convex/_generated/api';
 import {
-  COMPANY_STEPS, METHOD_LABEL, ROLE_LABEL, STAGE_BADGE, STAGE_LEAD, STEP_INDEX, companyErrorMessage, companyStage, dateOf, jobLabel, type CompanyStage,
+  COMPANY_STEPS, METHOD_LABEL, NOTE_FROM, ROLE_LABEL, STAGE_BADGE, STAGE_LEAD, STEP_INDEX, companyErrorCode, companyErrorMessage, companyStage, dateOf, jobLabel, nameLocked as isNameLocked, profileFromCompany, type CompanyStage, type ProfileValues,
 } from '../../lib/recruiter/company-copy';
 
 type Home = FunctionReturnType<typeof api.employer.company.home>;
 type AdminHome = Extract<Home, { state: 'admin' }>;
 type Company = AdminHome['company'];
 type FormOptions = FunctionReturnType<typeof api.employer.company.formOptions>;
-type Profile = { name: string; domain: string; website: string; industry: string; size: string; city: string; state: string };
+type Profile = ProfileValues;
 
 /** Pending, error and success lines for one form, as the candidate settings forms. */
 function useFeedback(domain?: string | null) {
@@ -73,22 +73,22 @@ function Options({ items, placeholder }: { items: readonly (string | { code: str
   return <>{placeholder && <option value="">{placeholder}</option>}{items.map((item) => typeof item === 'string' ? <option key={item} value={item}>{item}</option> : <option key={item.code} value={item.code}>{item.name}</option>)}</>;
 }
 
-function ProfileFields({ value, onChange, lockedDomain, creating }: { value: Profile; onChange: (next: Profile) => void; lockedDomain: boolean; creating: boolean }) {
+function ProfileFields({ value, onChange, lockedDomain, lockedName = false, creating }: { value: Profile; onChange: (next: Profile) => void; lockedDomain: boolean; lockedName?: boolean; creating: boolean }) {
   const options = useQuery(api.employer.company.formOptions, {}) as FormOptions | undefined;
   const MAX_COMPANY_FIELD = options?.maxField ?? 80;
   const set = (key: keyof Profile) => (e: { target: { value: string } }) => onChange({ ...value, [key]: e.target.value });
   const prefix = creating ? 'co-new' : 'co';
   return <>
-    <div className="rc-field"><label htmlFor={`${prefix}-name`}>Company name</label><input id={`${prefix}-name`} className="rc-input" value={value.name} onChange={set('name')} required maxLength={MAX_COMPANY_FIELD} autoFocus={creating} /></div>
+    <div className="rc-field"><label htmlFor={`${prefix}-name`}>Company name</label><input id={`${prefix}-name`} className="rc-input" value={value.name} onChange={set('name')} required readOnly={lockedName} maxLength={MAX_COMPANY_FIELD} autoFocus={creating} /></div>
     <div className="rc-field"><label htmlFor={`${prefix}-domain`}>Company domain</label><input id={`${prefix}-domain`} className="rc-input" value={value.domain} onChange={set('domain')} required readOnly={lockedDomain} placeholder={creating ? 'yourcompany.com' : undefined} autoCapitalize="none" spellCheck={false} aria-describedby={creating ? `${prefix}-domain-help` : undefined} /></div>
     {creating && <small id={`${prefix}-domain-help`} className="rc-field-help">Use the domain in your work email, without https:// or a path.</small>}
     {creating && <div className="rc-field"><label htmlFor={`${prefix}-website`}>Website <em>(optional)</em></label><input id={`${prefix}-website`} className="rc-input" type="url" value={value.website} onChange={set('website')} placeholder="https://yourcompany.com" /></div>}
     <div className="rc-form-grid">
       {!creating && <div className="rc-field"><label htmlFor={`${prefix}-website`}>Website <em>(optional)</em></label><input id={`${prefix}-website`} className="rc-input" type="url" value={value.website} onChange={set('website')} placeholder="https://yourcompany.com" /></div>}
-      <div className="rc-field"><label htmlFor={`${prefix}-industry`}>Industry</label><select id={`${prefix}-industry`} value={value.industry} onChange={set('industry')} required><Options items={options?.industries ?? []} placeholder={creating ? 'Select an industry' : undefined} /></select></div>
-      <div className="rc-field"><label htmlFor={`${prefix}-size`}>Company size</label><select id={`${prefix}-size`} value={value.size} onChange={set('size')} required><Options items={options?.sizes ?? []} placeholder={creating ? 'Select company size' : undefined} /></select></div>
+      <div className="rc-field"><label htmlFor={`${prefix}-industry`}>Industry</label><select id={`${prefix}-industry`} value={value.industry} onChange={set('industry')} required><Options items={options?.industries ?? []} placeholder="Select an industry" /></select></div>
+      <div className="rc-field"><label htmlFor={`${prefix}-size`}>Company size</label><select id={`${prefix}-size`} value={value.size} onChange={set('size')} required><Options items={options?.sizes ?? []} placeholder="Select company size" /></select></div>
       <div className="rc-field"><label htmlFor={`${prefix}-city`}>Headquarters city</label><input id={`${prefix}-city`} className="rc-input" value={value.city} onChange={set('city')} required maxLength={MAX_COMPANY_FIELD} /></div>
-      <div className="rc-field"><label htmlFor={`${prefix}-state`}>State or territory</label><select id={`${prefix}-state`} value={value.state} onChange={set('state')} required><Options items={options?.states ?? []} placeholder={creating ? 'Select a state or territory' : undefined} /></select></div>
+      <div className="rc-field"><label htmlFor={`${prefix}-state`}>State or territory</label><select id={`${prefix}-state`} value={value.state} onChange={set('state')} required><Options items={options?.states ?? []} placeholder="Select a state or territory" /></select></div>
     </div>
   </>;
 }
@@ -115,7 +115,7 @@ function Invitations({ invitations }: { invitations: Extract<Home, { state: 'non
   if (!invitations.length) return null;
   return <section className="rc-sheet" aria-labelledby="invites-heading">
     <h2 id="invites-heading">Invitations</h2><p className="rc-fine">Join a company that invited your work email.</p>
-    <div className="rc-co-list">{invitations.map((inv) => <div className="rc-co-row" key={inv.id}><div><strong>{inv.companyName}</strong><span>{ROLE_LABEL[inv.role] ?? inv.role} · Invited {dateOf(inv.createdAt)}</span></div><button className="rc-btn small" disabled={busy} onClick={() => void run(() => accept({ invitationId: inv.id }), 'Invitation accepted.')}>Accept invitation</button></div>)}</div>
+    <div className="rc-co-list">{invitations.map((inv) => <div className="rc-co-row" key={inv.id}><div><strong>{inv.companyName}</strong><span>{ROLE_LABEL[inv.role] ?? inv.role} · Invited {dateOf(inv.createdAt)}</span></div><button className="rc-btn small" disabled={busy} onClick={() => void run(() => accept({ invitationId: inv.id }).catch((cause: unknown) => { throw companyErrorCode(cause) === 'job_required' ? new Error('invitation_jobs_closed') : cause; }), 'Invitation accepted.')}>Accept invitation</button></div>)}</div>
     {lines('invites-error')}
   </section>;
 }
@@ -131,7 +131,7 @@ function AdminView({ home, stage }: { home: AdminHome; stage: CompanyStage }) {
       {stage === 'unreviewed' && <section className="rc-sheet"><div className="rc-row between"><h2>In review</h2><Badge stage={stage} /></div><p className="rc-fine">Submitted {company.submittedAt ? dateOf(company.submittedAt) : ''}. The operator will notify your team when the review is complete. You can draft jobs while you wait.</p></section>}
       {stage === 'needs-info' && <ReplyForm company={company} note={lastNote?.text ?? null} />}
       {(stage === 'rejected' || stage === 'suspended') && <section className="rc-sheet"><div className="rc-row between"><h2>{stage === 'rejected' ? 'Not approved' : 'Suspended'}</h2><Badge stage={stage} /></div><p className="rc-callout warn">{lastNote?.text || 'No note was left.'}</p><p className="rc-fine">{stage === 'suspended' ? 'Reveals made earlier stay logged. New reveals are paused.' : 'You can still draft jobs.'}</p></section>}
-      {company.reviewHistory.length > 0 && <section className="rc-sheet" aria-labelledby="history-heading"><h2 id="history-heading">Review history</h2><ol className="rc-timeline">{company.reviewHistory.map((n, i) => <li className="rc-tl" key={i}><span className="rc-tl-ico" aria-hidden="true">{n.from === 'operator' ? 'i' : '✓'}</span><div><h3>{n.action}</h3>{n.text && <p>{n.text}</p>}<p className="rc-fine">{n.from === 'operator' ? 'Reviewer' : 'Company'}</p></div><time dateTime={new Date(n.at).toISOString()}>{dateOf(n.at)}</time></li>)}</ol></section>}
+      {company.reviewHistory.length > 0 && <section className="rc-sheet" aria-labelledby="history-heading"><h2 id="history-heading">Review history</h2><ol className="rc-timeline">{company.reviewHistory.map((n, i) => <li className="rc-tl" key={i}><span className="rc-tl-ico" aria-hidden="true">{n.from === 'company' ? '✓' : 'i'}</span><div><h3>{n.action}</h3>{n.text && <p>{n.text}</p>}<p className="rc-fine">{NOTE_FROM[n.from] ?? 'Company'}</p></div><time dateTime={new Date(n.at).toISOString()}>{dateOf(n.at)}</time></li>)}</ol></section>}
     </section>
     <aside className="rc-rail"><Team home={home} /><ReviewRail /></aside>
   </div>;
@@ -139,7 +139,8 @@ function AdminView({ home, stage }: { home: AdminHome; stage: CompanyStage }) {
 
 function ProfileForm({ company, stage }: { company: Company; stage: CompanyStage }) {
   const update = useMutation(api.employer.company.updateProfile);
-  const [value, setValue] = useState<Profile>({ name: company.name, domain: company.domain ?? '', website: company.website ?? '', industry: company.industry ?? 'Other', size: company.size ?? '11–50', city: company.city ?? '', state: company.state ?? 'TX' });
+  const [value, setValue] = useState<Profile>(() => profileFromCompany(company));
+  const nameLocked = isNameLocked(company.status);
   const { busy, run, lines } = useFeedback();
   const submit = (e: FormEvent) => {
     e.preventDefault();
@@ -148,8 +149,8 @@ function ProfileForm({ company, stage }: { company: Company; stage: CompanyStage
   };
   return <form className="rc-sheet" aria-labelledby="profile-heading" onSubmit={submit}>
     <div className="rc-row between"><div><h2 id="profile-heading">Company profile</h2><p className="rc-fine">These details help candidates and reviewers understand the employer.</p></div><Badge stage={stage} /></div>
-    <ProfileFields value={value} onChange={setValue} lockedDomain={company.verified} creating={false} />
-    <p className="rc-fine">{company.verified ? 'A verified domain is locked. Contact support to change it.' : 'Changing the domain requires a new verification check.'}</p>
+    <ProfileFields value={value} onChange={setValue} lockedDomain={company.verified} lockedName={nameLocked} creating={false} />
+    <p className="rc-fine">{company.verified ? 'A verified domain is locked. Contact support to change it.' : 'Changing the domain requires a new verification check.'}{nameLocked && ' The name of an approved company is locked. Contact support to rename it.'}</p>
     {lines('company-profile-error')}
     <div className="rc-row end"><button className="rc-btn" type="submit" disabled={busy}>Save profile</button></div>
   </form>;
@@ -173,6 +174,8 @@ function VerifyCard({ company }: { company: Company }) {
   const [missed, setMissed] = useState(false);
   const [copied, setCopied] = useState('');
   const copy = () => { void navigator.clipboard?.writeText(v.token ?? '').then(() => setCopied('Copied.'), () => setCopied('Copy isn’t available here. Select the value and copy it.')); };
+  // A released claim (another company verified the domain) leaves no domain to verify: the review history says why.
+  if (!company.domain) return <section className="rc-sheet" aria-labelledby="verify-heading"><h2 id="verify-heading">Verify your domain</h2><p className="rc-callout warn">This company has no domain to verify. Another company verified control of the domain it claimed. Contact support if that domain is yours.</p></section>;
   return <section className="rc-sheet" aria-labelledby="verify-heading">
     <h2 id="verify-heading">Verify your domain</h2><p className="rc-fine">Add this TXT record to your DNS, then check to confirm you control the domain.</p>
     <dl className="rc-kv"><dt>Host</dt><dd><code>{v.host}</code></dd><dt>Type</dt><dd>TXT</dd><dt>Value</dt><dd><code>{v.token}</code> <button type="button" className="rc-btn quiet small" onClick={copy}>Copy</button><span className="rc-sr" role="status">{copied}</span></dd></dl>

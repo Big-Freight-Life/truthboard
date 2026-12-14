@@ -31,12 +31,26 @@ describe("resolveTxt (egress)", () => {
 
   it("treats no record or no such name as an empty answer", async () => {
     for (const c of ["ENODATA", "ENOTFOUND"]) {
-      expect(await resolveTxt("_truthboard.n.example", { factory: fake({ "_truthboard.n.example": errno(c) }).factory })).toEqual([]);
+      expect(await resolveTxt("_truthboard.n.example", { factory: fake({ "_truthboard.n.example": errno(c) }).factory }).then((records) => records, code), c).toEqual([]);
     }
   });
 
   it("refuses an IP literal, a malformed name, localhost and internal suffixes before asking DNS", async () => {
     for (const name of ["10.0.0.1", "::1", "-bad.example", "a..b", "localhost", "x.localhost", "printer.local", "db.internal", "", "x".repeat(254)]) {
+      const r = fake({});
+      expect(await resolveTxt(name, { factory: r.factory }).then(() => "ok", code), name).toBe("invalid_url");
+      expect(r.asked, name).toEqual([]);
+    }
+  });
+
+  it("checks every label and the whole name at their limits, case-insensitively", async () => {
+    const label63 = "a".repeat(63);
+    const name253 = `${label63}.${label63}.${label63}.${"a".repeat(61)}`;
+    expect(name253).toHaveLength(253);
+    const accepted = [name253, `${label63}.example`, "_Truthboard.NorthWind.Example", "a-b.example"];
+    for (const name of accepted) expect(await resolveTxt(name, { factory: fake({}).factory }).then(() => "ok", code), name).toBe("ok");
+    const refused = [`${name253}a`, `${"a".repeat(64)}.example`, "example", "bad-.example", "a.123", "printer.LOCAL", "a b.example"];
+    for (const name of refused) {
       const r = fake({});
       expect(await resolveTxt(name, { factory: r.factory }).then(() => "ok", code), name).toBe("invalid_url");
       expect(r.asked, name).toEqual([]);
@@ -58,6 +72,9 @@ describe("resolveTxt (egress)", () => {
     expect(await resolveTxt("a.example", { factory: fake({ "a.example": many }).factory })).toHaveLength(20);
     const long = [["x".repeat(2049)], ["ok"]];
     expect(await resolveTxt("a.example", { factory: fake({ "a.example": long }).factory })).toEqual([["ok"]]);
+    // A record's length is its chunks joined: exactly 2,048 is kept, one more is dropped.
+    const edge = [["x".repeat(2000), "y".repeat(48)], ["x".repeat(2000), "y".repeat(49)]];
+    expect(await resolveTxt("a.example", { factory: fake({ "a.example": edge }).factory })).toEqual([edge[0]]);
   });
 
   it("refuses a timeout outside 1 ms to 30 s", async () => {

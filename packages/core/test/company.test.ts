@@ -4,14 +4,18 @@ import {
   COMPANY_SIZES,
   HQ_STATES,
   INVITE_ROLES,
+  INVITE_TTL_MS,
+  MAX_COMPANY_MESSAGE,
   MAX_PENDING_INVITES,
   MAX_REVIEW_REPLY,
   VERIFY_TOKEN_PREFIX,
   WELL_KNOWN_VERIFY_PATH,
+  companyMessage,
   companyProfileProblem,
   emailDomain,
   emailMatchesDomain,
   inviteProblem,
+  invitationLive,
   isFreeEmailDomain,
   normalizeDomain,
   reviewReplyProblem,
@@ -35,6 +39,12 @@ describe("company domain", () => {
   it("knows the common free email domains, case-insensitively", () => {
     for (const d of ["gmail.com", "GMAIL.com", "yahoo.com", "outlook.com", "hotmail.com", "icloud.com", "proton.me", "aol.com", "googlemail.com"]) expect(isFreeEmailDomain(d), d).toBe(true);
     expect(isFreeEmailDomain("northwind.example")).toBe(false);
+  });
+
+  it("knows the large ISP and regional free email domains too", () => {
+    for (const d of ["att.net", "comcast.net", "sbcglobal.net", "verizon.net", "yahoo.co.uk", "hotmail.co.uk", "outlook.co.uk", "web.de", "gmx.com", "mail.ru"]) {
+      expect(isFreeEmailDomain(d), d).toBe(true);
+    }
   });
 
   it("takes an email's domain and matches it to a company domain exactly (no subdomain or suffix match)", () => {
@@ -130,5 +140,25 @@ describe("team invitations", () => {
     expect(reviewReplyProblem("  ")).toBe("reply_required");
     expect(reviewReplyProblem("x".repeat(2001))).toBe("reply_too_long");
     expect(reviewReplyProblem("We are a registered company.")).toBeNull();
+  });
+});
+
+describe("invitation expiry and the operator's message to a company", () => {
+  it("keeps an invitation live for 14 days from sending, and only while pending", () => {
+    expect(INVITE_TTL_MS).toBe(14 * 24 * 60 * 60 * 1000);
+    const sent = 1_000;
+    const row = { status: "pending", expiresAt: sent + INVITE_TTL_MS };
+    expect(invitationLive(row, sent)).toBe(true);
+    expect(invitationLive(row, sent + INVITE_TTL_MS - 1)).toBe(true);
+    expect(invitationLive(row, sent + INVITE_TTL_MS)).toBe(false);
+    expect(invitationLive({ ...row, status: "cancelled" }, sent)).toBe(false);
+  });
+
+  it("takes the visible text of an optional message, none when blank, and refuses an over-long one", () => {
+    expect(companyMessage(undefined)).toEqual({ message: null });
+    expect(companyMessage(" \u200b ")).toEqual({ message: null });
+    expect(companyMessage("  Please share your registration.  ")).toEqual({ message: "Please share your registration." });
+    expect(companyMessage("é".repeat(MAX_COMPANY_MESSAGE))).toEqual({ message: "é".repeat(MAX_COMPANY_MESSAGE) });
+    expect(companyMessage("x".repeat(MAX_COMPANY_MESSAGE + 1))).toEqual({ problem: "message_too_long" });
   });
 });

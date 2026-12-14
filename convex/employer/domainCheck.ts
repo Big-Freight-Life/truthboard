@@ -19,8 +19,8 @@ export const checkDomain = action({
     const result = await checkDomainControl(
       {
         resolveTxt: (name) => resolveTxt(name, { timeoutMs: 5_000 }),
-        fetchText: async (url) => {
-          const response = await fetchEgress(url, { maxBytes: 4_096, timeoutMs: 5_000, maxRedirects: 0 });
+        fetchText: async (url, options) => {
+          const response = await fetchEgress(url, options);
           return { status: response.status, text: response.bodyText };
         },
       },

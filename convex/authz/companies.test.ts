@@ -1,6 +1,6 @@
-import { VERIFY_TOKEN_PREFIX, companyNameKey } from "@truthboard/core";
+import { INVITE_TTL_MS, VERIFY_TOKEN_PREFIX, companyNameKey } from "@truthboard/core";
 import { convexTest } from "convex-test";
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api, internal } from "../_generated/api";
 import type { Id } from "../_generated/dataModel";
 import type { MutationCtx } from "../_generated/server";
@@ -19,6 +19,7 @@ import {
 import { Refusal } from "./guards";
 import { authorize } from "./index";
 import { CONSENT_IN_FORCE, insertUser, tokenOf } from "./world.test-helper";
+import { NAME_BLOCK_PAGE } from "./companies";
 
 /**
  * J1: company setup, domain verification and the team, enforced in convex/authz. People sign in with a work email the
@@ -77,7 +78,8 @@ describe("creating a company", () => {
 
   it("refuses a free-email person, a person without a verified email, a domain that is not their email's, an invalid profile and a domain already set up, writing nothing", async () => {
     const w = await buildCompanyWorld();
-    await create(w, "pat");
+    // Only a verified domain is taken (an unverified claim never blocks anyone; see "domain claims" below).
+    await verify(w, await create(w, "pat"), "pat");
     const before = await w.t.run(async (ctx) => [(await ctx.db.query("companies").collect()).length, (await ctx.db.query("memberships").collect()).length]);
     expect(await outcome(create(w, "gina", { ...PROFILE, domain: "gmail.com" }))).toBe("free_email_domain");
     expect(await outcome(create(w, "gina", { ...PROFILE, domain: "gina.example" }))).toBe("free_email_domain");
@@ -131,7 +133,8 @@ describe("the company profile and its name key", () => {
     const w = await buildCompanyWorld();
     const id = await create(w);
     const ids = await w.t.run(async (ctx) => {
-      await ctx.db.patch(id, { domainVerified: true, status: "approved" });
+      // Unreviewed: an approved or suspended company cannot be renamed by its Admin (name_locked).
+      await ctx.db.patch(id, { domainVerified: true });
       const job = await ctx.db.insert("jobs", { companyId: id, status: "published" });
       const rival = await ctx.db.insert("companies", { name: "Rival", nameKey: "rival", website: "", domainVerified: true, status: "approved", revealQuota: 5 });
       const rivalJob = await ctx.db.insert("jobs", { companyId: rival, status: "published" });
@@ -146,8 +149,16 @@ describe("the company profile and its name key", () => {
       return { job, other };
     });
     const masked = (candidateId: Id<"users">) => as(w, "sam").run((ctx) => authorize(ctx, { op: "employer.maskedCandidate", jobId: ids.job, candidateId }));
+    const setStatus = (status: "approved" | "unreviewed") => w.t.run((ctx) => ctx.db.patch(id, { status }));
+    await setStatus("approved");
     expect((await masked(w.ids.candidate)).allowed).toBe(true);
+    // Only an unapproved company can be renamed by its Admin (name_locked); any grants it holds still end.
+    await setStatus("unreviewed");
     await as(w, "sam").mutation(api.employer.company.updateProfile, { companyId: id, ...PROFILE, name: "ACME  corp" });
+    await setStatus("approved");
+    // The gate denies from the rename on; the grants are revoked by the scheduled, paged step.
+    expect(await masked(w.ids.candidate)).toEqual({ allowed: false, reason: "candidate_blocks_company" });
+    await w.t.finishAllScheduledFunctions(() => {});
     const grants = await w.t.run((ctx) => ctx.db.query("revealGrants").collect());
     expect(grants.filter((g) => g.companyId === id && g.candidateId === w.ids.candidate).map((g) => g.status)).toEqual(["revoked"]);
     expect(grants.filter((g) => g.companyId === id && g.candidateId === ids.other).map((g) => g.status)).toEqual(["active"]);
@@ -219,7 +230,7 @@ describe("operator review: submit and reply", () => {
     await w.t.run((ctx) => ctx.db.insert("jobs", { companyId: id, status: "published" }));
     await as(w, "sam").mutation(api.employer.company.submitForReview, { companyId: id });
     expect(await outcome(as(w, "sam").mutation(api.employer.company.replyToReviewer, { companyId: id, text: "Here you go." }))).toBe("invalid_transition");
-    await w.t.withIdentity({ subject: "operator", issuer: ISSUER }).mutation(api.authz.operatorCompanies.review, { companyId: id, outcome: "needs-info", reason: "Please share your business registration." });
+    await w.t.withIdentity({ subject: "operator", issuer: ISSUER }).mutation(api.authz.operatorCompanies.review, { companyId: id, outcome: "needs-info", reason: "Registry lookup found no match", message: "Please share your business registration." });
     expect(await outcome(as(w, "sam").mutation(api.employer.company.replyToReviewer, { companyId: id, text: "  " }))).toBe("reply_required");
     await as(w, "sam").mutation(api.employer.company.replyToReviewer, { companyId: id, text: "Registration number 12-345." });
     expect((await company(w, id)).status).toBe("unreviewed");
@@ -229,6 +240,33 @@ describe("operator review: submit and reply", () => {
       ["company", "Company submitted for review", null],
       ["operator", "Needs info", "Please share your business registration."],
       ["company", "Company replied", "Registration number 12-345."],
+    ]);
+  });
+});
+
+describe("the operator's internal reason never reaches the company (review fix 2)", () => {
+  it("readCompany carries only the company-facing message or the action label", async () => {
+    const w = await buildCompanyWorld();
+    const id = await create(w);
+    await verify(w, id);
+    await w.t.run((ctx) => ctx.db.insert("jobs", { companyId: id, status: "published" }));
+    await as(w, "sam").mutation(api.employer.company.submitForReview, { companyId: id });
+    const operator = w.t.withIdentity({ subject: "operator", issuer: ISSUER });
+    const secrets = ["INTERNAL-needs-info-7f3", "INTERNAL-approve-2c9", "INTERNAL-suspend-a11", "INTERNAL-reinstate-e05"];
+    await operator.mutation(api.authz.operatorCompanies.review, { companyId: id, outcome: "needs-info", reason: secrets[0]!, message: "Which state are you registered in?" });
+    await as(w, "sam").mutation(api.employer.company.replyToReviewer, { companyId: id, text: "Texas." });
+    await operator.mutation(api.authz.operatorCompanies.review, { companyId: id, outcome: "approved", reason: secrets[1]! });
+    await operator.mutation(api.authz.operatorCompanies.suspend, { companyId: id, reason: secrets[2]! });
+    await operator.mutation(api.authz.operatorCompanies.reinstate, { companyId: id, reason: secrets[3]! });
+    const home = await as(w, "sam").query(api.employer.company.home, {});
+    if (home.state !== "admin") throw new Error("expected admin");
+    const payload = JSON.stringify(home);
+    for (const secret of secrets) expect(payload).not.toContain(secret);
+    expect(home.company.reviewHistory.filter((n) => n.from === "operator").map((n) => [n.action, n.text])).toEqual([
+      ["Needs info", "Which state are you registered in?"],
+      ["Approved", null],
+      ["Suspended", null],
+      ["Reinstated", null],
     ]);
   });
 });
@@ -269,7 +307,7 @@ describe("team invitations", () => {
     const w = await buildCompanyWorld();
     const { id } = await verifiedCompany(w);
     await w.t.run(async (ctx: MutationCtx) => {
-      for (let i = 0; i < 100; i++) await ctx.db.insert("invitations", { companyId: id, email: `p${i}@northwind.example`, role: "recruiter", jobIds: [], status: "pending", invitedBy: w.ids.sam, createdAt: i });
+      for (let i = 0; i < 100; i++) await ctx.db.insert("invitations", { companyId: id, email: `p${i}@northwind.example`, role: "recruiter", jobIds: [], status: "pending", invitedBy: w.ids.sam, createdAt: i, expiresAt: Date.now() + INVITE_TTL_MS });
     });
     expect(await outcome(invite(w, id, { email: "lee@northwind.example", role: "recruiter" }))).toBe("invite_limit");
   });
@@ -321,7 +359,7 @@ describe("team invitations", () => {
     const { id } = await verifiedCompany(w);
     const other = await w.t.run(async (ctx) => {
       const companyId = await ctx.db.insert("companies", { name: "Other", nameKey: "other", website: "", domain: "other.example", domainVerified: true, status: "approved", revealQuota: 5 });
-      const invitationId = await ctx.db.insert("invitations", { companyId, email: "x@other.example", role: "recruiter", jobIds: [], status: "pending", invitedBy: w.ids.pat, createdAt: 1 });
+      const invitationId = await ctx.db.insert("invitations", { companyId, email: "x@other.example", role: "recruiter", jobIds: [], status: "pending", invitedBy: w.ids.pat, createdAt: 1, expiresAt: Date.now() + INVITE_TTL_MS });
       const membershipId = await ctx.db.insert("memberships", { companyId, userId: w.ids.pat, role: "admin", status: "active" });
       return { invitationId, membershipId };
     });
@@ -361,6 +399,201 @@ describe("team invitations", () => {
     expect(home.team.invitations).toEqual([expect.objectContaining({ email: "lee@northwind.example", role: "recruiter" })]);
     await w.t.run((ctx) => ctx.db.insert("memberships", { companyId: id, userId: w.ids.pat, role: "recruiter", status: "active", email: "pat@northwind.example" }));
     expect(await as(w, "pat").query(api.employer.company.home, {})).toEqual({ state: "member", companyName: "Northwind Analytics", role: "recruiter" });
+  });
+});
+
+describe("domain claims: uniqueness among verified companies only (review fix 1)", () => {
+  it("an unverified claim does not lock out the real owner, and verifying releases every other unverified claim", async () => {
+    const w = await buildCompanyWorld();
+    // pat has a mailbox at the domain and claims it first, without verifying.
+    const squatter = await create(w, "pat", { ...PROFILE, name: "Squatter" });
+    const squatterToken = (await company(w, squatter)).verifyToken!;
+    await as(w, "pat").mutation(internal.authz.companies.beginDomainCheck, { companyId: squatter, now: 1_000 });
+    const unrelated = await w.t.run((ctx) => ctx.db.insert("companies", { name: "Elsewhere", nameKey: "elsewhere", website: "", domain: "elsewhere.example", domainVerified: false, status: "unreviewed", revealQuota: 5, verifyToken: "tbv_x" }));
+    const owner = await create(w, "sam");
+    await verify(w, owner);
+    expect(await company(w, owner)).toMatchObject({ domain: "northwind.example", domainVerified: true });
+    const released = await company(w, squatter);
+    expect(released.domain).toBeUndefined();
+    expect(released.verifyToken).toBeUndefined();
+    expect(released.lastCheckAt).toBeUndefined();
+    expect(await company(w, unrelated)).toMatchObject({ domain: "elsewhere.example", verifyToken: "tbv_x" });
+    const audit = await w.t.run((ctx) => ctx.db.query("auditLog").collect());
+    expect(audit.filter((a) => a.action === "company.domain.released")).toEqual([expect.objectContaining({ actorId: "system", targetKind: "company", targetId: squatter })]);
+    const home = await as(w, "pat").query(api.employer.company.home, {});
+    if (home.state !== "admin") throw new Error("expected admin");
+    expect(home.company.domain).toBeNull();
+    expect(home.company.reviewHistory).toEqual([expect.objectContaining({ from: "system", action: "Domain claim released", text: expect.stringContaining("northwind.example") })]);
+    // The squatter's check in flight is stale, and nobody else can claim the verified domain now.
+    expect(await outcome(as(w, "pat").mutation(internal.authz.companies.recordDomainCheck, { companyId: squatter, domain: "northwind.example", token: squatterToken, method: "dns_txt" }))).toBe("check_stale");
+    expect(await outcome(as(w, "pat").mutation(api.employer.company.updateProfile, { companyId: squatter, ...PROFILE, name: "Squatter" }))).toBe("domain_taken");
+    expect(await outcome(create(w, "lee"))).toBe("domain_taken");
+  });
+
+  it("refuses to verify a domain that another company already verified", async () => {
+    const w = await buildCompanyWorld();
+    const id = await create(w);
+    const target = await as(w, "sam").mutation(internal.authz.companies.beginDomainCheck, { companyId: id, now: 1_000 });
+    await w.t.run((ctx) => ctx.db.insert("companies", { name: "Owner", nameKey: "owner", website: "", domain: "northwind.example", domainVerified: true, status: "approved", revealQuota: 5 }));
+    expect(await outcome(as(w, "sam").mutation(internal.authz.companies.recordDomainCheck, { companyId: id, ...target, method: "dns_txt" }))).toBe("domain_taken");
+    expect((await company(w, id)).domainVerified).toBe(false);
+  });
+});
+
+describe("renaming after approval (review fix 4)", () => {
+  it("an approved or suspended company cannot be renamed by its Admin; other profile edits still work", async () => {
+    const w = await buildCompanyWorld();
+    const id = await create(w);
+    for (const status of ["approved", "suspended"] as const) {
+      await w.t.run((ctx) => ctx.db.patch(id, { status }));
+      expect(await outcome(as(w, "sam").mutation(api.employer.company.updateProfile, { companyId: id, ...PROFILE, name: "Renamed" }))).toBe("name_locked");
+      expect(await outcome(as(w, "sam").mutation(api.employer.company.updateProfile, { companyId: id, ...PROFILE, name: "NORTHWIND analytics" }))).toBe("name_locked");
+      expect(await outcome(as(w, "sam").mutation(api.employer.company.updateProfile, { companyId: id, ...PROFILE, city: "Dallas" }))).toBe("ok");
+    }
+    expect(await company(w, id)).toMatchObject({ name: "Northwind Analytics", city: "Dallas" });
+    for (const status of ["unreviewed", "needs-info", "rejected"] as const) {
+      await w.t.run((ctx) => ctx.db.patch(id, { status }));
+      expect(await outcome(as(w, "sam").mutation(api.employer.company.updateProfile, { companyId: id, ...PROFILE, name: `Northwind ${status}` }))).toBe("ok");
+    }
+  });
+
+  it("records the old and new names in the audit log for a rename, and none for other edits", async () => {
+    const w = await buildCompanyWorld();
+    const id = await create(w);
+    await as(w, "sam").mutation(api.employer.company.updateProfile, { companyId: id, ...PROFILE, city: "Dallas" });
+    const longName = "🦊".repeat(80);
+    await as(w, "sam").mutation(api.employer.company.updateProfile, { companyId: id, ...PROFILE, name: longName });
+    const audit = (await w.t.run((ctx) => ctx.db.query("auditLog").collect())).map((a) => [a.action, a.reason ?? null]);
+    expect(audit).toEqual([
+      ["company.create", null],
+      ["company.profile", null],
+      ["company.rename.from", "Northwind Analytics"],
+      ["company.rename.to", "🦊".repeat(64)],
+      ["company.profile", null],
+    ]);
+  });
+
+  it("writes a control character in a name to the audit log as a space, so the rename is not refused", async () => {
+    const w = await buildCompanyWorld();
+    const id = await create(w);
+    await as(w, "sam").mutation(api.employer.company.updateProfile, { companyId: id, ...PROFILE, name: "North\twind" });
+    const audit = (await w.t.run((ctx) => ctx.db.query("auditLog").collect())).filter((a) => a.action === "company.rename.to");
+    expect(audit.map((a) => a.reason)).toEqual(["North wind"]);
+  });
+});
+
+describe("applying name blocks after a rename is bounded (review fix 6)", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("revokes in pages of blocks, with one grants read per page, across more than one page", async () => {
+    const w = await buildCompanyWorld();
+    const id = await create(w);
+    const blocked = await w.t.run(async (ctx) => {
+      const job = await ctx.db.insert("jobs", { companyId: id, status: "published" });
+      const people: Id<"users">[] = [];
+      for (let i = 0; i <= NAME_BLOCK_PAGE; i++) {
+        const c = await insertUser(ctx, `blocker${i}`, "candidate");
+        await ctx.db.insert("nameBlocks", { candidateId: c, name: "Acme", nameKey: "acme", createdAt: 1 });
+        people.push(c);
+      }
+      // Only the last blocker (on the second page) and one other person hold grants here.
+      const last = people[NAME_BLOCK_PAGE]!;
+      for (const c of [last, w.ids.candidate]) await ctx.db.insert("revealGrants", { recruiterId: w.ids.sam, companyId: id, jobId: job, candidateId: c, status: "active", createdAt: 1 });
+      return last;
+    });
+    await as(w, "sam").mutation(api.employer.company.updateProfile, { companyId: id, ...PROFILE, name: "Acme" });
+    await w.t.finishAllScheduledFunctions(vi.runAllTimers);
+    const grants = await w.t.run((ctx) => ctx.db.query("revealGrants").collect());
+    expect(grants.find((g) => g.candidateId === blocked)!.status).toBe("revoked");
+    expect(grants.find((g) => g.candidateId === w.ids.candidate)!.status).toBe("active");
+  });
+
+  it("does nothing if the company was renamed again before the step ran", async () => {
+    const w = await buildCompanyWorld();
+    const id = await create(w);
+    await w.t.run(async (ctx) => {
+      const job = await ctx.db.insert("jobs", { companyId: id, status: "published" });
+      await ctx.db.insert("nameBlocks", { candidateId: w.ids.candidate, name: "Acme", nameKey: "acme", createdAt: 1 });
+      await ctx.db.insert("revealGrants", { recruiterId: w.ids.sam, companyId: id, jobId: job, candidateId: w.ids.candidate, status: "active", createdAt: 1 });
+    });
+    await as(w, "sam").mutation(api.employer.company.updateProfile, { companyId: id, ...PROFILE, name: "Acme" });
+    await as(w, "sam").mutation(api.employer.company.updateProfile, { companyId: id, ...PROFILE, name: "Northwind" });
+    await w.t.finishAllScheduledFunctions(vi.runAllTimers);
+    expect((await w.t.run((ctx) => ctx.db.query("revealGrants").collect())).map((g) => g.status)).toEqual(["active"]);
+  });
+});
+
+describe("invitation expiry, inviter and jobs at accept time (review fix 3)", () => {
+  async function verifiedCompany(w: World) {
+    const id = await create(w);
+    await verify(w, id);
+    const job = await w.t.run((ctx) => ctx.db.insert("jobs", { companyId: id, status: "published" }));
+    return { id, job };
+  }
+  const invite = (w: World, companyId: Id<"companies">, input: { email: string; role: "admin" | "recruiter" | "hiring_manager"; jobIds?: Id<"jobs">[] }, by = "sam") =>
+    as(w, by).mutation(api.employer.company.invite, { companyId, email: input.email, role: input.role, jobIds: input.jobIds ?? [] });
+  const expire = (w: World, invitationId: Id<"invitations">) => w.t.run((ctx) => ctx.db.patch(invitationId, { expiresAt: Date.now() - 1 }));
+  const memberships = (w: World) => w.t.run(async (ctx) => (await ctx.db.query("memberships").collect()).length);
+
+  it("expires 14 days after it is sent: no longer listed, accepted, shown to the Admin or counted, and can be sent again", async () => {
+    const w = await buildCompanyWorld();
+    const { id } = await verifiedCompany(w);
+    const { invitationId } = await invite(w, id, { email: "lee@northwind.example", role: "recruiter" });
+    const row = (await w.t.run((ctx) => ctx.db.get(invitationId)))!;
+    expect(row.expiresAt).toBe(row.createdAt + INVITE_TTL_MS);
+    await expire(w, invitationId);
+    expect(await as(w, "lee").query(api.employer.company.home, {})).toMatchObject({ state: "none", invitations: [] });
+    expect(await outcome(as(w, "lee").mutation(api.employer.company.acceptInvitation, { invitationId }))).toBe("not_found");
+    const admin = await as(w, "sam").query(api.employer.company.home, {});
+    if (admin.state !== "admin") throw new Error("expected admin");
+    expect(admin.team.invitations).toEqual([]);
+    const again = await invite(w, id, { email: "lee@northwind.example", role: "recruiter" });
+    expect((await w.t.run((ctx) => ctx.db.get(invitationId)))!.status).toBe("expired");
+    await as(w, "lee").mutation(api.employer.company.acceptInvitation, { invitationId: again.invitationId });
+    expect(await memberships(w)).toBe(2);
+  });
+
+  it("does not count expired invitations against the cap", async () => {
+    const w = await buildCompanyWorld();
+    const { id } = await verifiedCompany(w);
+    await w.t.run(async (ctx: MutationCtx) => {
+      for (let i = 0; i < 100; i++) await ctx.db.insert("invitations", { companyId: id, email: `p${i}@northwind.example`, role: "recruiter", jobIds: [], status: "pending", invitedBy: w.ids.sam, createdAt: i, expiresAt: Date.now() - 1 });
+    });
+    expect(await outcome(invite(w, id, { email: "lee@northwind.example", role: "recruiter" }))).toBe("ok");
+  });
+
+  it("is refused once its inviter is no longer an active Admin of the company", async () => {
+    const w = await buildCompanyWorld();
+    const { id } = await verifiedCompany(w);
+    const leeMembership = await w.t.run((ctx) => ctx.db.insert("memberships", { companyId: id, userId: w.ids.lee, role: "admin", status: "active", email: "lee@northwind.example" }));
+    const first = await invite(w, id, { email: "pat@northwind.example", role: "recruiter" }, "lee");
+    await w.t.run((ctx) => ctx.db.patch(leeMembership, { role: "recruiter" }));
+    expect(await outcome(as(w, "pat").mutation(api.employer.company.acceptInvitation, { invitationId: first.invitationId }))).toBe("not_found");
+    await w.t.run((ctx) => ctx.db.patch(leeMembership, { role: "admin", status: "removed" }));
+    expect(await outcome(as(w, "pat").mutation(api.employer.company.acceptInvitation, { invitationId: first.invitationId }))).toBe("not_found");
+    expect(await as(w, "pat").query(api.employer.company.home, {})).toMatchObject({ state: "none", invitations: [] });
+    await w.t.run((ctx) => ctx.db.patch(leeMembership, { status: "active" }));
+    expect(await outcome(as(w, "pat").mutation(api.employer.company.acceptInvitation, { invitationId: first.invitationId }))).toBe("ok");
+  });
+
+  it("refuses a hiring-manager invitation whose jobs have all closed, so nobody joins with no job", async () => {
+    const w = await buildCompanyWorld();
+    const { id, job } = await verifiedCompany(w);
+    const second = await w.t.run((ctx) => ctx.db.insert("jobs", { companyId: id, status: "published" }));
+    const { invitationId } = await invite(w, id, { email: "lee@northwind.example", role: "hiring_manager", jobIds: [job, second] });
+    await w.t.run((ctx) => ctx.db.patch(job, { status: "closed" }));
+    await w.t.run((ctx) => ctx.db.patch(second, { status: "closed" }));
+    expect(await outcome(as(w, "lee").mutation(api.employer.company.acceptInvitation, { invitationId }))).toBe("job_required");
+    expect(await memberships(w)).toBe(1);
+    expect((await w.t.run((ctx) => ctx.db.get(invitationId)))!.status).toBe("pending");
+    await w.t.run((ctx) => ctx.db.patch(second, { status: "published" }));
+    await as(w, "lee").mutation(api.employer.company.acceptInvitation, { invitationId });
+    expect(await w.t.run((ctx) => ctx.db.query("jobAccess").collect())).toEqual([expect.objectContaining({ jobId: second, status: "active" })]);
   });
 });
 

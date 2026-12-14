@@ -41,6 +41,22 @@ export const STAGE_LEAD: Record<CompanyStage, string> = {
 
 export const ROLE_LABEL: Record<string, string> = { admin: 'Admin', recruiter: 'Recruiter', hiring_manager: 'Hiring manager', viewer: 'Viewer' };
 
+export type ProfileValues = { name: string; domain: string; website: string; industry: string; size: string; city: string; state: string };
+
+/**
+ * The profile form's starting values: exactly what the company gave. A missing industry, size or state stays empty,
+ * so the form shows its "Select…" choice and requires one; the page never invents a value.
+ */
+export function profileFromCompany(company: { name: string; domain: string | null; website: string | null; industry: string | null; size: string | null; city: string | null; state: string | null }): ProfileValues {
+  return { name: company.name, domain: company.domain ?? '', website: company.website ?? '', industry: company.industry ?? '', size: company.size ?? '', city: company.city ?? '', state: company.state ?? '' };
+}
+
+/** An approved or suspended company keeps its name (the server refuses a rename with `name_locked`). */
+export const nameLocked = (status: string) => status === 'approved' || status === 'suspended';
+
+/** Who wrote a review-history entry, as the company sees it. */
+export const NOTE_FROM: Record<string, string> = { operator: 'Reviewer', company: 'Company', system: 'Truthboard' };
+
 export const METHOD_LABEL: Record<string, string> = { dns_txt: 'DNS TXT', well_known: 'Well-known file' };
 
 /** Jobs have no titles until J2, so they are named by a short id. */
@@ -58,7 +74,8 @@ const MESSAGES: Record<string, string> = {
   invalid_website: 'Enter a website beginning with https://.',
   invalid_details: 'Complete the industry, size, city and state fields.',
   email_domain_mismatch: 'Use the domain in your work email.',
-  domain_taken: 'A company with this domain is already set up. Ask one of its Admins for an invitation.',
+  domain_taken: 'Another company already verified this domain. Ask one of its Admins for an invitation.',
+  name_locked: 'An approved company’s name is locked. Contact support to rename it.',
   domain_locked: 'A verified domain can’t be changed here.',
   domain_unverified: 'Verify your domain first.',
   already_verified: 'This domain is already verified.',
@@ -72,6 +89,7 @@ const MESSAGES: Record<string, string> = {
   email_wrong_domain: 'Use a work email at your company’s domain.',
   invalid_role: 'Choose a role.',
   job_required: 'Choose at least one job for a hiring manager.',
+  invitation_jobs_closed: 'The jobs on this invitation have closed. Ask an Admin to invite you again.',
   job_not_found: 'One of those jobs is no longer available. Refresh the page.',
   already_member: 'That person is already on the team.',
   already_invited: 'That person already has a pending invitation.',

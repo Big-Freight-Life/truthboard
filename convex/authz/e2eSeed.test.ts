@@ -144,10 +144,18 @@ describe("e2e seed: J1 company fixtures", () => {
     vi.stubEnv("CONVEX_CLOUD_URL", "http://127.0.0.1:3210");
   });
   afterEach(() => vi.unstubAllEnvs());
-  const seedCompany = (t: ReturnType<typeof convexTest>, scenario: "newcomer" | "admin" | "needs-info" | "invitee" | "unverified", subject = "e2e-admin") =>
+  const seedCompany = (t: ReturnType<typeof convexTest>, scenario: "newcomer" | "admin" | "needs-info" | "invitee" | "unverified" | "approved", subject = "e2e-admin") =>
     t.mutation(internal.authz.e2eSeed.seedCompany, { subject, email: `sam@larkspur.example`, domain: "larkspur.example", scenario });
   const homeOf = (t: ReturnType<typeof convexTest>, subject = "e2e-admin") =>
     t.withIdentity({ subject, issuer: STAND_IN_ISSUER, email: "sam@larkspur.example", emailVerified: true }).query(api.employer.company.home, {});
+
+  it("seeds an approved, submitted company with no industry, size or state (as a company from before those fields)", async () => {
+    const t = convexTest(schema, modules);
+    await seedCompany(t, "approved");
+    const admin = await homeOf(t);
+    if (admin.state !== "admin") throw new Error("expected admin");
+    expect(admin.company).toMatchObject({ status: "approved", verified: true, industry: null, size: null, state: null, submittedAt: expect.any(Number) });
+  });
 
   it("seeds an Admin the company page reads like any other, and a newcomer again on the next run", async () => {
     const t = convexTest(schema, modules);

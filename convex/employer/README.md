@@ -10,4 +10,5 @@ company an Admin acts on, which `authorize` checks against their membership.
 - `domainCheck.ts` (Node action): "Check now". It begins the check inside authz, looks for the token through
   `packages/egress` only (DNS TXT at `_truthboard.<domain>`, then the well-known file over HTTPS), and records a success
   through the internal step that re-checks the domain and token. A click alone never verifies a domain.
-- `domainCheckLogic.ts`: the pure order of those two checks, with injected lookups for tests.
+- `domainCheckLogic.ts`: the pure order of those two checks, with injected lookups for tests. `WELL_KNOWN_FETCH` pins how
+  the file is fetched: no redirects (a redirect could send the check to a host the claimant controls), at most 4 KB, 5 s.
