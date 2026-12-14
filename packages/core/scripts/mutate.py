@@ -481,8 +481,6 @@ M = [
     ("job", "|prefer\\w*|ideal\\w*|only|between|", "|prefer\\w*|ideal\\w*|between|"),
     ("job", "|maximum|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|twenties|", "|maximum|twenties|"),
     # J2 round 3: the age rule's parts
-    ("job", "  String.raw`age[sd]?(?:\\W+\\w+){0,6}?\\W+${AGE_COMPARE}\\s+\\d+`,\n", ""),
-    ("job", "  String.raw`${AGE_COMPARE}\\s+\\d+(?:\\W+\\w+){0,6}?\\W+age[sd]?`,\n", ""),
     ("job", "  String.raw`(?:be|are|is)\\s+${AGE_COMPARE}\\s+${AGE_NUMBER}\\s*(?:years?|yrs)`,\n", ""),
     ("job", "  String.raw`${AGE_COMPARE}\\s+${AGE_NUMBER}\\b${COUNT_OR_MEASURE}`,\n", ""),
     ("job", "String.raw`${AGE_COMPARE}\\s+${AGE_NUMBER}\\b${COUNT_OR_MEASURE}`", "String.raw`${AGE_COMPARE}\\s+${AGE_NUMBER}\\b`"),

@@ -144,22 +144,19 @@ const DECADES = String.raw`(?:twenties|thirties|forties|fifties|sixties|seventie
 
 /**
  * The age rule. Longer forms come before the single words, so the whole preference is the match:
- * - "under/over N" within six words of an age word, either way, even across a full stop;
  * - a person being under or over N years ("must be under 30 years");
  * - under, over, below, above, younger than or older than a two-digit or spelled-out number that isn't a count or a
  *   measure ("applicants must be under 30", "over 50 need not apply"; not "over 40 hours", "under 50 lbs");
  * - N years old, N years of age, N yrs old, a 30-year-old;
  * - "in their twenties", "late thirties", "mid-forties", "their 20s";
  * - then the age words. A bare "age", "ages" or "aged" may be part of an equal-opportunity statement (see
- *   `equalOpportunityAge`).
+ *   `equalOpportunityAge`, whose scan of the following sentence catches "regardless of age. Must be under 30").
  * "over 5 years' experience", "for over 10 years, we've built" and "over 3 years building tools" are not ages
  * (round 3 of the J2 review).
  */
 const AGE_RULE = new RegExp(
   String.raw`\b(` +
     [
-      String.raw`age[sd]?(?:\W+\w+){0,6}?\W+${AGE_COMPARE}\s+\d+`,
-      String.raw`${AGE_COMPARE}\s+\d+(?:\W+\w+){0,6}?\W+age[sd]?`,
       String.raw`(?:be|are|is)\s+${AGE_COMPARE}\s+${AGE_NUMBER}\s*(?:years?|yrs)`,
       String.raw`${AGE_COMPARE}\s+${AGE_NUMBER}\b${COUNT_OR_MEASURE}`,
       String.raw`\d+[\s-]*(?:years?|yrs)\.?[\s-]+(?:old|of age)`,
