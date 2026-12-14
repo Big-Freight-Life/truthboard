@@ -2,14 +2,44 @@ import { readdir } from 'node:fs/promises';
 import path from 'node:path';
 import ts from 'typescript';
 
+/** (Z2) The rev 9 tables, by the slice that adds them. Exported for the boundary test. */
+export const Z2_TABLES = Object.freeze([
+  'incidents', 'subprocessorNotices', // IN1
+  'policyVersions', 'policyAcceptances', 'gpcSignals', // RC1
+  'ratingStates', 'aiPause', // CP1
+  'questionSets', 'evaluationCases', 'judgmentConfig', // JM1
+  'assistants', 'assistantVersions', 'assistantDrafts', 'agentSources', 'agentLimits', 'trendSources', 'assistantRuns', // AG1
+  'notifications', 'notificationPrefs', 'companyMutes', 'companyEmail', 'companyBranding', // NT1
+  'candidateRequests', // RQ1
+  'dataRequests', 'companyDataQuestions', // DR1
+  'supportTickets', // SP1
+  'reports', 'excerptHolds', 'counterNotices', 'accountSuspensions', // RP1
+  'securityPolicies', 'securityLog', 'companyExports', 'companyClosures', // AC1
+  'humanRatings', // HR1
+  'ownRequirementReviews', 'requirementLibrary', // OR1
+  'writingStyles', // AG2 (company writing style)
+  'userPrefs', // WS1
+]);
+
 const PROTECTED = new Set([
   'companies', 'memberships', 'jobs', 'candidateSettings', 'blocks', 'revealGrants', 'eligibilityDecisions', 'auditLog', 'accessLog',
   // Z1 (rev 8): employer workflow tables. Some land with later slices; they are registered now so no slice can create
   // or read them outside convex/authz.
   'jobAccess', 'shares', 'comments', 'interviewRounds', 'interviewFeedback', 'jobRequests', 'companySettings', 'revealOks',
   'inviteLinks', 'inviteTallies', 'reportTimes', 'instanceSettings',
+  // Z2 (rev 9): every table the rev 9 slices add for protected data. They land with their slices; registering them
+  // now means each slice reads and writes them only through convex/authz and the operations Z2 adds.
+  ...Z2_TABLES,
 ]);
 const LOGS = new Set(['auditLog', 'accessLog']);
+// (Z2) Rev 9 operator operations: named only in the contract, authorize and the guards, or as the `op` of an
+// `operatorRead(ctx, { op: ... }, read)` call, whose reader must return branded operator payloads.
+export const REV9_OPERATOR_OPS = Object.freeze(['instance.settings', 'operator.aiConfig', 'operator.support', 'operator.reports', 'operator.dataRequests', 'operator.policies']);
+const OPERATOR_OP_HOMES = new Set(['convex/authz/contract.ts', 'convex/authz/index.ts', 'convex/authz/guards.ts']);
+// (Z2) The operator payload types and the test-only picker: named only where they are defined, so no reader can cast a
+// row to a payload or build one from its own tables. operatorRead also refuses such a payload at runtime.
+export const OPERATOR_PAYLOAD_NAMES = Object.freeze(['OperatorPayload', 'OperatorResult', 'pickOperatorFields']);
+const OPERATOR_PAYLOAD_HOMES = new Set(['convex/authz/contract.ts', 'convex/authz/guards.ts']);
 // Tables owned by the candidate domain (convex/candidate): reachable only from there and from convex/authz.
 const CANDIDATE_OWNED = new Set(['sources', 'excerpts', 'receipts']);
 // Tables owned by the identity adapter (convex/identity, ID1): reachable only from there and from convex/authz.
@@ -111,6 +141,12 @@ export function findViolations(sources) {
         if (!inAuthz && !inIdentity && IDENTITY_OWNED.has(node.text)) report('identity-owned table named outside convex/identity and convex/authz');
         if (!inAuthz && PROTECTED.has(node.text)) report('protected table named outside convex/authz');
         if (!isLogs && LOGS.has(node.text)) report('log table named outside convex/authz/logs.ts');
+        if (REV9_OPERATOR_OPS.includes(node.text) && !OPERATOR_OP_HOMES.has(normalized) && !isOperatorReadOp(node)) {
+          report('rev 9 operator operation named outside operatorRead');
+        }
+      }
+      if (ts.isIdentifier(node) && OPERATOR_PAYLOAD_NAMES.includes(node.text) && !OPERATOR_PAYLOAD_HOMES.has(normalized)) {
+        report('operator payload type or picker named outside the contract and the guards');
       }
       // File storage: only the candidate domain and authz may touch it, and nobody may mint a URL for a stored file until
       // the authorized serving path (grant plus per-file approval, isolated origin) exists. Both rules cover aliasing.
@@ -146,6 +182,17 @@ export function findViolations(sources) {
     visit(source);
   }
   return violations;
+}
+
+/** `operatorRead(ctx, { op: "<literal>", ... }, read)`: the literal is the `op` of the call's second argument. */
+function isOperatorReadOp(literal) {
+  const property = literal.parent;
+  if (!property || !ts.isPropertyAssignment(property) || property.initializer !== literal) return false;
+  const name = ts.isIdentifier(property.name) || ts.isStringLiteral(property.name) ? property.name.text : null;
+  const object = property.parent;
+  const call = object?.parent;
+  return name === 'op' && ts.isObjectLiteralExpression(object) && call !== undefined && ts.isCallExpression(call) &&
+    ts.isIdentifier(call.expression) && call.expression.text === 'operatorRead' && call.arguments[1] === object;
 }
 
 /** `<x>.db.get(id)` and the other by-id calls, allowed in the candidate domain (ids can only name owned tables, see v.id). */

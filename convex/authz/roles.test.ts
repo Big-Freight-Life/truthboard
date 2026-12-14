@@ -53,7 +53,7 @@ describe("employer.sharedCandidate", () => {
     expect(decision.allowed).toBe(true);
     if (decision.allowed) {
       expect(decision.capability).toMatchObject({ op: "employer.sharedCandidate", via: "share", companyId: w.ids.company, jobId: w.ids.job, candidateId: w.ids.candidate });
-      expect(decision.capability.actor.userId).toBe(w.ids.manager);
+      expect(decision.capability.actor?.userId).toBe(w.ids.manager);
     }
   });
   it("refuses without a share, with an ended share, or with a share for someone or something else", async () => {
@@ -545,7 +545,7 @@ describe("a capability records exactly what was authorized", () => {
       expect(jr.capability).not.toHaveProperty("hiringManagerId");
       expect(jr.capability).not.toHaveProperty("approved");
       expect(jr.capability).not.toHaveProperty("via");
-      expect(jr.capability.actor.userId).toBe(w.ids.manager);
+      expect(jr.capability.actor?.userId).toBe(w.ids.manager);
     }
     const seen = await ask(w, "manager", { ...shared(w), ...forged, candidateId: w.ids.candidate } as AuthzRequest);
     expect(seen.allowed && seen.capability.via).toBe("share");

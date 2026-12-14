@@ -17,6 +17,10 @@
  *     are assigned to and only ever gets the masked view of candidates an Admin or Recruiter shared with them: no
  *     operation returns identity to a hiring manager, whoever revealed the person. `viewer` (the dropped Reviewer
  *     role) is kept only so existing rows still parse; it is refused by every employer operation.
+ *  8. (Z2, rev 9) Operator operations carry no candidate scope: their payloads are status, ages and counts, never
+ *     evidence, excerpt text, identity or a candidate's own words (`operatorFields` in `convex/authz/guards.ts`
+ *     enforces it). `self.*` operations reach only the caller's own rows (the capability carries the caller's user
+ *     id, never one from the request). `public.*` operations are read-only and carry no actor at all.
  */
 import type { Id } from "../_generated/dataModel";
 
@@ -99,7 +103,52 @@ export type AuthzRequest =
   /** The company review queue: company metadata only. Audited like every operator read. */
   | { op: "operator.companyQueue" }
   /** Review outcome, quota, suspension and reinstatement of one company. Always audited in the same transaction. */
-  | { op: "operator.manageCompany"; companyId: Id<"companies"> };
+  | { op: "operator.manageCompany"; companyId: Id<"companies"> }
+  // ----- Z2 (rev 9). Every operation below is operator-only, a company's own, the caller's own, or public. -----
+  /** (Z2) Instance settings: company mode, instance name, maintenance, incidents, subprocessor notices (IN1, WS1). */
+  | { op: "instance.settings" }
+  /** (Z2) AI configuration: the three assistants (AG1) or the judgment model and its question sets (JM1). */
+  | { op: "operator.aiConfig"; area: "agent" | "judgment" }
+  /** (Z2) The support inbox (SP1). Operator only. */
+  | { op: "operator.support" }
+  /** (Z2) Reports and takedown actions (RP1). Operator only; no excerpt text (see the README's open question). */
+  | { op: "operator.reports" }
+  /**
+   * (Z2) Data requests (DR1) and oversight of candidate requests routed to employers (RQ1): type, status, age, due
+   * date, assignee. Never the evidence or the candidate's words.
+   */
+  | { op: "operator.dataRequests" }
+  /** (Z2) Publishing policy versions (RC1). Operator only. */
+  | { op: "operator.policies" }
+  /**
+   * (Z2) A candidate's request about a job routed to the employer (RQ1): the job's Admins and Recruiters, with every
+   * masked-read check, so masked evidence only and never identity.
+   */
+  | { op: "employer.candidateRequest"; jobId: Id<"jobs">; candidateId: Id<"users"> }
+  /**
+   * (Z2) Human ratings of one candidate for one job (HR1): whoever may see the candidate (Admins and Recruiters by
+   * review, hiring managers by share). `give` adds, edits or removes only the caller's own rating (the writer checks
+   * the rater); `read` shows teammates' ratings (the reader hides them until the caller has rated).
+   */
+  | { op: "employer.humanRating"; jobId: Id<"jobs">; candidateId: Id<"users">; access: "give" | "read" }
+  /** (Z2) Questions the operator asked the company about a data request, and the company's answers (DR1): Admins. */
+  | { op: "employer.companyDataRequests"; companyId: Id<"companies"> }
+  /** (Z2) The company's writing style for the job description assistant (AG1): Admins. */
+  | { op: "employer.writingStyle"; companyId: Id<"companies"> }
+  /** (Z2) Logo and accent colour for the invite page and emails (NT1): Admins. */
+  | { op: "employer.branding"; companyId: Id<"companies"> }
+  /** (Z2) Sender name and reply-to (NT1): Admins. */
+  | { op: "employer.email"; companyId: Id<"companies"> }
+  /** (Z2) The caller's own notifications and notification preferences (NT1). Any signed-in person with a role. */
+  | { op: "self.notifications" }
+  /** (Z2) The caller's own policy acceptances and re-consent (RC1). Any signed-in person with a role. */
+  | { op: "self.policyAcceptance" }
+  /** (Z2) The caller's own account page: sessions, security log, preferences (AC1). Any signed-in person with a role. */
+  | { op: "self.account" }
+  /** (Z2) The public status page: open incidents (IN1). Read-only, anyone, signed in or not. */
+  | { op: "public.status" }
+  /** (Z2) Published policy versions (RC1). Read-only, anyone, signed in or not. */
+  | { op: "public.policyVersions" };
 
 export type Operation = AuthzRequest["op"];
 
@@ -128,11 +177,123 @@ export const DENY_REASONS = [
   "round_not_found",
   "not_assigned_to_round",
   "not_named_approver",
+  // Z2
+  "invalid_request",
 ] as const;
 export type DenyReason = (typeof DENY_REASONS)[number];
 
-/** The fields of a request other than `op`, per operation. A capability echoes them all (see `Capability`). */
-type AskedFor<Op extends Operation> = Op extends Operation ? Readonly<Omit<RequestFor<Op>, "op">> : never;
+/** (Z2) The rev 9 operator operations. Their payloads go through `operatorFields` (`convex/authz/guards.ts`). */
+export type OperatorOperation = "instance.settings" | "operator.aiConfig" | "operator.support" | "operator.reports" | "operator.dataRequests" | "operator.policies";
+/** (Z2) Operations on the caller's own rows. */
+export type SelfOperation = Extract<Operation, `self.${string}`>;
+
+/**
+ * (Z2) What each field an operator payload may carry holds. `id`: a database id shape, 16 to 40 letters and digits.
+ * That refuses any text with a space or punctuation, so no sentence fits, but a single name-like token of that length
+ * still would: the shape is a backstop, not proof the value is an id. `number`: a date, age or count. `enum`: only a value on its operation's list in
+ * `OPERATOR_ENUMS`, never free text. Strings are allowed nowhere else.
+ */
+export const OPERATOR_FIELD_KINDS = Object.freeze({
+  _id: "id",
+  _creationTime: "number",
+  kind: "enum",
+  type: "enum",
+  topic: "enum",
+  status: "enum",
+  outcome: "enum",
+  routedTo: "enum",
+  createdAt: "number",
+  updatedAt: "number",
+  receivedAt: "number",
+  dueAt: "number",
+  extendedDueAt: "number",
+  ageDays: "number",
+  assigneeId: "id",
+  companyId: "id",
+} as const);
+export type OperatorField = keyof typeof OPERATOR_FIELD_KINDS;
+export type OperatorEnumField = { [F in OperatorField]: (typeof OPERATOR_FIELD_KINDS)[F] extends "enum" ? F : never }[OperatorField];
+
+/**
+ * (Z2) The only row fields an operator payload may carry, per operation: kind, status, dates, age, assignee and
+ * company. A slice that needs another field changes this list (and `OPERATOR_FIELD_KINDS`), which is security-owned
+ * and reviewed. A name in `OPERATOR_NEVER` can never be added (a test enforces it).
+ */
+const OPERATOR_BASE_FIELDS = Object.freeze(Object.keys(OPERATOR_FIELD_KINDS) as OperatorField[]);
+export const OPERATOR_FIELDS: Readonly<Record<OperatorOperation, readonly OperatorField[]>> = Object.freeze({
+  "instance.settings": OPERATOR_BASE_FIELDS,
+  "operator.aiConfig": OPERATOR_BASE_FIELDS,
+  "operator.support": OPERATOR_BASE_FIELDS,
+  "operator.reports": OPERATOR_BASE_FIELDS,
+  "operator.dataRequests": OPERATOR_BASE_FIELDS,
+  "operator.policies": OPERATOR_BASE_FIELDS,
+});
+
+const values = (...list: string[]) => Object.freeze(list);
+/**
+ * (Z2) The values each enum field may hold, per operation. A field with no list here holds no string at all for that
+ * operation. The slices that add these tables refine the lists through review (values from the rev 9 plan rows).
+ */
+export const OPERATOR_ENUMS: Readonly<Record<OperatorOperation, Readonly<Partial<Record<OperatorEnumField, readonly string[]>>>>> = Object.freeze({
+  // IN1, WS1
+  "instance.settings": Object.freeze({ kind: values("incident", "subprocessor_notice", "maintenance"), status: values("open", "monitoring", "resolved", "scheduled", "sent") }),
+  // AG1, JM1
+  "operator.aiConfig": Object.freeze({ kind: values("job_description", "criteria", "evidence_gathering", "judgment"), status: values("draft", "live", "archived") }),
+  // SP1 (the private-information topic goes to Reports instead)
+  "operator.support": Object.freeze({ topic: values("account", "company", "candidate", "employer", "accessibility", "other"), status: values("open", "assigned", "resolved") }),
+  // RP1
+  "operator.reports": Object.freeze({
+    kind: values("takedown", "accessibility", "private_information"),
+    status: values("open", "in_review", "actioned", "closed"),
+    outcome: values("excerpt_hidden", "excerpt_restored", "candidate_notified", "account_suspended", "suspension_lifted", "forwarded_to_company", "no_action"),
+  }),
+  // DR1, and RQ1's employer-routed requests
+  "operator.dataRequests": Object.freeze({
+    type: values("access", "delete", "correct", "human_review", "accommodation", "without_ai_ratings"),
+    status: values("received", "verifying", "in_progress", "with_employer", "done", "refused"),
+    outcome: values("reviewed_no_change", "corrected"),
+    routedTo: values("employer", "operator"),
+  }),
+  // RC1
+  "operator.policies": Object.freeze({ kind: values("privacy_notice", "candidate_terms", "employer_terms"), status: values("draft", "published") }),
+});
+
+declare const operatorPayloadBrand: unique symbol;
+/**
+ * (Z2) An operator payload: made only by `operatorFields`, so a row read from a table never type-checks as one.
+ * `operatorRead` (`convex/authz/guards.ts`) takes a reader that must return these. The brand is a type only, so a cast
+ * or a spread could fake it: `operatorRead` therefore also checks at runtime that every payload it returns is one
+ * `operatorFields` made (and froze), and the import boundary refuses this name outside the contract and the guards.
+ */
+export type OperatorPayload<T> = Readonly<T> & { readonly [operatorPayloadBrand]: true };
+/** What an operator reader returns: one payload, a list of them, or nothing (a writer). */
+export type OperatorResult<T> = OperatorPayload<T> | readonly OperatorPayload<T>[] | null;
+
+/** (Z2) Candidate evidence, excerpt text, identity and a candidate's own words: never in an operator payload. */
+export const OPERATOR_NEVER = Object.freeze([
+  "evidence", "excerpt", "excerpts", "excerptText", "quote", "receipt", "receipts",
+  "identity", "candidateId", "candidateName", "candidateEmail", "candidatePhone", "linkedinUrl", "sourceUrl", "sourceUrls",
+  "requestText", "requestWording", "wording", "words",
+] as const);
+
+/**
+ * (Z2) Every request field with a fixed set of values, and those values. `authorize` refuses any other value with
+ * `invalid_request` before anything else, so an unknown `access` or `area` never reaches a capability.
+ */
+export const REQUEST_ENUMS = Object.freeze({
+  "employer.interviewFeedback": Object.freeze({ access: Object.freeze(["give", "read"] as const) }),
+  "employer.jobRequest": Object.freeze({ access: Object.freeze(["write", "read", "decide"] as const) }),
+  "employer.jobs": Object.freeze({ access: Object.freeze(["draft", "publish"] as const) }),
+  "employer.inviteTallies": Object.freeze({ view: Object.freeze(["job", "ownReferral"] as const) }),
+  "employer.humanRating": Object.freeze({ access: Object.freeze(["give", "read"] as const) }),
+  "operator.aiConfig": Object.freeze({ area: Object.freeze(["agent", "judgment"] as const) }),
+}) satisfies { readonly [Op in Operation]?: { readonly [F in Exclude<keyof RequestFor<Op>, "op">]?: readonly RequestFor<Op>[F][] } };
+
+/** (Z2) Operations anyone may ask, signed in or not. Read-only; their capability carries no actor. */
+export type PublicOperation = Extract<Operation, `public.${string}`>;
+
+/** The fields of a request other than `op`. A capability echoes them all (see `Capability`). */
+type AskedOf<R extends AuthzRequest> = R extends AuthzRequest ? Readonly<Omit<R, "op">> : never;
 
 /**
  * Proof that `authorize` allowed exactly this operation for exactly this scope. Unforgeable by type. It echoes every
@@ -140,10 +301,19 @@ type AskedFor<Op extends Operation> = Op extends Operation ? Readonly<Omit<Reque
  * example, a hiring manager's `read` of job requests from an Admin's `decide`, and must act only within it. Fields
  * derived on the server (`companyId` from the job, `companyRole`, `via`) are set by `authorize`, never by the request.
  */
-export type Capability<Op extends Operation = Operation> = AskedFor<Op> & {
+/**
+ * (Z2) The capability is typed by the request that was authorized: asking with `access: "publish"` returns a
+ * capability whose `access` is `"publish"`, so a writer that takes a `JobPublishCapability` does not type-check with a
+ * draft capability. `R` defaults to every request of the operation (any access).
+ */
+export type Capability<Op extends Operation = Operation, R extends AuthzRequest = RequestFor<Op>> = AskedOf<R> & {
   readonly [capabilityBrand]: true;
   readonly op: Op;
-  readonly actor: Actor;
+  /**
+   * The verified caller. `null` only for `public.*` operations, which never depend on who asks; a capability that may
+   * be for a public operation says so in its type.
+   */
+  readonly actor: [Op] extends [PublicOperation] ? null : [Op] extends [Exclude<Operation, PublicOperation>] ? Actor : Actor | null;
   /** Present for employer operations: the actor's active membership's company. */
   readonly companyId?: Id<"companies">;
   readonly jobId?: Id<"jobs">;
@@ -153,17 +323,31 @@ export type Capability<Op extends Operation = Operation> = AskedFor<Op> & {
   /** (Z1) How the caller may see the candidate: `review` (Admin or Recruiter) or `share` (hiring manager, masked). */
   readonly via?: "review" | "share";
   readonly roundId?: Id<"interviewRounds">;
+  /** (Z2) For `self.*` operations: the caller's own user id, the only rows the capability reaches. */
+  readonly userId?: Id<"users">;
 };
 
-export type Decision<Op extends Operation = Operation> =
-  | { allowed: true; capability: Capability<Op> }
+/** (Z2) A capability narrowed to one value of its request fields, e.g. `{ access: "publish" }`. */
+export type CapabilityWith<Op extends Operation, Fields extends Partial<Omit<RequestFor<Op>, "op">>> = Capability<Op, RequestFor<Op> & Fields>;
+
+/** (Z2) What writers take, so a capability for a weaker access does not type-check where a stronger one is needed. */
+export type JobDraftCapability = CapabilityWith<"employer.jobs", { access: "draft" }>;
+export type JobPublishCapability = CapabilityWith<"employer.jobs", { access: "publish" }>;
+export type JobRequestWriteCapability = CapabilityWith<"employer.jobRequest", { access: "write" }>;
+export type JobRequestReadCapability = CapabilityWith<"employer.jobRequest", { access: "read" }>;
+export type JobRequestDecideCapability = CapabilityWith<"employer.jobRequest", { access: "decide" }>;
+export type FeedbackGiveCapability = CapabilityWith<"employer.interviewFeedback", { access: "give" }>;
+export type HumanRatingGiveCapability = CapabilityWith<"employer.humanRating", { access: "give" }>;
+
+export type Decision<Op extends Operation = Operation, R extends AuthzRequest = RequestFor<Op>> =
+  | { allowed: true; capability: Capability<Op, R> }
   | { allowed: false; reason: DenyReason };
 
 /** Narrow a request type by its operation name. */
 export type RequestFor<Op extends Operation> = Extract<AuthzRequest, { op: Op }>;
 
 /** The function S3 implements in `convex/authz/index.ts`. */
-export type Authorize = <R extends AuthzRequest>(ctx: import("../_generated/server").QueryCtx, request: R) => Promise<Decision<R["op"]>>;
+export type Authorize = <R extends AuthzRequest>(ctx: import("../_generated/server").QueryCtx, request: R) => Promise<Decision<R["op"], R>>;
 
 /** The only error a client ever sees for a denial. */
 export const FORBIDDEN = "forbidden" as const;

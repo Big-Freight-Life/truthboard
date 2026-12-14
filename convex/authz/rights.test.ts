@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Id } from "../_generated/dataModel";
-import type { AuthzRequest, MembershipRole } from "./contract";
-import { authorize } from "./index";
+import type { AuthzRequest, MembershipRole, Operation } from "./contract";
+import { authorize, OPERATIONS } from "./index";
 import { RIGHT_NAMES, rightsFor, type Right, type RightName } from "./rights";
 import { assignRound, buildRolesWorld, grant, share, who, type RolesWorld } from "./world.test-helper";
 
@@ -14,7 +14,13 @@ const holder: Record<MembershipRole, { name: string; id: (w: RolesWorld) => Id<"
   viewer: { name: "viewer", id: (w) => w.ids.viewer },
 };
 
-const ask = (w: RolesWorld, name: string, request: AuthzRequest) => w.t.withIdentity(who(name)).run((ctx) => authorize(ctx, request));
+// (Z2) Every operation any probe asks about. The last test fails if an operation authorize knows was never probed, so
+// a new operation cannot be added without saying here which roles may use it.
+const probed = new Set<Operation>();
+const ask = (w: RolesWorld, name: string, request: AuthzRequest) => {
+  probed.add(request.op);
+  return w.t.withIdentity(who(name)).run((ctx) => authorize(ctx, request));
+};
 const allowed = async (w: RolesWorld, name: string, request: AuthzRequest) => (await ask(w, name, request)).allowed;
 const plain = async (w: RolesWorld, name: string, request: AuthzRequest): Promise<Right> => ((await allowed(w, name, request)) ? "yes" : "no");
 
@@ -23,6 +29,21 @@ async function gated(w: RolesWorld, name: string, request: AuthzRequest, gate: R
   if (await allowed(w, name, request)) return "yes";
   await unlock();
   return (await allowed(w, name, request)) ? gate : "no";
+}
+
+/** `gated` over several requests at once: each must be allowed or denied together, before and after `unlock`. */
+async function gatedAll(w: RolesWorld, name: string, requests: AuthzRequest[], gate: Right, unlock: () => Promise<unknown>): Promise<Right | "inconsistent"> {
+  const all = async () => {
+    const results: boolean[] = [];
+    for (const request of requests) results.push(await allowed(w, name, request));
+    return results.every(Boolean) ? true : results.some(Boolean) ? null : false;
+  };
+  const before = await all();
+  if (before === null) return "inconsistent";
+  if (before) return "yes";
+  await unlock();
+  const after = await all();
+  return after === null ? "inconsistent" : after ? gate : "no";
 }
 
 /** Every probe behind one right must agree, or the right does not state the real rule. */
@@ -91,6 +112,21 @@ async function observe(role: MembershipRole, right: RightName): Promise<Right | 
       return gated(w, name, { op: "employer.inviteTallies", jobId: job, view: "ownReferral" }, "assignedJob", () => setAccess(w, me, "active"));
     case "manageSettings":
       return plain(w, name, { op: "employer.companySettings", companyId: company });
+    // Z2
+    case "handleCandidateRequests":
+      return plain(w, name, { op: "employer.candidateRequest", jobId: job, candidateId: candidate });
+    case "rateCandidates": {
+      const rating = (access: "give" | "read") => ({ op: "employer.humanRating", jobId: job, candidateId: candidate, access }) as const;
+      return gatedAll(w, name, [rating("give"), rating("read")], "shared", () => share(w, { manager: me }));
+    }
+    case "answerDataRequests":
+      return plain(w, name, { op: "employer.companyDataRequests", companyId: company });
+    case "manageWritingStyle":
+      return plain(w, name, { op: "employer.writingStyle", companyId: company });
+    case "manageBranding":
+      return plain(w, name, { op: "employer.branding", companyId: company });
+    case "manageEmail":
+      return plain(w, name, { op: "employer.email", companyId: company });
   }
 }
 
@@ -102,6 +138,37 @@ describe("roles matrix", () => {
       expect(observed).toEqual(rightsFor(role));
     });
   }
+
+  // (Z2) Operations that are not company rights: operator and candidate operations refuse every company role; the
+  // caller's own rows and public pages are open to all of them.
+  for (const role of Object.keys(holder) as MembershipRole[]) {
+    it(`${role}: operator, candidate, self and public operations`, async () => {
+      const w = await buildRolesWorld();
+      const { name } = holder[role];
+      const { company } = w.ids;
+      const refused: AuthzRequest[] = [
+        { op: "candidate.self" },
+        { op: "operator.companyMetadata", companyId: company },
+        { op: "operator.companyQueue" },
+        { op: "operator.manageCompany", companyId: company },
+        { op: "instance.settings" },
+        { op: "operator.aiConfig", area: "agent" },
+        { op: "operator.aiConfig", area: "judgment" },
+        { op: "operator.support" },
+        { op: "operator.reports" },
+        { op: "operator.dataRequests" },
+        { op: "operator.policies" },
+      ];
+      for (const request of refused) expect(await ask(w, name, request)).toEqual({ allowed: false, reason: "wrong_role" });
+      const open: AuthzRequest[] = [{ op: "self.notifications" }, { op: "self.policyAcceptance" }, { op: "self.account" }, { op: "public.status" }, { op: "public.policyVersions" }];
+      for (const request of open) expect(await allowed(w, name, request)).toBe(true);
+    });
+  }
+
+  it("(Z2) every operation authorize knows was probed above", () => {
+    expect(OPERATIONS.filter((op) => !probed.has(op))).toEqual([]);
+    expect(OPERATIONS.length).toBe(34);
+  });
 
   it("matches spec 6b", () => {
     expect(rightsFor("hiring_manager")).toMatchObject({ readEvidence: "shared", reveal: "no", share: "no", comment: "shared", writeJobRequests: "yes", readJobRequests: "own", approveJobRequests: "no", manageJobs: "no", seeJobResults: "no", seeResultsSummary: "no", manageSettings: "no" });

@@ -1,7 +1,7 @@
 import { ConvexError, v } from "convex/values";
 import type { Id } from "../_generated/dataModel";
 import { mutation, type MutationCtx } from "../_generated/server";
-import { FORBIDDEN, type AuthzRequest } from "./contract";
+import { FORBIDDEN, type RequestFor } from "./contract";
 import { authorize } from "./index";
 import { appendAudit } from "./logs";
 import { companyApprovalRoute, instanceMode } from "./instance";
@@ -17,7 +17,7 @@ export const REVEAL_QUOTA_BOUNDS = { min: 0, max: 50 } as const;
 
 const status = v.union(v.literal("unreviewed"), v.literal("approved"), v.literal("rejected"), v.literal("needs-info"), v.literal("suspended"));
 
-async function operatorOnly(ctx: MutationCtx, request: AuthzRequest) {
+async function operatorOnly(ctx: MutationCtx, request: RequestFor<"operator.companyQueue" | "operator.companyMetadata" | "operator.manageCompany">) {
   const decision = await authorize(ctx, request);
   if (!decision.allowed) throw new ConvexError(FORBIDDEN);
   return decision.capability.actor;
