@@ -29,6 +29,8 @@ export const PROTECTED = new Set([
   'inviteLinks', 'inviteTallies', 'reportTimes', 'instanceSettings',
   // SC1: the migration record. Only convex/authz/migrations.ts writes it.
   'migrations',
+  // RL1: rate-limit buckets (hashed keys). Only convex/authz/rateLimit.ts reads and writes them.
+  'rateBuckets',
   // Z2 (rev 9): every table the rev 9 slices add for protected data. They land with their slices; registering them
   // now means each slice reads and writes them only through convex/authz and the operations Z2 adds.
   ...Z2_TABLES,
@@ -331,8 +333,10 @@ export function findUnindexedQueries(sources) {
 
 /**
  * (SC1 follow-up) A read of a protected table (or of a table whose name is not a literal) must also be bounded: an index
- * range (`.withIndex(name, (q) => ...)`), a search, or a limit (`.take`, `.first`, `.unique`, `.paginate`). An intended
- * full read carries `// full-read: <reason>` on the line of its `.query(` call; `listFullReads` lists them for review.
+ * range (`.withIndex(name, (q) => ...)` whose callback calls `.eq`, `.gt`, `.gte`, `.lt` or `.lte`), a search, or a limit
+ * (`.take(n)` with a number literal of at most 1000, `.first`, `.unique`, `.paginate`). An intended full read carries a
+ * `// full-read: <reason>` comment (a real comment, found from the parser's comment ranges, not text inside a string)
+ * on the line of its `.query(` call; `listFullReads` lists them for review.
  */
 export function findUnboundedReads(sources) {
   return queryCalls(sources)
@@ -347,8 +351,64 @@ export function listFullReads(sources) {
     .map(({ file, line, table, fullRead }) => ({ file, line, table, reason: fullRead }));
 }
 
-const LIMITS = new Set(['take', 'first', 'unique', 'paginate']);
-const FULL_READ = /\/\/\s*full-read:\s*(\S.*?)\s*$/;
+const LIMITS = new Set(['first', 'unique', 'paginate']);
+const RANGE_METHODS = new Set(['eq', 'gt', 'gte', 'lt', 'lte']);
+export const MAX_TAKE = 1000;
+const FULL_READ = /^\/\/\s*full-read:\s*(\S.*?)\s*$/;
+
+/**
+ * `.withIndex(name, callback)` where the callback (an inline function) calls a range method on a chain that starts from
+ * its own first parameter: `(q) => q.eq("a", 1).gt("b", 2)`. A range method on anything else does not count.
+ */
+function isIndexRange(args) {
+  const callback = args[1];
+  if (!callback || !(ts.isArrowFunction(callback) || ts.isFunctionExpression(callback))) return false;
+  const param = callback.parameters[0]?.name;
+  if (!param || !ts.isIdentifier(param)) return false;
+  let found = false;
+  const visit = (node) => {
+    if (found) return;
+    if (ts.isCallExpression(node) && RANGE_METHODS.has(calledMethod(node)) && chainRoot(node)?.text === param.text) found = true;
+    else ts.forEachChild(node, visit);
+  };
+  visit(callback.body);
+  return found;
+}
+
+/** The identifier a call chain starts from: `q` in `q.eq("a", 1).gt("b", 2)`; undefined for anything else. */
+function chainRoot(node) {
+  let current = node;
+  for (;;) {
+    if (ts.isCallExpression(current) || ts.isParenthesizedExpression(current) || ts.isNonNullExpression(current)) current = current.expression;
+    else if (ts.isPropertyAccessExpression(current) || ts.isElementAccessExpression(current)) current = current.expression;
+    else return ts.isIdentifier(current) ? current : undefined;
+  }
+}
+
+/** `.take(n)` with a number literal n of at most MAX_TAKE. */
+function isSmallTake(args) {
+  const count = args[0];
+  return count !== undefined && ts.isNumericLiteral(count) && Number(count.text) <= MAX_TAKE;
+}
+
+/** Every `//` comment in the file, by line (0-based), from the parser's comment ranges: text in strings is not one. */
+function lineComments(source) {
+  const text = source.getFullText();
+  const byLine = new Map();
+  const add = (ranges) => {
+    for (const range of ranges ?? []) {
+      const { line } = source.getLineAndCharacterOfPosition(range.pos);
+      byLine.set(line, [...(byLine.get(line) ?? []), text.slice(range.pos, range.end)]);
+    }
+  };
+  const visit = (node) => {
+    add(ts.getLeadingCommentRanges(text, node.getFullStart()));
+    add(ts.getTrailingCommentRanges(text, node.getEnd()));
+    for (const child of node.getChildren(source)) visit(child);
+  };
+  visit(source);
+  return byLine;
+}
 
 function queryCalls(sources) {
   const calls = [];
@@ -357,18 +417,19 @@ function queryCalls(sources) {
     const source = parse(normalized, text);
     if (exempt(normalized, source)) continue;
     const aliases = dbAliases(source);
-    const lines = text.split('\n');
+    const comments = lineComments(source);
     const visit = (node) => {
       if (isDbQueryCall(node, aliases)) {
         const chain = chainAfter(node);
         const first = chain[0];
         const indexed = first !== undefined && (first.method === 'withIndex' || first.method === 'withSearchIndex');
         const bounded = chain.some((link) =>
-          (link.method === 'withIndex' && link.args >= 2) || link.method === 'withSearchIndex' || LIMITS.has(link.method));
+          (link.method === 'withIndex' && isIndexRange(link.args)) || link.method === 'withSearchIndex' ||
+          (link.method === 'take' && isSmallTake(link.args)) || LIMITS.has(link.method));
         const argument = tableArgument(node);
         const table = argument !== undefined && isLiteral(argument) ? argument.text : null;
         const { line } = source.getLineAndCharacterOfPosition(node.getStart(source));
-        const marker = FULL_READ.exec(lines[line] ?? '');
+        const marker = (comments.get(line) ?? []).map((comment) => FULL_READ.exec(comment)).find(Boolean);
         calls.push({ file: normalized, line: line + 1, table, indexed, bounded, protectedTable: table === null || PROTECTED.has(table), fullRead: marker ? marker[1] : null });
       }
       ts.forEachChild(node, visit);
@@ -387,7 +448,7 @@ function chainAfter(call) {
     if (!access || !ts.isPropertyAccessExpression(access) || access.expression !== current) break;
     const next = access.parent;
     if (!ts.isCallExpression(next) || next.expression !== access) break;
-    chain.push({ method: access.name.text, args: next.arguments.length });
+    chain.push({ method: access.name.text, args: next.arguments });
     current = next;
   }
   return chain;
@@ -410,9 +471,10 @@ function isDbExpression(node, aliases) {
 }
 
 /**
- * Names that hold the database handle in this file: `db`, and anything assigned (`const store = ctx.db`,
+ * Names that hold the database handle in this file: `db`, anything assigned (`const store = ctx.db`,
  * `store = ctx.db`) or destructured (`const { db: store } = ctx`, `({ db: store }) => ...`) from one, followed through
- * chains of aliases. Over-approximates on purpose: a name bound to the handle anywhere in the file counts everywhere.
+ * chains of aliases, and any parameter or variable typed as a database (`(store: DatabaseReader) => ...`).
+ * Over-approximates on purpose: a name bound to the handle anywhere in the file counts everywhere.
  */
 function dbAliases(source) {
   const aliases = new Set(['db']);
@@ -424,6 +486,7 @@ function dbAliases(source) {
     };
     const visit = (node) => {
       if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && isDbExpression(node.initializer, aliases)) add(node.name.text);
+      if ((ts.isParameter(node) || ts.isVariableDeclaration(node)) && ts.isIdentifier(node.name) && isDatabaseType(node.type)) add(node.name.text);
       if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken && ts.isIdentifier(node.left) && isDbExpression(node.right, aliases)) {
         add(node.left.text);
       }
@@ -437,6 +500,26 @@ function dbAliases(source) {
     visit(source);
   }
   return aliases;
+}
+
+const DATABASE_TYPES = new Set(['DatabaseReader', 'DatabaseWriter', 'GenericDatabaseReader', 'GenericDatabaseWriter']);
+
+/**
+ * A type naming the database: `DatabaseReader`, `DatabaseWriter`, their Generic forms, qualified or in a union, and an
+ * indexed access to `"db"` (`QueryCtx["db"]`). KNOWN GAP: a local alias (`type Reader = DatabaseReader`) is not followed;
+ * a test pins it.
+ */
+function isDatabaseType(type) {
+  if (!type) return false;
+  if (ts.isIndexedAccessTypeNode(type)) {
+    const index = type.indexType;
+    return ts.isLiteralTypeNode(index) && ts.isStringLiteral(index.literal) && index.literal.text === 'db';
+  }
+  if (ts.isUnionTypeNode(type) || ts.isIntersectionTypeNode(type)) return type.types.some(isDatabaseType);
+  if (ts.isParenthesizedTypeNode(type)) return isDatabaseType(type.type);
+  if (!ts.isTypeReferenceNode(type)) return false;
+  const name = ts.isQualifiedName(type.typeName) ? type.typeName.right.text : type.typeName.text;
+  return DATABASE_TYPES.has(name);
 }
 
 const calledMethod = (call) => {

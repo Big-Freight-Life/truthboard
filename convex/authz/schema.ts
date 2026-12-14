@@ -224,4 +224,14 @@ export const authzTables = {
     changed: v.number(),
     cursor: v.union(v.string(), v.null()),
   }).index("by_migration_mode", ["migrationId", "dryRun"]),
+
+  // (RL1) One token bucket per use and subject. `key` is a SHA-256 hash of the use and the subject, so no email, token
+  // or user id is stored. Read and written only by convex/authz/rateLimit.ts, one bucket at a time by key.
+  rateBuckets: defineTable({
+    key: v.string(),
+    tokens: v.number(),
+    updatedAt: v.number(),
+    // When the bucket will be full again: from then on it is the same as no bucket, and the sweep may delete it.
+    fullAt: v.number(),
+  }).index("by_key", ["key"]).index("by_full_at", ["fullAt"]),
 };

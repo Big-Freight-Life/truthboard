@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { internal } from "../_generated/api";
 import type { Id } from "../_generated/dataModel";
@@ -7,7 +8,7 @@ import { companyNameKey } from "@truthboard/core";
 import { checkRegistry, MIGRATIONS, MIGRATION_ID, registry, resetDryRun, runStep, runToEnd, type Migration, type MigrationBatchResult } from "./migrations";
 import { REAL_ISSUER_ENV } from "../identity/authProviders";
 import { appendAccess } from "./logs";
-import { SMOKE_MIGRATION } from "./migrationSmoke";
+import { SMOKE_COMPANY_NAMES, SMOKE_MIGRATION, SMOKE_WEBSITE } from "./migrationSmoke";
 import { buildWorld } from "./world.test-helper";
 
 type World = Awaited<ReturnType<typeof buildWorld>>;
@@ -405,7 +406,7 @@ describe("(SC1) the migration functions are internal and run the production regi
   afterEach(() => vi.unstubAllEnvs());
 
   it("no migration function can be called by a client", () => {
-    for (const name of ["step", "startDryRun", "markFailed", "run", "runAll", "status"] as const) {
+    for (const name of ["step", "startDryRun", "markFailed", "run", "runAll", "status", "resetSmoke"] as const) {
       const fn = migrations[name] as unknown as { isInternal?: boolean; isPublic?: boolean };
       expect(fn.isInternal, name).toBe(true);
       expect(fn.isPublic, name).not.toBe(true);
@@ -474,6 +475,58 @@ describe("(SC1) the migration functions are internal and run the production regi
     expect(after).toEqual([{ migrationId: SMOKE_MIGRATION.id, skipped: false, batches: expect.any(Number), changed: 0 }]);
     vi.unstubAllEnvs();
     await expectCode(w.t.mutation(internal.authz.migrations.startDryRun, { migrationId: SMOKE_MIGRATION.id }), "unknown_migration");
+  });
+
+  it("resetSmoke lets the run-twice script run again on the same deployment, touching nothing else", async () => {
+    vi.stubEnv("TRUTHBOARD_MIGRATION_SMOKE", "1");
+    vi.stubEnv("CONVEX_CLOUD_URL", "http://127.0.0.1:3210");
+    const w = await buildWorld();
+    const base = { domainVerified: false, status: "unreviewed" as const, revealQuota: 0 };
+    const importSmoke = () => w.t.run(async (ctx) => {
+      for (const name of SMOKE_COMPANY_NAMES) await ctx.db.insert("companies", { name, website: SMOKE_WEBSITE, ...base });
+    });
+    const smokeRows = () => w.t.run(async (ctx) => (await ctx.db.query("companies").collect()).filter((c) => c.website === SMOKE_WEBSITE && (SMOKE_COMPANY_NAMES as readonly string[]).includes(c.name)));
+    // Lookalikes the reset must keep: a smoke name on another website, another name on the smoke website, and another
+    // migration's record.
+    const kept = await w.t.run(async (ctx) => [
+      await ctx.db.insert("companies", { name: "Smoke One", nameKey: companyNameKey("Smoke One"), website: "https://real.example", ...base }),
+      await ctx.db.insert("companies", { name: "Smoke Four", nameKey: companyNameKey("Smoke Four"), website: SMOKE_WEBSITE, ...base }),
+      await ctx.db.insert("migrations", { migrationId: "2026-12-14-01-other", dryRun: false, status: "done", started: 1, finished: 2, batches: 1, changed: 0, cursor: null }),
+    ]);
+    const reset = () => w.t.mutation(internal.authz.migrations.resetSmoke, {});
+    const changed = async (dryRun: boolean) => (await w.t.action(internal.authz.migrations.runAll, { dryRun }))[0]!;
+
+    await importSmoke();
+    expect(await changed(true)).toMatchObject({ skipped: false, changed: 3 });
+    expect(await changed(false)).toMatchObject({ skipped: false, changed: 3 });
+    expect(await changed(false)).toMatchObject({ skipped: true, changed: 0 });
+    // Second script run on the same deployment: reset, import afresh, and the first run changes them again.
+    expect(await reset()).toEqual({ records: 2, companies: 3 });
+    await importSmoke();
+    expect((await smokeRows()).length).toBe(3);
+    expect(await changed(true)).toMatchObject({ skipped: false, changed: 3 });
+    expect(await changed(false)).toMatchObject({ skipped: false, changed: 3 });
+    // A run that stopped after its import (rows not keyed yet) is reset too, and nothing is imported twice.
+    expect(await reset()).toEqual({ records: 2, companies: 3 });
+    await importSmoke();
+    kept.push(await w.t.run((ctx) => ctx.db.insert("companies", { name: "Smoke Five", website: SMOKE_WEBSITE, ...base })));
+    expect(await reset()).toEqual({ records: 0, companies: 3 });
+    expect(await smokeRows()).toEqual([]);
+    expect(await w.t.run(async (ctx) => Promise.all(kept.map((id) => ctx.db.get(id))))).not.toContain(null);
+
+    vi.unstubAllEnvs();
+    await importSmoke();
+    await expectCode(reset(), "migration_smoke_disabled");
+    expect((await smokeRows()).length).toBe(3);
+  });
+
+  it("the run-twice script imports exactly the smoke companies the reset deletes", () => {
+    const script = readFileSync(new URL("../../scripts/ci/migrations-twice.sh", import.meta.url), "utf8");
+    const names = /for name in ((?:"[^"]+" ?)+); do/.exec(script)![1]!.match(/"([^"]+)"/g)!.map((n) => n.slice(1, -1));
+    expect(names).toEqual([...SMOKE_COMPANY_NAMES]);
+    expect(script).toContain(`"website":"${SMOKE_WEBSITE}"`);
+    expect(script.indexOf("authz/migrations:resetSmoke")).toBeGreaterThan(-1);
+    expect(script.indexOf("authz/migrations:resetSmoke")).toBeLessThan(script.indexOf("npx convex import"));
   });
 
   it("runAll runs every registered migration, dry run and real, and status lists the records", async () => {

@@ -21,6 +21,8 @@ import type * as authz_migrations from "../authz/migrations.js";
 import type * as authz_notificationPrefs from "../authz/notificationPrefs.js";
 import type * as authz_operatorCompanies from "../authz/operatorCompanies.js";
 import type * as authz_operators from "../authz/operators.js";
+import type * as authz_rateLimit from "../authz/rateLimit.js";
+import type * as authz_rateLimitSmoke from "../authz/rateLimitSmoke.js";
 import type * as authz_rights from "../authz/rights.js";
 import type * as candidate_account from "../candidate/account.js";
 import type * as candidate_activity from "../candidate/activity.js";
@@ -75,6 +77,8 @@ declare const fullApi: ApiFromModules<{
   "authz/notificationPrefs": typeof authz_notificationPrefs;
   "authz/operatorCompanies": typeof authz_operatorCompanies;
   "authz/operators": typeof authz_operators;
+  "authz/rateLimit": typeof authz_rateLimit;
+  "authz/rateLimitSmoke": typeof authz_rateLimitSmoke;
   "authz/rights": typeof authz_rights;
   "candidate/account": typeof candidate_account;
   "candidate/activity": typeof candidate_activity;

@@ -53,6 +53,9 @@ jobs:
       # SC1: every registered migration runs twice against the seeded local deployment (dry run, run, run, dry run).
       - name: migrations twice
         run: bash scripts/ci/migrations-twice.sh
+      # RL1: the token bucket grants exactly its capacity when many takes arrive at once on the real backend.
+      - name: rate limit concurrency
+        run: bash scripts/ci/rate-limit-concurrency.sh
       - name: stop local convex
         if: always()
         run: bash scripts/ci/local-convex.sh stop

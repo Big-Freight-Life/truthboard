@@ -1,6 +1,7 @@
 import { companyNameKey } from "@truthboard/core";
 import { realIssuerConfigured } from "../identity/authProviders";
 import { isLoopbackUrl } from "./e2eSeed";
+import type { DatabaseWriter } from "../_generated/server";
 import type { Migration } from "./migrations";
 
 type Env = Record<string, string | undefined>;
@@ -30,4 +31,27 @@ export const SMOKE_MIGRATION: Migration = {
 /** Fail closed: the exact opt-in value, a loopback deployment URL, and no real identity issuer. */
 export function smokeMigrationEnabled(env: Env): boolean {
   return env.TRUTHBOARD_MIGRATION_SMOKE === "1" && isLoopbackUrl(env.CONVEX_CLOUD_URL) && !realIssuerConfigured(env);
+}
+
+/** The companies scripts/ci/migrations-twice.sh imports for the smoke migration to change (kept in step with it). */
+export const SMOKE_COMPANY_NAMES = ["Smoke One", "Smoke Two", "Smoke Three"] as const;
+export const SMOKE_WEBSITE = "https://smoke.example";
+
+/**
+ * Deletes the smoke companies (by name and smoke website, keyed or not yet keyed), so the script can import them
+ * afresh on a deployment it already ran on. Touches no other company. Returns how many it deleted.
+ */
+export async function deleteSmokeCompanies(db: DatabaseWriter): Promise<number> {
+  let deleted = 0;
+  for (const name of SMOKE_COMPANY_NAMES) {
+    for (const nameKey of [companyNameKey(name), undefined]) {
+      const rows = await db.query("companies").withIndex("by_name_key", (q) => q.eq("nameKey", nameKey)).take(1000);
+      for (const company of rows) {
+        if (company.name !== name || company.website !== SMOKE_WEBSITE) continue;
+        await db.delete(company._id);
+        deleted += 1;
+      }
+    }
+  }
+  return deleted;
 }
