@@ -270,6 +270,22 @@ describe("single company: approval once the domain is verified", () => {
     expect(await company(w, squatter)).toMatchObject({ domainVerified: false, status: "rejected" });
   });
 
+  it("backstop: on an instance already run for a company, another open company can't verify a domain or be approved", async () => {
+    // The server's own rules don't produce this state (setup is closed in single mode, and the switch to single is
+    // refused while two companies are open), so it is written straight in, as a stale or hand-edited row could be.
+    const w = await buildInstanceWorld();
+    const other = await create(w, "ana", ACME);
+    const target = await as(w, "ana").mutation(internal.authz.companies.beginDomainCheck, { companyId: other, now: 0 });
+    const runFor = await create(w);
+    await verify(w, runFor);
+    await w.t.run((ctx) => ctx.db.insert("instanceSettings", { mode: "single", companyId: runFor }));
+    const before = (await audit(w)).length;
+    expect(await outcome(as(w, "ana").mutation(internal.authz.companies.recordDomainCheck, { companyId: other, domain: target.domain, token: target.token, method: "dns_txt" }))).toBe("instance_has_company");
+    expect(await company(w, other)).toMatchObject({ domainVerified: false, status: "unreviewed" });
+    expect((await settingsRows(w)).map((r) => r.companyId)).toEqual([runFor]);
+    expect(await audit(w)).toHaveLength(before);
+  });
+
   it("a rejected company can't verify a domain, so it can't release a later company's claim to that domain", async () => {
     const w = await buildInstanceWorld();
     await setMode(w, "single");
