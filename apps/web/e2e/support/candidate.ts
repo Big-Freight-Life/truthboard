@@ -5,9 +5,14 @@ import { expect, type Page } from '@playwright/test';
 export const E2E_SUBJECT = 'e2e-candidate';
 const repoRoot = path.resolve(__dirname, '../../../..');
 
+/** Runs one e2e seed function (`authz/e2eSeed:*`, internal, local deployment only) through the Convex CLI. */
+export function runSeed(name: 'seedCandidate' | 'seedCompany', args: Record<string, string>) {
+  execFileSync('npx', ['convex', 'run', `authz/e2eSeed:${name}`, JSON.stringify(args)], { cwd: repoRoot, stdio: ['ignore', 'ignore', 'inherit'] });
+}
+
 /** Resets the local e2e candidate to a known state (receipts stand in for the T1 proposer). Local deployment only. */
 export function seedCandidate(scenario: 'default' | 'full' | 'empty' | 'new' | 'activity' = 'default', subject = E2E_SUBJECT) {
-  execFileSync('npx', ['convex', 'run', 'authz/e2eSeed:seedCandidate', JSON.stringify({ subject, scenario })], { cwd: repoRoot, stdio: ['ignore', 'ignore', 'inherit'] });
+  runSeed('seedCandidate', { subject, scenario });
 }
 
 export async function signInAsCandidate(page: Page, subject = E2E_SUBJECT) {
