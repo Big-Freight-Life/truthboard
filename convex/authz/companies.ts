@@ -459,6 +459,9 @@ export const recordDomainCheck = internalMutation({
     const { actorId } = settingsCompany(await requireCompanyAdmin(ctx, companyId));
     const company = (await ctx.db.get(companyId))!;
     if (company.domainVerified) return;
+    // (IN1 follow-up) A rejected company never verifies a domain: verifying would release every other company's
+    // unverified claim to that domain (`releaseOtherClaims`), so a rejected squatter could strip a later company's claim.
+    if (company.status === "rejected") fail("company_rejected");
     if (company.domain !== domain || company.verifyToken !== token) fail("check_stale");
     if (await domainTaken(ctx, domain)) fail("domain_taken");
     // (IN1) On a single-company instance already run for a company, no other company verifies a domain here. (The

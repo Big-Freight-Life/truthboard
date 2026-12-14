@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { isolateInstanceFixture, restoreCompanies, seedOperator, signInAsOperator } from './support/operator';
+import { isolateInstanceFixture, restoreCompanies, resetInstanceToMultiple, seedOperator, signInAsOperator } from './support/operator';
 
 /**
  * IN1: switching to single company, end to end. The mode is global and the other specs expect multiple companies, so
@@ -50,6 +50,9 @@ test('switching to single company names the company on the landing and hides com
     await expect(page.getByRole('status').filter({ hasText: 'Saved: multiple companies.' })).toBeVisible();
     await expect(page.getByRole('navigation', { name: 'Operator' }).getByRole('link', { name: 'Companies' })).toBeVisible();
   } finally {
+    // Whatever failed above, leave the shared deployment as the other specs and later CI steps expect: multiple
+    // companies, then the rejected companies put back.
+    resetInstanceToMultiple();
     restoreCompanies(changed);
   }
 });

@@ -269,6 +269,25 @@ describe("e2e seed: IN1 operator", () => {
     expect(await outcome(t.mutation(internal.authz.e2eSeed.isolateInstanceFixture, {}))).toMatch(/not enabled/);
     expect(await outcome(t.mutation(internal.authz.e2eSeed.restoreCompanies, { changed }))).toMatch(/not enabled/);
   });
+
+  it("(switch-to-single e2e) puts a single-company setting back to multiple, unaudited, and only behind the gates", async () => {
+    const t = convexTest(schema, modules);
+    await seedOperator(t);
+    const reset = () => t.mutation(internal.authz.e2eSeed.resetInstanceToMultiple, {});
+    expect(await reset()).toEqual({ changed: false });
+    expect(await t.run((ctx) => ctx.db.query("instanceSettings").collect())).toEqual([]);
+    const fixture = await t.run(async (ctx) => (await ctx.db.query("companies").collect())[0]!._id);
+    await t.run((ctx) => ctx.db.insert("instanceSettings", { mode: "single", companyId: fixture }));
+    const auditBefore = await t.run(async (ctx) => (await ctx.db.query("auditLog").collect()).length);
+    expect(await reset()).toEqual({ changed: true });
+    const [row] = await t.run((ctx) => ctx.db.query("instanceSettings").collect());
+    expect(row).toMatchObject({ mode: "multiple" });
+    expect(row!.companyId).toBeUndefined();
+    expect(await t.run(async (ctx) => (await ctx.db.query("auditLog").collect()).length)).toBe(auditBefore);
+    expect(await reset()).toEqual({ changed: false });
+    vi.stubEnv("TRUTHBOARD_E2E_SEED", "0");
+    expect(await outcome(reset())).toMatch(/not enabled/);
+  });
 });
 
 describe("e2e seed: WS1 maintenance cleanup", () => {
