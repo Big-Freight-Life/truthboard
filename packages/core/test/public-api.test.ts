@@ -21,9 +21,12 @@ const FUNCTIONS = [
   "checkApprovalCapacity", "evidenceSufficiency", "groupBySufficiency", "groupBySource", "selectHighlights", "vetSummary", "neutralOrder",
   // egress
   "isPublicIp", "pickPinnedAddress", "validateVideoUrl", "validateRedirect", "validateGenericHttpsUrl",
+  // consent, profile and account (C4)
+  "consentInForce", "readyForEmployers", "visibleText", "companyNameKey", "companyNameProblem", "profileProblem", "requestProblem",
 ] as const;
 
-const VALUES = ["CORE_DIMENSION_IDS", "CORE_DIMENSIONS", "BOUNDS", "US_STATE_CODES", "BLOCKED_IPV4_CIDRS", "BLOCKED_IPV6_CIDRS", "MAX_APPROVED_RECEIPTS", "MIN_RECEIPTS_BOUNDS"] as const;
+const VALUES = ["CORE_DIMENSION_IDS", "CORE_DIMENSIONS", "BOUNDS", "US_STATE_CODES", "BLOCKED_IPV4_CIDRS", "BLOCKED_IPV6_CIDRS", "MAX_APPROVED_RECEIPTS", "MIN_RECEIPTS_BOUNDS",
+  "CONSENT_VERSION", "CONSENT_POINTS", "NOTIFICATION_KINDS", "DEFAULT_NOTIFICATION_PREFS", "REQUEST_TYPES"] as const;
 
 describe("public API", () => {
   it("exports every function that adapters are required to use", () => {

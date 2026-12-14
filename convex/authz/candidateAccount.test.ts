@@ -118,6 +118,18 @@ describe("onboarding writes", () => {
     expect((await masked(w)).allowed).toBe(true);
   });
 
+  it("needs the profile for the rights step even after consent, and never counts a candidate without one as onboarded", async () => {
+    const w = await buildWorld();
+    // The test world candidate has consent and rights but no profile (as before C4): not onboarded.
+    expect(await as(w, "candidate").query(api.candidate.account.status, {})).toMatchObject({ onboarded: false, visibleToEmployers: true });
+    const fresh = await buildWorld();
+    const settingsId = (await settingsOf(fresh, fresh.ids.candidate))._id;
+    await fresh.t.run((ctx) => ctx.db.delete(settingsId));
+    const me = as(fresh, "candidate");
+    await me.mutation(api.candidate.account.saveConsent, { version: CONSENT_VERSION, points: ALL_ON });
+    expect(await outcome(me.mutation(api.candidate.account.attestRights, { confirmed: true }))).toBe("onboarding_incomplete");
+  });
+
   it("refuses an invalid profile with the core reason and stores nothing", async () => {
     const w = await buildWorld();
     const me = as(w, "candidate");
@@ -215,10 +227,12 @@ describe("blocking a company by typed name", () => {
     const w = await buildWorld();
     const grantId = await w.t.run((ctx) => ctx.db.insert("revealGrants", { recruiterId: w.ids.recruiter, companyId: w.ids.company, jobId: w.ids.job, candidateId: w.ids.candidate, status: "active", createdAt: 1 }));
     const otherGrant = await w.t.run((ctx) => ctx.db.insert("revealGrants", { recruiterId: w.ids.recruiter, companyId: w.ids.company, jobId: w.ids.job, candidateId: w.ids.otherCandidate, status: "active", createdAt: 1 }));
+    const otherCompanyGrant = await w.t.run((ctx) => ctx.db.insert("revealGrants", { recruiterId: w.ids.outsider, companyId: w.ids.otherCompany, jobId: w.ids.otherJob, candidateId: w.ids.candidate, status: "active", createdAt: 1 }));
     await as(w, "candidate").mutation(api.candidate.blocks.blockName, { name: "acme" });
     await w.t.finishAllScheduledFunctions(() => {});
     expect((await w.t.run((ctx) => ctx.db.get(grantId)))!.status).toBe("revoked");
     expect((await w.t.run((ctx) => ctx.db.get(otherGrant)))!.status).toBe("active");
+    expect((await w.t.run((ctx) => ctx.db.get(otherCompanyGrant)))!.status).toBe("active");
     await as(w, "candidate").mutation(api.candidate.blocks.unblockName, { nameKey: "acme" });
     expect((await masked(w)).allowed).toBe(true);
     expect((await w.t.run((ctx) => ctx.db.get(grantId)))!.status).toBe("revoked");

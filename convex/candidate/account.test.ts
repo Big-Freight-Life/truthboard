@@ -80,9 +80,10 @@ describe("notification settings", () => {
     const changed = { ...DEFAULT_NOTIFICATION_PREFS, updates: { app: true, email: false } };
     await as(w, "candidate").mutation(api.candidate.notifications.save, { prefs: changed });
     await as(w, "candidate").mutation(api.candidate.notifications.save, { prefs: changed });
+    // Saving again updates the one row.
+    expect(await w.t.run((ctx) => ctx.db.query("notificationPrefs").collect())).toHaveLength(1);
     expect(await as(w, "candidate").query(api.candidate.notifications.get, {})).toEqual(changed);
     expect(await as(w, "candidate2").query(api.candidate.notifications.get, {})).toEqual(DEFAULT_NOTIFICATION_PREFS);
-    expect(await w.t.run((ctx) => ctx.db.query("notificationPrefs").collect())).toHaveLength(1);
   });
 });
 
