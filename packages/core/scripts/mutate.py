@@ -656,6 +656,50 @@ MC = [
     ('convex/authz/migrationSmoke.ts', 'if (company.name !== name || company.website !== SMOKE_WEBSITE) continue;', 'if (company.website !== SMOKE_WEBSITE) continue;'),
     ('convex/authz/migrationSmoke.ts', 'if (company.name !== name || company.website !== SMOKE_WEBSITE) continue;', 'if (company.name !== name) continue;'),
     ('convex/authz/migrationSmoke.ts', '      await db.delete(company._id);\n', ''),
+    # (JOB1) job runner: table checks, claim once per period, lease, fencing, step results, audit, catch-up, crons.
+    ('convex/authz/jobs.ts', 'const ok = JOB_NAME.test(name) && (', 'const ok = ('),
+    ('convex/authz/jobs.ts', 'Number.isInteger(job.everyMs) && job.everyMs >= MIN_PERIOD_MS &&', 'job.everyMs >= MIN_PERIOD_MS &&'),
+    ('convex/authz/jobs.ts', 'job.everyMs >= MIN_PERIOD_MS &&', 'job.everyMs > 0 &&'),
+    ('convex/authz/jobs.ts', 'Number.isInteger(job.maxSteps) && job.maxSteps >= 1', 'job.maxSteps >= 1'),
+    ('convex/authz/jobs.ts', 'job.maxSteps >= 1 && job.maxSteps <= MAX_STEPS', 'job.maxSteps >= 0 && job.maxSteps <= MAX_STEPS'),
+    ('convex/authz/jobs.ts', 'job.maxSteps <= MAX_STEPS\n', 'job.maxSteps <= MAX_STEPS + 1\n'),
+    ('convex/authz/jobs.ts', ': job.blockedOn.length > 0);', ': true);'),
+    ('convex/authz/jobs.ts', '  if (job === undefined) throw new ConvexError("job_unknown");\n', ''),
+    ('convex/authz/jobs.ts', '  if (job.status !== "active") throw new ConvexError("job_blocked");\n', ''),
+    ('convex/authz/jobs.ts', 'Object.prototype.hasOwnProperty.call(JOBS, name) ? JOBS[name] : undefined', 'JOBS[name]'),
+    ('convex/authz/jobs.ts', '  if (existing?.status === "done") return null;\n', ''),
+    ('convex/authz/jobs.ts', 'if (existing?.status === "running" && now - existing.ranAt < LEASE_MS) return null;', 'if (existing?.status === "running") return null;'),
+    ('convex/authz/jobs.ts', 'if (existing?.status === "running" && now - existing.ranAt < LEASE_MS) return null;', 'if (existing?.status === "running" && now - existing.ranAt <= LEASE_MS) return null;'),
+    ('convex/authz/jobs.ts', 'if (existing?.status === "running" && now - existing.ranAt < LEASE_MS) return null;', ''),
+    ('convex/authz/jobs.ts', 'Math.round((slotAt - previous.slotAt) / job.everyMs) - 1', 'Math.round((slotAt - previous.slotAt) / job.everyMs)'),
+    ('convex/authz/jobs.ts', 'q.eq("job", name).lt("slotAt", slotAt)).order("desc")', 'q.eq("job", name).lt("slotAt", slotAt)).order("asc")'),
+    ('convex/authz/jobs.ts', 'const attempt = (existing?.attempts ?? 0) + 1;', 'const attempt = 1;'),
+    ('convex/authz/jobs.ts', 'const slotAt = Math.floor(now / job.everyMs) * job.everyMs;', 'const slotAt = now;'),
+    ('convex/authz/jobs.ts', 'if (run === null || run.status !== "running" || run.attempts !== attempt) throw new ConvexError("job_run_superseded");', 'if (run === null) throw new ConvexError("job_run_superseded");'),
+    ('convex/authz/jobs.ts', 'if (run === null || run.status !== "running" || run.attempts !== attempt) throw new ConvexError("job_run_superseded");', 'if (run === null || run.status !== "running") throw new ConvexError("job_run_superseded");'),
+    ('convex/authz/jobs.ts', 'if (run === null || run.status !== "running" || run.attempts !== attempt) return;', 'if (run === null) return;'),
+    ('convex/authz/jobs.ts', '/^[a-z][a-z0-9_]{0,63}$/.test(data) ? data : "error"', 'data.length > 0 ? data : "error"'),
+    ('convex/authz/jobs.ts', 'typeof data === "string" && /^[a-z]', '/^[a-z]'),
+    ('convex/authz/jobs.ts', 'await activeJob(run.job).step(ctx, { asOf: run.ranAt });', 'await activeJob(run.job).step(ctx, { asOf: Date.now() });'),
+    ('convex/authz/jobs.ts', 'if (!Number.isInteger(changed) || (changed as number) < 0 || typeof more !== "boolean")', 'if (typeof more !== "boolean")'),
+    ('convex/authz/jobs.ts', '|| (changed as number) < 0 ||', '||'),
+    ('convex/authz/jobs.ts', '|| typeof more !== "boolean") throw', ') throw'),
+    ('convex/authz/jobs.ts', 'changed: run.changed + (changed as number), more });', 'changed: run.changed, more });'),
+    ('convex/authz/jobs.ts', 'steps: run.steps + 1,', 'steps: run.steps,'),
+    ('convex/authz/jobs.ts', 'await ctx.db.patch(runId, { status: "done", finishedAt: Date.now() });', 'await ctx.db.patch(runId, { finishedAt: Date.now() });'),
+    ('convex/authz/jobs.ts', 'reason: `${summary(run)}; more ${run.more}; missed ${run.missed}`,', 'reason: `${summary(run)}; more ${run.more}`,'),
+    ('convex/authz/jobs.ts', 'await ctx.db.patch(runId, { status: "failed", finishedAt: Date.now(), error: code });', 'await ctx.db.patch(runId, { finishedAt: Date.now(), error: code });'),
+    ('convex/authz/jobs.ts', '    await appendAudit(ctx, { actorId: "system", action: "job.failed"', '    void ({ actorId: "system", action: "job.failed"'),
+    ('convex/authz/jobs.ts', 'while (more && steps < maxSteps) {', 'while (more) {'),
+    ('convex/authz/jobs.ts', 'while (more && steps < maxSteps) {', 'while (steps < maxSteps) {'),
+    ('convex/authz/jobs.ts', '      await ctx.runMutation(internal.authz.jobs.fail, { runId, attempt, error: errorCode(error) });\n', ''),
+    ('convex/authz/jobs.ts', '      throw error;\n', ''),
+    ('convex/authz/jobs.ts', '      if (job.status !== "active") continue;\n', ''),
+    ('convex/crons.ts', 'crons.hourly("rate-limit sweep", { minuteUTC: 23 }, internal.authz.jobs.tick, { job: "rate-limit.sweep" });', 'crons.hourly("rate-limit sweep", { minuteUTC: 23 }, internal.authz.jobs.tick, { job: "archive.purge" });'),
+    ('convex/authz/jobs.ts', '    everyMs: HOUR,\n    maxSteps: 50,', '    everyMs: 2 * HOUR,\n    maxSteps: 50,'),
+    ('convex/authz/jobs.ts', 'const { deleted, more } = await sweepFullBuckets(ctx, { now: asOf });', 'const { deleted, more } = await sweepFullBuckets(ctx, { now: asOf - HOUR });'),
+    ('convex/authz/jobs.ts', 'return { changed: deleted, more };', 'return { changed: deleted, more: false };'),
+    ('convex/authz/jobs.ts', '    blockedOn: "S6",\n', '    blockedOn: "S6-done",\n'),
     # (RL1) token bucket: limit checks, key, refill, cap, refusal, message; concurrency smoke gate.
     ('convex/authz/rateLimit.ts', 'const ok = RATE_LIMIT_USE.test(use) &&\n', 'const ok =\n'),
     ('convex/authz/rateLimit.ts', 'Number.isInteger(limit.capacity) && limit.capacity >= 1', 'limit.capacity >= 1'),
@@ -1241,8 +1285,9 @@ def main():
         survivors = []
         if "core" in areas:
             survivors += sweep("core", M, lambda mod: pathlib.Path(f"src/{mod}.ts"))
-        # The identity adapter and the employer domain check (J1) are part of the authorization surface: they run with authz.
-        convex = [e for e in MC if (("authz" in areas and e[0].startswith(("convex/authz/", "convex/identity/", "convex/employer/"))) or ("candidate" in areas and e[0].startswith("convex/candidate/")))]
+        # The identity adapter, the employer domain check (J1) and the cron schedule (it runs the authz job runner) are
+        # part of the authorization surface: their sweeps run with authz.
+        convex = [e for e in MC if (("authz" in areas and e[0].startswith(("convex/authz/", "convex/identity/", "convex/employer/", "convex/crons.ts"))) or ("candidate" in areas and e[0].startswith("convex/candidate/")))]
         if convex:
             survivors += sweep("convex " + "+".join(sorted(areas & {"authz", "candidate"})), convex, lambda mod: CONVEX_ROOT / mod, CONVEX_CMD, CONVEX_ROOT)
         # The egress package has no area of its own: packages other than core and documents select core (scripts/gate/mutate-select.mjs).

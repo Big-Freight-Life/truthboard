@@ -107,7 +107,31 @@ Operators: there is deliberately no candidate-data operation for them, and rev 9
 - **A failed attempt must RETURN, not throw.** A Convex mutation that throws rolls back all its writes, the take included, so a caller that takes a token and then throws on a wrong code or a failed sign-in gives unlimited guesses (a test pins this pitfall). `attempt` reports failure as `{ ok: false, reason }` and the mutation commits, keeping the take; a malformed outcome is refused as a bug. Use the same `reason` for an unknown subject and a wrong secret. The helper throws only when the limit refuses, before any token is taken. A refused request throws `ConvexError({ code: "rate_limited", message, retryAfterSeconds })` with a plain message ("Too many attempts. Try again in about 20 minutes.", rounded up, never under 1 minute): show it, never drop the request silently. The message is the same for every use, subject and outcome, so it never reveals whether an account or email exists. A caller keeps that true by taking tokens before any lookup of the subject, and by limiting a subject that does not exist exactly as one that does.
 - A bucket records when it will be full again (`fullAt`, rounded up). From then on a take treats it as full, the same as no bucket, so deleting it never changes the next decision (a test checks this over a fixed random walk). `sweepRateBuckets` (internal) deletes full buckets in bounded batches (default 100, at most 500) through the `by_full_at` index and says whether more remain; JOB1 schedules it. The index is on `fullAt`, not `updatedAt`, because the time to refill differs by use and the hashed key does not say which use a bucket belongs to.
 - The take runs in the caller's transaction, so concurrent takes never overspend. convex-test runs mutations one at a time, so its tests check the arithmetic only. The concurrency proof is CI's run on the real local backend (`scripts/ci/rate-limit-concurrency.sh`: 20 takes at once from a bucket of 10 grant exactly 10; kept at 20 so Convex's retry limit on conflicting transactions cannot make it flaky) through the TEST-ONLY `rateLimitSmoke.ts`, which refuses unless `TRUTHBOARD_RATE_LIMIT_SMOKE=1` on a loopback deployment with no real issuer.
+- **Size a global ceiling generously, and use it only for public forms.** The global bucket is one document per use, so every take of that use writes it: under load it is a hot spot where concurrent takes conflict and retry. And a flood of one use can drain its ceiling for everyone, so set the capacity well above honest traffic, so that it stops a flood without locking out real users.
 - `RATE_LIMITS` is empty until a caller exists: agent tokens (M1), the public forms (`#/privacy/request` email codes in DR1, support in SP1, reports and takedown in RP1) and proof-link opens (X2) each add theirs. Stand-in sign-in runs in the web app's test-only route, not in Convex. The reveal cap stays R2's transactional counter.
+
+## Scheduled jobs (JOB1)
+
+- `jobs.ts` is the one job runner, over the protected `scheduledRuns` table (job, key, slot, ran at, status, attempts, steps, changed, more, missed, error code). `crons.ts` calls the internal `tick` for each active job; a test checks the cron list against the job table.
+- **Once per period:** a run is keyed by (job, start of its period). Claiming the key is a transaction, so any number of ticks in one period (a cron retry, `catchUp`, concurrent calls) run it once, and a done key never runs again. convex-test runs mutations one at a time, so its "ticks at the same moment" test checks the claim logic; the guarantee itself is Convex's serializable transactions.
+- **Steps:** a run is a sequence of steps, each its own transaction, until the job says nothing is left or the run hits its step cap (the rest waits for the next period). Every step acts as of the run's claim time. A step reports whole counts only (`changed`, `more`).
+- **Catch-up:** a job acts on everything due by its run time, not only what fell in its own period, so the first run after an outage covers the gap and records how many periods it missed. `catchUp` (internal) ticks every active job at once, for an operator after an outage.
+- **Failures:** a failed step marks the run failed with a short error code (a ConvexError code, or `error`; never the error's text) and may be retried in the same period. A runner that died leaves the run `running` until its 30-minute lease ends; a later claim takes it over, and the old runner's steps are refused, because each step carries the attempt number it was claimed with.
+- **Audit:** every finished or failed run writes one audit entry, actor `system`, with counts only (`job.run` / `job.failed`).
+- **Registered now:** `rate-limit.sweep` (hourly; deletes full rate-limit buckets 100 a step, up to 50 steps a run), and `archive.purge`, **blocked on S6**: it refuses to run (`job_blocked`) with no run row, no audit entry and nothing touched, and it is not in `crons.ts`.
+- **Registration points** (each slice adds its entry in `JOBS`, its cron and a time-travel test; no placeholders until then):
+
+  | Job | Slice |
+  | --- | --- |
+  | Reminders (interview, feedback due, job closing, request waiting, follow-up, without-AI due) | EN1 |
+  | Job auto-close on its Closes on date, through the normal close path | EN1 |
+  | Evidence re-check every N days, marking changed sources stale (a stale score is unavailable even if the job never runs: the reader checks the age) | AG1 |
+  | The 45-day data-request clock, one extension | DR1 |
+  | The AI-change notice fan-out | JM1 |
+  | The 14-day company closure | AC1 |
+  | The 4-year purge of the restricted archive (registered, blocked) | S6 |
+
+- A job that acts per target (a reminder per interview) must make each act idempotent itself, for example by recording what it sent; the per-period key only stops a whole run from repeating. `scheduledRuns` grows by one row per job per period (about 8,800 a year for an hourly job); pruning old rows is left to the job that first needs it.
 
 ## Known limits (tracked)
 

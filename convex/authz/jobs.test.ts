@@ -133,11 +133,12 @@ describe("(JOB1) the runner", () => {
     const done = withJob("test.count", countingJob(() => company));
     try {
       expect(await tick(t, "test.count")).toMatchObject({ ran: true });
-      const before = await runs(t);
+      const mine = async () => (await runs(t)).filter((r) => r.job === "test.count");
+      const before = await mine();
       clock.at(T0 + 59 * 60_000);
       expect(await tick(t, "test.count")).toEqual({ ran: false, steps: 0, more: false });
       expect(await t.action(internal.authz.jobs.catchUp, {})).toContainEqual({ job: "test.count", ran: false });
-      expect(await runs(t)).toEqual(before);
+      expect(await mine()).toEqual(before);
       expect(await acts(t, company)).toBe(1);
       expect((await audit(t)).filter((e) => e.targetId === "test.count").length).toBe(1);
     } finally {

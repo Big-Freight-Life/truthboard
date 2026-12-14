@@ -1,6 +1,8 @@
 import { ConvexError, v } from "convex/values";
+import { internal } from "../_generated/api";
+import type { Doc, Id } from "../_generated/dataModel";
 import { internalAction, internalMutation, type MutationCtx } from "../_generated/server";
-import type { Id } from "../_generated/dataModel";
+import { appendAudit } from "./logs";
 import { sweepFullBuckets } from "./rateLimit";
 
 /**
@@ -79,58 +81,136 @@ export const JOBS: Record<string, Job> = {
   },
 };
 
-/** Refuses a malformed job table. */
+/** Refuses a malformed job table: a bad name, period, step cap or blocking slice. */
 export function checkJobs(jobs: Record<string, Job>): void {
-  void jobs;
-  throw new ConvexError("job_runner_not_ready");
+  for (const [name, job] of Object.entries(jobs)) {
+    const ok = JOB_NAME.test(name) && (job.status === "active"
+      ? Number.isInteger(job.everyMs) && job.everyMs >= MIN_PERIOD_MS &&
+        Number.isInteger(job.maxSteps) && job.maxSteps >= 1 && job.maxSteps <= MAX_STEPS
+      : job.blockedOn.length > 0);
+    if (!ok) throw new ConvexError("job_invalid");
+  }
+}
+
+/** The active job by name; refuses an unknown job and a blocked one. */
+function activeJob(name: string): ActiveJob {
+  const job = Object.prototype.hasOwnProperty.call(JOBS, name) ? JOBS[name] : undefined;
+  if (job === undefined) throw new ConvexError("job_unknown");
+  if (job.status !== "active") throw new ConvexError("job_blocked");
+  checkJobs({ [name]: job });
+  return job;
 }
 
 /** Claims this period's run of `job` at `now`, or returns null when it already ran (or is running) this period. */
-export async function claimRun(ctx: MutationCtx, job: string, now: number): Promise<Claim | null> {
-  void ctx, job, now;
-  throw new ConvexError("job_runner_not_ready");
+export async function claimRun(ctx: MutationCtx, name: string, now: number): Promise<Claim | null> {
+  const job = activeJob(name);
+  const slotAt = Math.floor(now / job.everyMs) * job.everyMs;
+  const key = new Date(slotAt).toISOString();
+  const existing = await ctx.db.query("scheduledRuns").withIndex("by_job_key", (q) => q.eq("job", name).eq("key", key)).unique();
+  if (existing?.status === "done") return null;
+  if (existing?.status === "running" && now - existing.ranAt < LEASE_MS) return null;
+  // The periods between the last run (of any outcome) and this one in which the job never ran.
+  const previous = await ctx.db.query("scheduledRuns").withIndex("by_job_slot", (q) => q.eq("job", name).lt("slotAt", slotAt)).order("desc").first();
+  const missed = previous === null ? 0 : Math.round((slotAt - previous.slotAt) / job.everyMs) - 1;
+  const attempt = (existing?.attempts ?? 0) + 1;
+  const fields = { ranAt: now, status: "running" as const, attempts: attempt, finishedAt: null, steps: 0, changed: 0, more: false, missed, error: null };
+  const runId = existing === null
+    ? await ctx.db.insert("scheduledRuns", { job: name, key, slotAt, ...fields })
+    : (await ctx.db.patch(existing._id, fields), existing._id);
+  return { runId, attempt, asOf: now, maxSteps: job.maxSteps };
+}
+
+/** The run, if it is still the one claimed with `attempt` and still running; otherwise refused. */
+async function currentRun(ctx: MutationCtx, runId: Id<"scheduledRuns">, attempt: number): Promise<Doc<"scheduledRuns">> {
+  const run = await ctx.db.get(runId);
+  if (run === null || run.status !== "running" || run.attempts !== attempt) throw new ConvexError("job_run_superseded");
+  return run;
+}
+
+function summary(run: Doc<"scheduledRuns">): string {
+  return `slot ${run.key}; attempt ${run.attempts}; steps ${run.steps}; changed ${run.changed}`;
+}
+
+/** A short error code for the record: a ConvexError's code, or "error". Never the error's text. */
+export function errorCode(error: unknown): string {
+  const data = (error as { data?: unknown } | null)?.data;
+  return typeof data === "string" && /^[a-z][a-z0-9_]{0,63}$/.test(data) ? data : "error";
 }
 
 export const claim = internalMutation({
   args: { job: v.string() },
-  handler: async (): Promise<Claim | null> => {
-    throw new ConvexError("job_runner_not_ready");
-  },
+  handler: (ctx, { job }): Promise<Claim | null> => claimRun(ctx, job, Date.now()),
 });
 
 export const step = internalMutation({
   args: { runId: v.id("scheduledRuns"), attempt: v.number() },
-  handler: async (): Promise<{ more: boolean }> => {
-    throw new ConvexError("job_runner_not_ready");
+  handler: async (ctx, { runId, attempt }): Promise<{ more: boolean }> => {
+    const run = await currentRun(ctx, runId, attempt);
+    const result: unknown = await activeJob(run.job).step(ctx, { asOf: run.ranAt });
+    const { changed, more } = (result ?? {}) as Partial<JobStepResult>;
+    if (!Number.isInteger(changed) || (changed as number) < 0 || typeof more !== "boolean") throw new ConvexError("job_bad_result");
+    await ctx.db.patch(runId, { steps: run.steps + 1, changed: run.changed + (changed as number), more });
+    return { more };
   },
 });
 
 export const finish = internalMutation({
   args: { runId: v.id("scheduledRuns"), attempt: v.number() },
-  handler: async (): Promise<void> => {
-    throw new ConvexError("job_runner_not_ready");
+  handler: async (ctx, { runId, attempt }): Promise<void> => {
+    const run = await currentRun(ctx, runId, attempt);
+    await ctx.db.patch(runId, { status: "done", finishedAt: Date.now() });
+    await appendAudit(ctx, {
+      actorId: "system", action: "job.run", targetKind: "job", targetId: run.job,
+      reason: `${summary(run)}; more ${run.more}; missed ${run.missed}`,
+    });
   },
 });
 
 export const fail = internalMutation({
   args: { runId: v.id("scheduledRuns"), attempt: v.number(), error: v.string() },
-  handler: async (): Promise<void> => {
-    throw new ConvexError("job_runner_not_ready");
+  handler: async (ctx, { runId, attempt, error }): Promise<void> => {
+    const run = await ctx.db.get(runId);
+    // A stale runner's report changes nothing.
+    if (run === null || run.status !== "running" || run.attempts !== attempt) return;
+    const code = errorCode({ data: error });
+    await ctx.db.patch(runId, { status: "failed", finishedAt: Date.now(), error: code });
+    await appendAudit(ctx, { actorId: "system", action: "job.failed", targetKind: "job", targetId: run.job, reason: `${summary(run)}; error ${code}` });
   },
 });
 
 /** Runs this period's run of `job` if it has not run: claim, steps until done or capped, finish (or fail). */
 export const tick = internalAction({
   args: { job: v.string() },
-  handler: async (): Promise<{ ran: boolean; steps: number; more: boolean }> => {
-    throw new ConvexError("job_runner_not_ready");
+  handler: async (ctx, { job }): Promise<{ ran: boolean; steps: number; more: boolean }> => {
+    const claimed: Claim | null = await ctx.runMutation(internal.authz.jobs.claim, { job });
+    if (claimed === null) return { ran: false, steps: 0, more: false };
+    const { runId, attempt, maxSteps } = claimed;
+    let steps = 0;
+    let more = true;
+    try {
+      while (more && steps < maxSteps) {
+        ({ more } = await ctx.runMutation(internal.authz.jobs.step, { runId, attempt }));
+        steps += 1;
+      }
+      await ctx.runMutation(internal.authz.jobs.finish, { runId, attempt });
+    } catch (error) {
+      await ctx.runMutation(internal.authz.jobs.fail, { runId, attempt, error: errorCode(error) });
+      throw error;
+    }
+    return { ran: true, steps, more };
   },
 });
 
 /** Ticks every active job: for an operator after an outage, so the gap is covered before the next cron fires. */
 export const catchUp = internalAction({
   args: {},
-  handler: async (): Promise<{ job: string; ran: boolean }[]> => {
-    throw new ConvexError("job_runner_not_ready");
+  handler: async (ctx): Promise<{ job: string; ran: boolean }[]> => {
+    const results = [];
+    for (const [name, job] of Object.entries(JOBS)) {
+      if (job.status !== "active") continue;
+      const { ran } = await ctx.runAction(internal.authz.jobs.tick, { job: name });
+      results.push({ job: name, ran });
+    }
+    return results;
   },
 });
