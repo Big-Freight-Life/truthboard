@@ -12,11 +12,21 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 /** Variables that make the Convex CLI talk to a deployment other than the one CONVEX_DEPLOYMENT names. */
 export const OVERRIDING_VARIABLES = ['CONVEX_DEPLOY_KEY', 'CONVEX_SELF_HOSTED_URL', 'CONVEX_SELF_HOSTED_ADMIN_KEY'];
 
-/** The value a dotenv file gives `name`, or undefined. */
+/** The value a dotenv file gives `name`, or undefined. Like dotenv, which the Convex CLI uses, the last assignment wins. */
 export function dotenvValue(text, name) {
-  const match = new RegExp(`^\\s*(?:export\\s+)?${name}\\s*=\\s*(.*)$`, 'm').exec(text ?? '');
+  const matches = [...(text ?? '').matchAll(new RegExp(`^\\s*(?:export\\s+)?${name}\\s*=\\s*(.*)$`, 'gm'))];
+  const match = matches.at(-1);
   if (!match) return undefined;
   return match[1].replace(/\s+#.*$/, '').trim().replace(/^(['"])(.*)\1$/, '$2');
+}
+
+/**
+ * The environment for each Convex CLI call: the checked deployment pinned, and every overriding variable set to the
+ * empty string. dotenv never replaces a variable that is already set, even to "", so a deploy key or self-hosted URL
+ * written to .env.local or .env after the check cannot redirect the call.
+ */
+export function childEnv(env, deployment) {
+  return { ...env, ...Object.fromEntries(OVERRIDING_VARIABLES.map((name) => [name, ''])), CONVEX_DEPLOYMENT: deployment };
 }
 
 /**
@@ -47,8 +57,8 @@ function main() {
   const { kty, crv, x, y, kid } = JSON.parse(match[1]);
   const jwks = { keys: [{ kty, crv, x, y, kid, alg: 'ES256', use: 'sig' }] };
   const uri = `data:application/json;base64,${Buffer.from(JSON.stringify(jwks)).toString('base64')}`;
-  // Pin the checked deployment for each call, so a later change to .env.local cannot redirect them.
-  const convex = (...args) => execFileSync('npx', ['convex', ...args], { cwd: root, env: { ...process.env, CONVEX_DEPLOYMENT: target.deployment }, stdio: ['ignore', 'ignore', 'inherit'] });
+  // Pin the checked deployment and blank the overrides for each call, so a later change to .env.local cannot redirect them.
+  const convex = (...args) => execFileSync('npx', ['convex', ...args], { cwd: root, env: childEnv(process.env, target.deployment), stdio: ['ignore', 'ignore', 'inherit'] });
   convex('env', 'set', 'TRUTHBOARD_STAND_IN_JWKS', uri);
   convex('env', 'set', 'TRUTHBOARD_E2E_SEED', '1');
   console.log('local convex prepared for e2e (public key only)');
