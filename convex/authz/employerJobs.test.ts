@@ -297,6 +297,27 @@ describe("closing and reopening", () => {
       await w.t.finishAllScheduledFunctions(vi.runAllTimers);
       expect(await active()).toBe(0);
     });
+
+    it("still ends the earlier reveals if the job is reopened before the steps run, and never a reveal made after the close", async () => {
+      const w = await buildJobsWorld();
+      const id = await create(w);
+      await ok(publish(w, id));
+      await w.t.run(async (ctx) => {
+        for (let i = 0; i < CLOSE_PAGE + 3; i++) {
+          const c = await insertUser(ctx, `c${i}`, "candidate");
+          await ctx.db.insert("revealGrants", { recruiterId: w.ids.recruiter, companyId: w.ids.company, jobId: id, candidateId: c, status: "active", createdAt: 1 });
+        }
+      });
+      await ok(close(w, id));
+      await ok(reopen(w, id));
+      const later = await w.t.run(async (ctx) => {
+        const c = await insertUser(ctx, "after", "candidate");
+        return ctx.db.insert("revealGrants", { recruiterId: w.ids.recruiter, companyId: w.ids.company, jobId: id, candidateId: c, status: "active", createdAt: Date.now() + 60_000 });
+      });
+      await w.t.finishAllScheduledFunctions(vi.runAllTimers);
+      const left = await w.t.run(async (ctx) => (await ctx.db.query("revealGrants").withIndex("by_job", (q) => q.eq("jobId", id).eq("status", "active")).collect()).map((g) => g._id));
+      expect(left).toEqual([later]);
+    });
   });
 
   it("closes only a published job, with one of the two reasons", async () => {

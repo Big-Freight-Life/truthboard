@@ -154,7 +154,7 @@ const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
 /**
  * Ends up to one page of the reveals and shares made for a closed job, as of the close: only rows created up to the
- * close, and only while the job is still that same close. Returns what it ended and whether more remain.
+ * close. Returns what it ended and whether more remain.
  */
 async function endAccessPage(ctx: MutationCtx, jobId: Id<"jobs">, closedAt: number): Promise<{ grants: number; shares: number; more: boolean }> {
   const grants = (await ctx.db.query("revealGrants").withIndex("by_job", (q) => q.eq("jobId", jobId).eq("status", "active")).take(CLOSE_PAGE + 1)).filter((g) => g.createdAt <= closedAt);
@@ -187,12 +187,14 @@ export async function closeJob(ctx: MutationCtx, capability: JobDraftCapability,
   });
 }
 
-/** Internal: the next page of a close, while the job is still closed by that same close. */
+/**
+ * Internal: the next page of a close. It runs to the end even if the job was reopened meanwhile, because every reveal
+ * and share made up to the close ends with it ("earlier reveals don't come back"); rows made after the close are never
+ * touched, so a reopened job's new reveals are safe.
+ */
 export const endJobAccess = internalMutation({
   args: { jobId: v.id("jobs"), closedAt: v.number() },
   handler: async (ctx, { jobId, closedAt }) => {
-    const job = await ctx.db.get(jobId);
-    if (!job || job.status !== "closed" || job.closedAt !== closedAt) return;
     const page = await endAccessPage(ctx, jobId, closedAt);
     if (page.more) await ctx.scheduler.runAfter(0, internal.authz.employerJobs.endJobAccess, { jobId, closedAt });
   },
