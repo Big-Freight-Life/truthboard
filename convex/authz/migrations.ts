@@ -1,5 +1,7 @@
 import { ConvexError, v } from "convex/values";
-import { internalAction, internalMutation, internalQuery, type DatabaseWriter, type MutationCtx } from "../_generated/server";
+import { internal } from "../_generated/api";
+import { internalAction, internalMutation, internalQuery, type ActionCtx, type DatabaseWriter, type MutationCtx } from "../_generated/server";
+import { appendAudit } from "./logs";
 
 /**
  * (SC1) Data migrations: versioned, idempotent, resumable in batches, with a dry run, and recorded in the
@@ -39,35 +41,163 @@ export const MAX_BATCH_SIZE = 1000;
 export const MIGRATIONS: readonly Migration[] = [];
 
 /** Refuses a registry with a malformed, duplicate or out-of-order id, or an out-of-range batch size. */
-export function checkRegistry(_migrations: readonly Migration[]): void {
-  throw new ConvexError("not_implemented");
+export function checkRegistry(migrations: readonly Migration[]): void {
+  const seen = new Set<string>();
+  let previous: string | null = null;
+  for (const migration of migrations) {
+    if (!MIGRATION_ID.test(migration.id)) throw new ConvexError("migration_invalid_id");
+    if (seen.has(migration.id)) throw new ConvexError("migration_duplicate_id");
+    if (previous !== null && migration.id < previous) throw new ConvexError("migration_out_of_order");
+    const size = migration.batchSize ?? DEFAULT_BATCH_SIZE;
+    if (!Number.isInteger(size) || size < 1 || size > MAX_BATCH_SIZE) throw new ConvexError("migration_invalid_batch_size");
+    seen.add(migration.id);
+    previous = migration.id;
+  }
 }
 
-/** One batch of one migration, recorded in `migrations` in the same transaction. */
-export async function runStep(_ctx: MutationCtx, _migrations: readonly Migration[], _migrationId: string, _dryRun: boolean): Promise<StepResult> {
-  throw new ConvexError("not_implemented");
+/**
+ * The database a dry run gets: the reads, built from an allow-list, and writes that refuse. Nothing else of the real
+ * handle (a table writer, say) is reachable, so a migration that forgets to check `dryRun` fails instead of writing.
+ */
+function readOnly(db: DatabaseWriter): DatabaseWriter {
+  const refuse = async (): Promise<never> => {
+    throw new ConvexError("dry_run_write");
+  };
+  return Object.freeze({
+    get: db.get.bind(db),
+    query: db.query.bind(db),
+    normalizeId: db.normalizeId.bind(db),
+    system: db.system,
+    insert: refuse,
+    patch: refuse,
+    replace: refuse,
+    delete: refuse,
+  }) as unknown as DatabaseWriter;
+}
+
+const record = (ctx: MutationCtx, migrationId: string, dryRun: boolean) =>
+  ctx.db.query("migrations").withIndex("by_migration_mode", (q) => q.eq("migrationId", migrationId).eq("dryRun", dryRun)).unique();
+
+function checkResult(result: MigrationBatchResult, startedFrom: string | null): MigrationBatchResult {
+  const sane = typeof result === "object" && result !== null && typeof result.done === "boolean" &&
+    (result.cursor === null || typeof result.cursor === "string") &&
+    Number.isInteger(result.changed) && result.changed >= 0;
+  if (!sane) throw new ConvexError("migration_invalid_result");
+  if (!result.done && result.cursor === startedFrom) throw new ConvexError("migration_no_progress");
+  return { cursor: result.cursor, done: result.done, changed: result.changed };
+}
+
+/**
+ * One batch of one migration, recorded in `migrations` in the same transaction: if the batch throws, neither its
+ * writes nor its record commit, and the next step retries it. A finished real run is skipped. A finished dry run is
+ * stale as soon as data changes, so a new dry run starts again from the beginning.
+ */
+export async function runStep(ctx: MutationCtx, migrations: readonly Migration[], migrationId: string, dryRun: boolean): Promise<StepResult> {
+  checkRegistry(migrations);
+  const migration = migrations.find((m) => m.id === migrationId);
+  if (migration === undefined) throw new ConvexError("unknown_migration");
+  const now = Date.now();
+  let row = await record(ctx, migrationId, dryRun);
+  if (row !== null && row.status === "done") {
+    if (!dryRun) return { done: true, skipped: true, batches: row.batches, changed: 0 };
+    await ctx.db.patch(row._id, { status: "running", started: now, finished: null, batches: 0, changed: 0, cursor: null });
+    row = (await ctx.db.get(row._id))!;
+  }
+  if (row === null) {
+    const id = await ctx.db.insert("migrations", { migrationId, dryRun, status: "running", started: now, finished: null, batches: 0, changed: 0, cursor: null });
+    row = (await ctx.db.get(id))!;
+  }
+  const batchSize = migration.batchSize ?? DEFAULT_BATCH_SIZE;
+  const db = dryRun ? readOnly(ctx.db) : ctx.db;
+  const result = checkResult(await migration.batch({ db }, { cursor: row.cursor, batchSize, dryRun }), row.cursor);
+  const batches = row.batches + 1;
+  await ctx.db.patch(row._id, {
+    status: result.done ? "done" : "running",
+    finished: result.done ? Date.now() : null,
+    batches,
+    changed: row.changed + result.changed,
+    cursor: result.cursor,
+  });
+  if (result.done && !dryRun) {
+    await appendAudit(ctx, { actorId: "system", action: "migration.done", targetKind: "migration", targetId: migrationId });
+  }
+  return { done: result.done, skipped: false, batches, changed: result.changed };
 }
 
 /** Runs steps until the migration is done; stops a run that exceeds `maxBatches`. */
-export async function runToEnd(_step: () => Promise<StepResult>, _maxBatches = 100_000): Promise<RunResult> {
-  throw new ConvexError("not_implemented");
+export async function runToEnd(step: () => Promise<StepResult>, maxBatches = 100_000): Promise<RunResult> {
+  let batches = 0;
+  let changed = 0;
+  while (batches < maxBatches) {
+    const result = await step();
+    if (result.skipped) return { skipped: true, batches: 0, changed: 0 };
+    batches += 1;
+    changed += result.changed;
+    if (result.done) return { skipped: false, batches, changed };
+  }
+  throw new ConvexError("migration_too_many_batches");
 }
 
 /** Marks an unfinished run failed (creating its record if its first batch never committed). A finished run stays done. */
-export async function recordFailure(_ctx: MutationCtx, _migrationId: string, _dryRun: boolean): Promise<void> {
-  throw new ConvexError("not_implemented");
+export async function recordFailure(ctx: MutationCtx, migrationId: string, dryRun: boolean): Promise<void> {
+  const row = await record(ctx, migrationId, dryRun);
+  if (row === null) {
+    const now = Date.now();
+    await ctx.db.insert("migrations", { migrationId, dryRun, status: "failed", started: now, finished: null, batches: 0, changed: 0, cursor: null });
+  } else if (row.status !== "done") {
+    await ctx.db.patch(row._id, { status: "failed" });
+  }
 }
 
 const stepArgs = { migrationId: v.string(), dryRun: v.boolean() };
-const notImplemented = async (): Promise<never> => {
-  throw new ConvexError("not_implemented");
-};
 
-export const step = internalMutation({ args: stepArgs, handler: notImplemented });
-export const markFailed = internalMutation({ args: stepArgs, handler: notImplemented });
-export const run = internalAction({ args: stepArgs, handler: async (): Promise<RunResult> => notImplemented() });
-export const runAll = internalAction({ args: { dryRun: v.boolean() }, handler: async (): Promise<(RunResult & { migrationId: string })[]> => notImplemented() });
+export const step = internalMutation({
+  args: stepArgs,
+  handler: (ctx, { migrationId, dryRun }): Promise<StepResult> => runStep(ctx, MIGRATIONS, migrationId, dryRun),
+});
+
+export const markFailed = internalMutation({
+  args: stepArgs,
+  handler: async (ctx, { migrationId, dryRun }) => {
+    if (!MIGRATIONS.some((m) => m.id === migrationId)) throw new ConvexError("unknown_migration");
+    await recordFailure(ctx, migrationId, dryRun);
+  },
+});
+
+type ActionRunner = { runMutation: ActionCtx["runMutation"] };
+
+async function runOne(ctx: ActionRunner, migrationId: string, dryRun: boolean): Promise<RunResult> {
+  if (!MIGRATIONS.some((m) => m.id === migrationId)) throw new ConvexError("unknown_migration");
+  try {
+    return await runToEnd(() => ctx.runMutation(internal.authz.migrations.step, { migrationId, dryRun }));
+  } catch (error) {
+    await ctx.runMutation(internal.authz.migrations.markFailed, { migrationId, dryRun });
+    throw error;
+  }
+}
+
+/** Runs one migration to the end, one transaction per batch. `npx convex run authz/migrations:run '{"migrationId": "...", "dryRun": true}'` */
+export const run = internalAction({
+  args: stepArgs,
+  handler: (ctx, { migrationId, dryRun }): Promise<RunResult> => runOne(ctx, migrationId, dryRun),
+});
+
+/** Runs every registered migration in order; stops at the first that fails. */
+export const runAll = internalAction({
+  args: { dryRun: v.boolean() },
+  handler: async (ctx, { dryRun }): Promise<(RunResult & { migrationId: string })[]> => {
+    checkRegistry(MIGRATIONS);
+    const results: (RunResult & { migrationId: string })[] = [];
+    for (const migration of MIGRATIONS) results.push({ migrationId: migration.id, ...(await runOne(ctx, migration.id, dryRun)) });
+    return results;
+  },
+});
+
+/** The migration records: ids, counts and times only. */
 export const status = internalQuery({
   args: {},
-  handler: async (): Promise<{ migrationId: string; dryRun: boolean; status: string; batches: number; changed: number; started: number; finished: number | null }[]> => notImplemented(),
+  handler: async (ctx) => {
+    const rows = await ctx.db.query("migrations").withIndex("by_creation_time").collect();
+    return rows.map(({ migrationId, dryRun, status, batches, changed, started, finished }) => ({ migrationId, dryRun, status, batches, changed, started, finished }));
+  },
 });
