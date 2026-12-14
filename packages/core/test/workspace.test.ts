@@ -122,6 +122,10 @@ describe("the workspace gate", () => {
       kind: "access-denied", need: "Admin", as: "hiring manager", back: null,
     });
     expect(workspaceGate(facts({ page: "racct", teamRole: "hiring_manager" }))).toEqual({ kind: "open" });
+    // Only a hiring manager keeps Your account there: no other account opens it through that exception.
+    expect(workspaceGate(facts({ page: "racct", role: "candidate", teamRole: null }))).toMatchObject({ kind: "access-denied", as: "candidate" });
+    expect(workspaceGate(facts({ page: "racct", role: "operator", teamRole: null }))).toMatchObject({ kind: "access-denied", as: "operator" });
+    expect(workspaceGate(facts({ page: "racct", teamRole: "viewer" }))).toMatchObject({ kind: "access-denied", as: "viewer" });
     expect(workspaceGate(facts({ area: "manager", page: "minbox", teamRole: "hiring_manager" }))).toEqual({ kind: "open" });
   });
 
@@ -167,9 +171,14 @@ describe("the workspace gate", () => {
   });
 
   it("refuses an unknown workspace area or role by default", () => {
-    expect(workspaceGate(facts({ area: "admin" as never }))).toMatchObject({ kind: "access-denied" });
-    expect(workspaceGate(facts({ role: "root" as never }))).toMatchObject({ kind: "access-denied" });
-    expect(workspaceGate(facts({ teamRole: "owner" as never }))).toMatchObject({ kind: "access-denied" });
+    // An unknown area names no account and no way back, whoever asks.
+    expect(workspaceGate(facts({ area: "admin" as never }))).toEqual({ kind: "access-denied", need: "Recruiter", as: null, back: null });
+    for (const area of ["candidate", "recruiter", "operator"] as const) {
+      expect(workspaceGate(facts({ area, role: "root" as never, teamRole: null }))).toEqual({ kind: "access-denied", need: area === "candidate" ? "Candidate" : area === "operator" ? "Operator" : "Recruiter", as: null, back: null });
+      // A name the label table inherits from Object is still unknown.
+      expect(workspaceGate(facts({ area, teamRole: "constructor" as never }))).toEqual({ kind: "access-denied", need: area === "candidate" ? "Candidate" : area === "operator" ? "Operator" : "Recruiter", as: null, back: null });
+      expect(workspaceGate(facts({ area, teamRole: "owner" as never }))).toEqual({ kind: "access-denied", need: area === "candidate" ? "Candidate" : area === "operator" ? "Operator" : "Recruiter", as: null, back: null });
+    }
     expect(workspaceGate(facts({ session: "maybe" as never }))).toEqual({ kind: "sign-in" });
   });
 });

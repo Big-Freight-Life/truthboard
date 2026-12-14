@@ -75,7 +75,7 @@ export function workspaceHome(area: WorkspaceArea | null): string | null {
 
 /** How the access-denied page names the account. */
 function accountLabel(role: GateFacts["role"], teamRole: TeamRole | null): AccountLabel {
-  if (role === "recruiter" && teamRole !== null) return ACCOUNT_LABEL[teamRole] ?? null;
+  if (role === "recruiter" && teamRole !== null) return TEAM_ROLES.has(teamRole) ? ACCOUNT_LABEL[teamRole] : null;
   return role !== null && ROLES.has(role) ? role : null;
 }
 
@@ -100,11 +100,11 @@ export function workspaceGate(facts: GateFacts): GateDecision {
   if (facts.session === "ended") return { kind: "session-expired" };
   if (facts.session !== "active") return { kind: "sign-in" };
   if (!(WORKSPACE_AREAS as readonly string[]).includes(area)) return { kind: "access-denied", need: "Recruiter", as: null, back: null };
-  const known = (role === null || ROLES.has(role)) && (teamRole === null || TEAM_ROLES.has(teamRole));
-  const as = known ? accountLabel(role, teamRole) : null;
-  const own = known ? accountWorkspace(role, teamRole) : null;
+  // A role or team role this build doesn't know gets no label and no workspace (both helpers return null), so it is
+  // denied below.
+  const as = accountLabel(role, teamRole);
+  const own = accountWorkspace(role, teamRole);
   const deny = (need: NeededRole = neededRole(area, page)): GateDecision => ({ kind: "access-denied", need, as, back: workspaceHome(own) });
-  if (!known) return deny();
   // No role chosen yet: role choice lives in the candidate workspace's entry page.
   if (role === null) return area === "candidate" ? { kind: "open" } : deny();
   // A hiring manager keeps Your account in the recruiter workspace (prototype `racct`).

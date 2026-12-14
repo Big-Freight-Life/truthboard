@@ -10,3 +10,9 @@ The profile form never fills in a value the company did not give: an empty indus
 choice, which the form requires. The name field is read-only once the company is approved or suspended (the server
 refuses a rename then). Review history shows the reviewer's optional message to the company, never the operator's
 internal reason, and Truthboard's own notices (such as a released domain claim) as "Truthboard".
+
+WS1: the page renders inside the server-side `Workspace` gate (a Recruiter, hiring manager or viewer gets Access denied
+from the server before any of this code loads) and uses the shared `WorkspaceTopBar`. An Admin sees Getting started
+(prototype system.js `gsChecklist`): the steps the server reads from the company, and Dismiss and Undo, saved for that
+Admin through `api.workspace.shell.setGettingStarted`. `TODO(J2, I1, R1)`: the job, requirements, invite and review
+steps join once their pages exist.
