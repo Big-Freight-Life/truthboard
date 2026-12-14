@@ -5,7 +5,7 @@ import { internal } from "../_generated/api";
 import { REAL_ISSUER_ENV } from "../identity/authProviders";
 import schema from "../schema";
 import { modules } from "../test.setup";
-import { checkRateLimits, enforceLimit, MAX_CAPACITY, MAX_SUBJECT_LENGTH, RATE_LIMITS, rateLimitedError, takeTokens, type RateLimit } from "./rateLimit";
+import { checkRateLimits, DEFAULT_SWEEP_BATCH, enforceLimit, MAX_CAPACITY, MAX_SUBJECT_LENGTH, MAX_SWEEP_BATCH, RATE_LIMITS, rateLimitedError, sweepFullBuckets, takeTokens, type RateLimit } from "./rateLimit";
 import { rateLimitSmokeEnabled } from "./rateLimitSmoke";
 
 const HOUR = 3_600_000;
@@ -16,6 +16,7 @@ const world = () => convexTest(schema, modules);
 type T = ReturnType<typeof world>;
 const take = (t: T, args: { use?: string; subject?: string; limit?: RateLimit; cost?: number; now: number }) =>
   t.run((ctx) => takeTokens(ctx, { use: args.use ?? "public.support", subject: args.subject ?? "someone@example.com", limit: args.limit ?? limit, cost: args.cost, now: args.now }));
+const t_sweep = (t: T, now: number, batchSize?: number) => t.run((ctx) => sweepFullBuckets(ctx, { now, batchSize }));
 const buckets = (t: T) => t.run((ctx) => ctx.db.query("rateBuckets").collect());
 const outcome = (p: Promise<unknown>) =>
   p.then(
@@ -127,7 +128,7 @@ describe("(RL1) the token bucket", () => {
     expect(rows.length).toBe(6);
     for (const row of rows) {
       expect(row.key).toMatch(/^[0-9a-f]{64}$/);
-      expect(Object.keys(row).sort()).toEqual(["_creationTime", "_id", "key", "tokens", "updatedAt"]);
+      expect(Object.keys(row).sort()).toEqual(["_creationTime", "_id", "fullAt", "key", "tokens", "updatedAt"]);
     }
     const stored = JSON.stringify(rows);
     for (const text of [...subjects, "public.support", "public.report", "example.com"]) expect(stored).not.toContain(text);
@@ -151,23 +152,46 @@ describe("(RL1) the token bucket", () => {
     expect(await pattern(ids.candidate)).toEqual(await pattern(ids.recruiter));
     // The module reads and writes only its own table, so it cannot look anyone up.
     const code = readFileSync(new URL("./rateLimit.ts", import.meta.url), "utf8").replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/.*$/gm, "");
-    expect([...code.matchAll(/query\("([^"]+)"\)/g)].map((m) => m[1])).toEqual(["rateBuckets"]);
+    expect([...code.matchAll(/query\("([^"]+)"\)/g)].map((m) => m[1])).toEqual(["rateBuckets", "rateBuckets"]);
+    expect([...code.matchAll(/\.delete\(([^)]*)\)/g)].map((m) => m[1])).toEqual(["bucket._id"]);
     expect([...code.matchAll(/insert\("([^"]+)"/g)].map((m) => m[1])).toEqual(["rateBuckets"]);
     expect(code).not.toMatch(/\.get\(|candidateSettings|users|memberships|role/);
   });
 });
 
 describe("(RL1) a limited request gets a plain message, never a silent drop", () => {
-  it("rateLimitedError says when to try again, in plain words", () => {
-    expect(rateLimitedError(1)).toEqual({ code: "rate_limited", retryAfterSeconds: 1, message: "Too many attempts. Try again in a minute." });
-    expect(rateLimitedError(59_000).message).toBe("Too many attempts. Try again in a minute.");
-    expect(rateLimitedError(60_000)).toEqual({ code: "rate_limited", retryAfterSeconds: 60, message: "Too many attempts. Try again in a minute." });
+  it("rateLimitedError says when to try again in minutes, rounded up and never under 1", () => {
+    expect(rateLimitedError(0)).toEqual({ code: "rate_limited", retryAfterSeconds: 1, message: "Too many attempts. Try again in about 1 minute." });
+    expect(rateLimitedError(-5_000)).toEqual({ code: "rate_limited", retryAfterSeconds: 1, message: "Too many attempts. Try again in about 1 minute." });
+    expect(rateLimitedError(1)).toEqual({ code: "rate_limited", retryAfterSeconds: 1, message: "Too many attempts. Try again in about 1 minute." });
+    expect(rateLimitedError(59_000).message).toBe("Too many attempts. Try again in about 1 minute.");
+    expect(rateLimitedError(60_000)).toEqual({ code: "rate_limited", retryAfterSeconds: 60, message: "Too many attempts. Try again in about 1 minute." });
     expect(rateLimitedError(60_001).message).toBe("Too many attempts. Try again in about 2 minutes.");
     expect(rateLimitedError(20 * 60_000).message).toBe("Too many attempts. Try again in about 20 minutes.");
-    expect(rateLimitedError(90 * 60_000).message).toBe("Too many attempts. Try again in about 90 minutes.");
-    expect(rateLimitedError(90 * 60_000 + 1).message).toBe("Too many attempts. Try again in about 2 hours.");
-    expect(rateLimitedError(5 * HOUR).message).toBe("Too many attempts. Try again in about 5 hours.");
-    expect(rateLimitedError(5 * HOUR + 1).retryAfterSeconds).toBe(5 * 3600 + 1);
+    expect(rateLimitedError(90 * 60_000 + 1).message).toBe("Too many attempts. Try again in about 91 minutes.");
+    expect(rateLimitedError(5 * HOUR).message).toBe("Too many attempts. Try again in about 300 minutes.");
+    expect(rateLimitedError(5 * HOUR + 1)).toEqual({ code: "rate_limited", retryAfterSeconds: 5 * 3600 + 1, message: "Too many attempts. Try again in about 301 minutes." });
+  });
+
+  it("the refusal is the same for every use and subject, so it never tells whether an account or email exists", async () => {
+    const t = world();
+    await t.run((ctx) => ctx.db.insert("users", { role: "candidate", createdAt: 1 }));
+    const refusal = async (use: string, subject: string) => {
+      const enforce = () => t.run((ctx) => enforceLimit(ctx, { use, subject, limit, now: T0 }));
+      for (let i = 0; i < 3; i++) await enforce();
+      return enforce().then(
+        () => null,
+        (error: unknown) => (error as { data?: unknown }).data,
+      );
+    };
+    const subjects = ["registered@example.com", "nobody-here@example.com", "user_abc123", "x"];
+    const seen = [];
+    for (const use of ["public.privacy-code", "public.support", "agent.token"]) {
+      for (const subject of subjects) seen.push(await refusal(use, subject));
+    }
+    for (const data of seen) expect(data).toEqual({ code: "rate_limited", retryAfterSeconds: 1200, message: "Too many attempts. Try again in about 20 minutes." });
+    const text = JSON.stringify(seen);
+    for (const word of [...subjects, "example.com", "public", "agent", "support"]) expect(text).not.toContain(word);
   });
 
   it("enforceLimit throws rate_limited with the message once the bucket is empty, and lets earlier requests through", async () => {
@@ -179,6 +203,113 @@ describe("(RL1) a limited request gets a plain message, never a silent drop", ()
       (error: unknown) => (error as { data?: unknown }).data,
     );
     expect(refused).toEqual({ code: "rate_limited", retryAfterSeconds: 1200, message: "Too many attempts. Try again in about 20 minutes." });
+  });
+});
+
+describe("(RL1) a full bucket is the same as no bucket, and the sweep deletes it", () => {
+  const row = async (t: T) => {
+    const rows = await buckets(t);
+    return rows.length === 0 ? null : { tokens: rows[0]!.tokens, updatedAt: rows[0]!.updatedAt, fullAt: rows[0]!.fullAt };
+  };
+
+  it("a bucket records when it will be full again, rounded up", async () => {
+    const t = world();
+    await take(t, { now: T0 });
+    expect(await row(t)).toEqual({ tokens: 2, updatedAt: T0, fullAt: T0 + limit.refillEveryMs });
+    await take(t, { cost: 2, now: T0 });
+    expect(await row(t)).toEqual({ tokens: 0, updatedAt: T0, fullAt: T0 + 3 * limit.refillEveryMs });
+    // A third of a token refilled, one taken back out: a bucket of 2/3 of a token tops up in 2⅓ intervals, rounded up.
+    const odd: RateLimit = { capacity: 3, refillEveryMs: 1001 };
+    const t2 = world();
+    await take(t2, { limit: odd, cost: 3, now: T0 });
+    await take(t2, { limit: odd, now: T0 + 1001 + 333 });
+    const after = (await row(t2))!;
+    expect(after.updatedAt).toBe(T0 + 1334);
+    expect(after.fullAt).toBe(after.updatedAt + Math.ceil((3 - after.tokens) * 1001));
+    expect(after.fullAt).toBeGreaterThanOrEqual(after.updatedAt + (3 - after.tokens) * 1001);
+  });
+
+  it("deleting a full bucket never changes the next decision or what is stored after it", async () => {
+    // A fixed pseudo-random walk over limits, costs and times, including fractional tokens and a clock that goes back.
+    let seed = 7;
+    const rand = (n: number) => {
+      seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648;
+      return seed % n;
+    };
+    const limits: RateLimit[] = [limit, { capacity: 1, refillEveryMs: 1000 }, { capacity: 7, refillEveryMs: 1337 }, { capacity: 50, refillEveryMs: 3 * HOUR }];
+    let compared = 0;
+    for (let run = 0; run < 24; run++) {
+      const lim = limits[run % limits.length]!;
+      const kept = world();
+      const swept = world();
+      let now = T0;
+      for (let step = 0; step < 6; step++) {
+        const cost = 1 + rand(lim.capacity);
+        await take(kept, { limit: lim, cost, now });
+        await take(swept, { limit: lim, cost, now });
+        now += rand(5) === 0 ? -rand(lim.refillEveryMs) : rand(2 * lim.capacity * lim.refillEveryMs);
+      }
+      const bucket = (await row(kept))!;
+      // At (or after) fullAt, delete the bucket in one world only, then take the same cost in both.
+      const at = Math.max(now, bucket.fullAt) + rand(2) * rand(lim.refillEveryMs);
+      expect(await t_sweep(swept, at)).toEqual({ deleted: 1, more: false });
+      expect(await row(swept)).toBeNull();
+      const cost = 1 + rand(lim.capacity);
+      expect(await take(swept, { limit: lim, cost, now: at }), `run ${run}`).toEqual(await take(kept, { limit: lim, cost, now: at }));
+      expect(await row(swept), `run ${run}`).toEqual(await row(kept));
+      compared++;
+    }
+    expect(compared).toBe(24);
+  });
+
+  it("a bucket that is not yet full is never swept, even a millisecond before", async () => {
+    const t = world();
+    for (let i = 0; i < 3; i++) await take(t, { now: T0 });
+    const { fullAt } = (await row(t))!;
+    expect(await t_sweep(t, fullAt - 1)).toEqual({ deleted: 0, more: false });
+    expect((await take(t, { cost: 3, now: fullAt - 1 })).ok).toBe(false);
+    expect(await t_sweep(t, fullAt)).toEqual({ deleted: 1, more: false });
+  });
+
+  it("sweeps in bounded batches, oldest first, and leaves buckets still refilling", async () => {
+    const t = world();
+    for (let i = 0; i < 7; i++) await take(t, { subject: `full-${i}`, now: T0 + i });
+    for (let i = 0; i < 2; i++) await take(t, { subject: `busy-${i}`, cost: 3, now: T0 + HOUR });
+    const now = T0 + HOUR; // the first seven refilled one token by T0 + 20 minutes; the last two are empty
+    const fullAts = async () => (await buckets(t)).map((b) => b.fullAt).sort((a, b) => a - b);
+    const before = await fullAts();
+    expect(await t_sweep(t, now, 3)).toEqual({ deleted: 3, more: true });
+    expect(await fullAts()).toEqual(before.slice(3));
+    expect(await t_sweep(t, now, 3)).toEqual({ deleted: 3, more: true });
+    expect(await t_sweep(t, now, 3)).toEqual({ deleted: 1, more: false });
+    expect(await t_sweep(t, now, 3)).toEqual({ deleted: 0, more: false });
+    expect((await buckets(t)).length).toBe(2);
+    // Exactly a batch left: one call takes them all and says nothing remains.
+    expect(await t_sweep(t, now + 3 * limit.refillEveryMs, 2)).toEqual({ deleted: 2, more: false });
+  });
+
+  it("refuses a batch size or time it should not use", async () => {
+    const t = world();
+    for (const batchSize of [0, -1, 1.5, MAX_SWEEP_BATCH + 1, Number.NaN]) {
+      expect(await outcome(t.run((ctx) => sweepFullBuckets(ctx, { now: T0, batchSize }))), String(batchSize)).toBe("rate_limit_invalid_batch");
+    }
+    expect(await outcome(t.run((ctx) => sweepFullBuckets(ctx, { now: Number.NaN })))).toBe("rate_limit_invalid_time");
+    expect(await outcome(t.run((ctx) => sweepFullBuckets(ctx, { now: T0, batchSize: MAX_SWEEP_BATCH })))).toBe("ok");
+    expect(DEFAULT_SWEEP_BATCH).toBeLessThanOrEqual(MAX_SWEEP_BATCH);
+  });
+
+  it("the scheduled sweep is internal, uses the clock and the default batch", async () => {
+    const t = world();
+    const longAgo = Date.now() - 400 * 24 * HOUR;
+    for (let i = 0; i < DEFAULT_SWEEP_BATCH + 2; i++) await take(t, { subject: `old-${i}`, now: longAgo });
+    await take(t, { subject: "recent", cost: 3, now: Date.now() });
+    expect(await t.mutation(internal.authz.rateLimit.sweepRateBuckets, {})).toEqual({ deleted: DEFAULT_SWEEP_BATCH, more: true });
+    expect(await t.mutation(internal.authz.rateLimit.sweepRateBuckets, { batchSize: 5 })).toEqual({ deleted: 2, more: false });
+    expect((await buckets(t)).length).toBe(1);
+    expect(await outcome(t.mutation(internal.authz.rateLimit.sweepRateBuckets, { batchSize: 0 }))).toBe("rate_limit_invalid_batch");
+    const { sweepRateBuckets } = (await import("./rateLimit")) as unknown as { sweepRateBuckets: { isInternal?: boolean; isPublic?: boolean } };
+    expect(sweepRateBuckets.isInternal).toBe(true);
+    expect(sweepRateBuckets.isPublic).not.toBe(true);
   });
 });
 

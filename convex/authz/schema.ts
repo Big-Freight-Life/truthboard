@@ -231,5 +231,7 @@ export const authzTables = {
     key: v.string(),
     tokens: v.number(),
     updatedAt: v.number(),
-  }).index("by_key", ["key"]),
+    // When the bucket will be full again: from then on it is the same as no bucket, and the sweep may delete it.
+    fullAt: v.number(),
+  }).index("by_key", ["key"]).index("by_full_at", ["fullAt"]),
 };
