@@ -246,8 +246,6 @@ export const authorize: Authorize = async (ctx, request) => {
     case "operator.dataRequests":
     case "operator.policies":
     case "operator.home":
-      // WS1 contract: refused until Operator Home's reader lands.
-      if (request.op === "operator.home") return deny("wrong_role");
       return actor.role === "operator" ? allow(request, actor) : deny("wrong_role");
 
     // Z2: the caller's own rows, for anyone with a role. The user id comes from the session, never the request.

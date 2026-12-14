@@ -48,22 +48,76 @@ export type GateDecision =
   | { kind: "access-denied"; need: NeededRole; as: AccountLabel; back: string | null }
   | { kind: "account-suspended" };
 
+const ROLES = new Set(["candidate", "recruiter", "operator"]);
+const TEAM_ROLES = new Set(["admin", "recruiter", "hiring_manager", "viewer"]);
+const ACCOUNT_LABEL: Record<TeamRole, AccountLabel> = { admin: "admin", recruiter: "recruiter", hiring_manager: "hiring manager", viewer: "viewer" };
+const isAdminPage = (page: string) => (ADMIN_PAGES as readonly string[]).includes(page);
+const isEvidencePage = (page: string) => (EVIDENCE_PAGES as readonly string[]).includes(page);
+/** The hiring manager's own page in the recruiter workspace (prototype `racct`, Your account). */
+const OWN_ACCOUNT_PAGE = "racct";
+
 /** The workspace an account works in: a hiring manager's is `manager`; an account with no role has none yet. */
 export function accountWorkspace(role: GateFacts["role"], teamRole: TeamRole | null): WorkspaceArea | null {
-  void role; void teamRole;
-  return null; // WS1 contract: implemented with the rules below.
+  if (role === "candidate") return "candidate";
+  if (role === "operator") return "operator";
+  if (role !== "recruiter") return null;
+  if (teamRole === null || teamRole === "admin" || teamRole === "recruiter") return "recruiter";
+  if (teamRole === "hiring_manager") return "manager";
+  return null; // a viewer, or a team role this build doesn't know, opens nothing
 }
 
 /** Where an account's workspace starts, or `null` while that workspace has no page yet. */
 export function workspaceHome(area: WorkspaceArea | null): string | null {
-  void area;
+  // TODO(HM1): the hiring manager workspace's first page.
+  if (area === "candidate" || area === "recruiter" || area === "operator") return `/${area}`;
   return null;
 }
 
-/** What to show instead of a workspace page, or `open`. Deny by default until the rules land. */
+/** How the access-denied page names the account. */
+function accountLabel(role: GateFacts["role"], teamRole: TeamRole | null): AccountLabel {
+  if (role === "recruiter" && teamRole !== null) return ACCOUNT_LABEL[teamRole] ?? null;
+  return role !== null && ROLES.has(role) ? role : null;
+}
+
+/** The role a page needs, as the access-denied page names it. */
+function neededRole(area: WorkspaceArea, page: string): NeededRole {
+  if (area === "candidate") return "Candidate";
+  if (area === "operator") return "Operator";
+  if (area === "manager") return "Hiring manager";
+  return isAdminPage(page) ? "Admin" : "Recruiter";
+}
+
+/**
+ * What to show instead of a workspace page, or `open` (prototype `sysGate`). Maintenance and an ended session win over
+ * everything, so they come before the sign-in check. Then: another workspace's page is denied, naming the account's
+ * own home; within the recruiter workspace the company role decides; a suspended company can't open evidence pages.
+ * Anything this build doesn't recognize is denied.
+ */
 export function workspaceGate(facts: GateFacts): GateDecision {
-  void facts;
-  return { kind: "sign-in" };
+  const { area, page, role, teamRole } = facts;
+  // The operator workspace stays reachable in maintenance, so an operator can end it.
+  if (facts.maintenance && area !== "operator") return { kind: "maintenance" };
+  if (facts.session === "ended") return { kind: "session-expired" };
+  if (facts.session !== "active") return { kind: "sign-in" };
+  if (!(WORKSPACE_AREAS as readonly string[]).includes(area)) return { kind: "access-denied", need: "Recruiter", as: null, back: null };
+  const known = (role === null || ROLES.has(role)) && (teamRole === null || TEAM_ROLES.has(teamRole));
+  const as = known ? accountLabel(role, teamRole) : null;
+  const own = known ? accountWorkspace(role, teamRole) : null;
+  const deny = (need: NeededRole = neededRole(area, page)): GateDecision => ({ kind: "access-denied", need, as, back: workspaceHome(own) });
+  if (!known) return deny();
+  // No role chosen yet: role choice lives in the candidate workspace's entry page.
+  if (role === null) return area === "candidate" ? { kind: "open" } : deny();
+  // A hiring manager keeps Your account in the recruiter workspace (prototype `racct`).
+  const ownAccount = area === "recruiter" && page === OWN_ACCOUNT_PAGE && teamRole === "hiring_manager";
+  if (own !== area && !ownAccount) return deny();
+  // Admin pages need the Admin role; an employer account with no company may open Admin to set one up.
+  if (area === "recruiter" && isAdminPage(page) && teamRole !== null && teamRole !== "admin") return deny("Admin");
+  // A suspended company keeps its account, Admin and records, but can't read evidence. A single-company instance has no
+  // approval rules to suspend a company under.
+  if ((area === "recruiter" || area === "manager") && facts.companyStatus === "suspended" && !facts.single && isEvidencePage(page)) {
+    return { kind: "account-suspended" };
+  }
+  return { kind: "open" };
 }
 
 /** A Getting started step the Admin's checklist shows (prototype `gsSteps`), read from real company state. */
@@ -75,6 +129,9 @@ export type GettingStartedStep = { id: GettingStartedStepId; done: boolean };
  * I1 adds `invite` (send the invite link), R1 adds `review` (review your first candidate). TODO(J2, I1, R1).
  */
 export function gettingStartedSteps(company: { status: CompanyStatusName; domainVerified: boolean }): GettingStartedStep[] {
-  void company;
-  return [];
+  // A company exists once it is set up, whatever its status (prototype: `!!c.name && c.status !== 'none'`).
+  return [
+    { id: "company", done: true },
+    { id: "verify", done: company.domainVerified === true },
+  ];
 }

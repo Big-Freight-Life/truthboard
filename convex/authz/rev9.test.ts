@@ -81,6 +81,7 @@ describe("(Z2) operator operations", () => {
     const w = await buildRolesWorld();
     for (const request of OPERATOR_OPS) {
       const op = request.op as OperatorOperation;
+      if (op === "operator.home") continue; // its own short list: the next test
       const status = OPERATOR_ENUMS[op].status![0]!;
       const row = {
         _id: w.ids.job as string,
@@ -105,13 +106,30 @@ describe("(Z2) operator operations", () => {
     }
   });
 
+  it("(WS1) Operator Home's payload carries a queue name and two numbers, nothing else", async () => {
+    const w = await buildRolesWorld();
+    const capability = (await capabilityOf(w, "operator", { op: "operator.home" })) as Capability<OperatorOperation>;
+    const row = { queue: "companies", openCount: 2, ageDays: 3, _id: w.ids.job as string, status: "open", companyId: w.ids.company, candidateId: w.ids.candidate, requestText: "Please look again" };
+    expect(operatorFields(capability, row, ["queue", "openCount", "ageDays"])).toEqual({ queue: "companies", openCount: 2, ageDays: 3 });
+    expect(operatorFields(capability, { ...row, ageDays: null }, ["queue", "openCount", "ageDays"])).toEqual({ queue: "companies", openCount: 2, ageDays: null });
+    for (const field of ["_id", "status", "companyId"] as const) expect(refusedBy(() => operatorFields(capability, row, ["queue", field]))).toBe("not_listed");
+    for (const field of ["candidateId", "requestText"] as const) expect(refusedBy(() => operatorFields(capability, row, ["queue", field]))).toBe("never");
+    for (const value of ["Companies", "candidates", "Please look again", ""]) expect(refusedBy(() => operatorFields(capability, { queue: value }, ["queue"]))).toBe("not_enum_value");
+    expect(refusedBy(() => operatorFields(capability, { openCount: "2" }, ["openCount"]))).toBe("wrong_kind");
+  });
+
   it("enum fields hold only their operation's listed values, never free text", async () => {
     const w = await buildRolesWorld();
     for (const request of OPERATOR_OPS) {
       const op = request.op as OperatorOperation;
       const capability = (await capabilityOf(w, "operator", request)) as Capability<OperatorOperation>;
-      for (const field of ["kind", "type", "topic", "status", "outcome", "routedTo"] as const) {
+      for (const field of ["kind", "type", "topic", "status", "outcome", "routedTo", "queue"] as const) {
         const listed = OPERATOR_ENUMS[op][field] ?? [];
+        // (WS1) A field off the operation's own list is refused before its value is looked at.
+        if (!OPERATOR_FIELDS[op].includes(field)) {
+          expect(refusedBy(() => operatorFields(capability, { [field]: listed[0] ?? "x" }, [field]))).toBe("not_listed");
+          continue;
+        }
         for (const value of listed) expect(operatorFields(capability, { [field]: value }, [field])).toEqual({ [field]: value });
         for (const value of ["Please look again at my Python evidence", "Ada Lovelace", "done ", "DONE", ""]) {
           expect(refusedBy(() => operatorFields(capability, { [field]: value }, [field]))).toBe("not_enum_value");
@@ -123,7 +141,7 @@ describe("(Z2) operator operations", () => {
       }
       // A value listed for another operation does not pass here.
       const elsewhere = op === "operator.support" ? "takedown" : "accessibility";
-      if (!(OPERATOR_ENUMS[op].kind ?? []).includes(elsewhere)) expect(refusedBy(() => operatorFields(capability, { kind: elsewhere }, ["kind"]))).toBe("not_enum_value");
+      if (OPERATOR_FIELDS[op].includes("kind") && !(OPERATOR_ENUMS[op].kind ?? []).includes(elsewhere)) expect(refusedBy(() => operatorFields(capability, { kind: elsewhere }, ["kind"]))).toBe("not_enum_value");
     }
   });
 

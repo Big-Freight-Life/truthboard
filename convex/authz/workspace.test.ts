@@ -90,8 +90,17 @@ describe("the workspace gate, on the server", () => {
   it("asks a visitor to sign in, and shows Session expired for a session whose account is gone", async () => {
     const w = await buildShellWorld();
     expect(await gate(w, null, "recruiter", "jobs")).toEqual({ decision: { kind: "sign-in" }, account: null, companyName: null });
-    // Signed in with an identity no account is linked to (deleted, or never chose a role through this provider).
-    expect(await gate(w, "ghost", "recruiter", "jobs")).toEqual({ decision: { kind: "session-expired" }, account: null, companyName: null });
+    // Signed in, with no role chosen yet: only the candidate workspace's role choice opens.
+    expect(await gate(w, "ghost", "recruiter", "jobs")).toEqual({
+      decision: { kind: "access-denied", need: "Recruiter", as: null, back: null }, account: { as: null, workspaces: [] }, companyName: null,
+    });
+    expect((await gate(w, "ghost", "candidate", "home")).decision).toEqual({ kind: "open" });
+    // A link whose account is gone: the session ended.
+    await w.t.run(async (ctx) => {
+      const link = (await ctx.db.query("identities").withIndex("by_provider_subject", (q) => q.eq("provider", "stand-in").eq("subject", "candidate")).unique())!;
+      await ctx.db.delete(link.userId);
+    });
+    expect(await gate(w, "candidate", "candidate", "home")).toEqual({ decision: { kind: "session-expired" }, account: null, companyName: null });
     // The provider reported the account deleted: the session ends.
     await w.t.run((ctx) => ctx.db.insert("webhookEvents", { provider: "stand-in", eventId: "evt_1", type: "user.deleted", subject: "admin", occurredAt: 1, processedAt: 1 }));
     expect((await gate(w, "admin", "recruiter", "company")).decision).toEqual({ kind: "session-expired" });
@@ -196,7 +205,8 @@ describe("Operator Home", () => {
     await putCompany(w, "Newer", "unreviewed", now - DAY / 2);
     await putCompany(w, "Waiting for info", "needs-info", now - 9 * DAY);
     await putCompany(w, "Not submitted", "unreviewed");
-    expect(await home(w)).toEqual([{ queue: "companies", openCount: 3, ageDays: 3 }]);
+    // Submitted and unreviewed only: a needs-info company waits on itself, and an unsubmitted one hasn't asked yet.
+    expect(await home(w)).toEqual([{ queue: "companies", openCount: 2, ageDays: 3 }]);
     expect((await audit(w)).map((e) => [e.action, e.actorId, e.targetKind, e.targetId])).toEqual([["operator.home.read", w.ids.operator, "operator", "home"]]);
   });
 

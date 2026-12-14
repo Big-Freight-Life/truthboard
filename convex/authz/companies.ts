@@ -6,6 +6,7 @@ import {
   companyProfileProblem,
   emailDomain,
   emailMatchesDomain,
+  gettingStartedSteps,
   invitationLive,
   inviteProblem,
   isFreeEmailDomain,
@@ -14,6 +15,7 @@ import {
   verificationHost,
   visibleText,
   type CompanyProfileInput,
+  type GettingStartedStep,
   type InviteRole,
 } from "@truthboard/core";
 import { ConvexError, v } from "convex/values";
@@ -27,6 +29,7 @@ import { authorize } from "./index";
 import { requireCompanyAdmin } from "./employer";
 import { approveSingleCompany, instanceMode, singleInstanceCompany, singleModeSetupClosed } from "./instance";
 import { appendAudit } from "./logs";
+import { gettingStartedDismissed } from "./workspace";
 
 /**
  * J1: company setup, domain verification and the team (spec 6 step 2, 6b; build plan J1; prototype company.js).
@@ -396,7 +399,7 @@ export type CompanyHome =
       runFor: string | null;
       invitations: Awaited<ReturnType<typeof readOwnInvitations>>;
     }
-  | ({ state: "admin"; mode: InstanceMode } & Awaited<ReturnType<typeof readCompany>>)
+  | ({ state: "admin"; mode: InstanceMode; gettingStarted: { steps: GettingStartedStep[]; dismissed: boolean } } & Awaited<ReturnType<typeof readCompany>>)
   | { state: "member"; companyName: string; role: Doc<"memberships">["role"] }
   | { state: "forbidden" };
 
@@ -417,7 +420,12 @@ export async function companyHome(ctx: QueryCtx): Promise<CompanyHome> {
   if (!self.allowed) return { state: "forbidden" };
   const membership = (await ctx.db.query("memberships").withIndex("by_user", (q) => q.eq("userId", self.capability.actor.userId)).collect()).find((m) => m.status === "active")!;
   const settings = await authorize(ctx, { op: "employer.companySettings", companyId: membership.companyId });
-  if (settings.allowed) return { state: "admin", mode: await instanceMode(ctx), ...(await readCompany(ctx, settings.capability)) };
+  if (settings.allowed) {
+    const company = (await ctx.db.get(membership.companyId))!;
+    // (WS1) Getting started, read from the company's real state; the dismissal is this Admin's own.
+    const gettingStarted = { steps: gettingStartedSteps(company), dismissed: await gettingStartedDismissed(ctx, self.capability.actor.userId) };
+    return { state: "admin", mode: await instanceMode(ctx), gettingStarted, ...(await readCompany(ctx, settings.capability)) };
+  }
   const company = await ctx.db.get(membership.companyId);
   return { state: "member", companyName: company?.name ?? "", role: membership.role };
 }
