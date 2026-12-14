@@ -93,7 +93,7 @@ export async function candidateGate(
   if (settings?.deleted) return "candidate_deleted";
   if (!settings || !settings.visible) return "candidate_hidden";
   // C4: hidden until the current consent is accepted with every point on and publication rights are attested.
-  if (!readyForEmployers({ consent: settings.consent, rightsAttestedAt: settings.rightsAttestedAt })) return "consent_not_in_force";
+  if (!readyForEmployers({ consent: settings?.consent, rightsAttestedAt: settings?.rightsAttestedAt })) return "consent_not_in_force";
   const block = await ctx.db
     .query("blocks")
     .withIndex("by_candidate_company", (q) => q.eq("candidateId", scope.candidateId).eq("companyId", scope.companyId))

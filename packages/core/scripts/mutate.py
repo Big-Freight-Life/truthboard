@@ -833,7 +833,7 @@ MC = [
     ("convex/authz/logs.ts", 'JSON.stringify(["audit", f.seq, f.at, f.actorId, f.action, f.targetKind, f.targetId, f.reason, prevHash])', 'JSON.stringify(["audit", f.seq, f.at, f.actorId, f.targetKind, f.targetId, f.reason, prevHash])'),
     ("convex/authz/logs.ts", 'JSON.stringify(["audit", f.seq, f.at, f.actorId, f.action, f.targetKind, f.targetId, f.reason, prevHash])', 'JSON.stringify(["audit", f.seq, f.at, f.actorId, f.action, f.targetKind, f.targetId, prevHash])'),
     # C4: consent gate, name blocks, the candidate's own account, access log, blocks and export
-    ("convex/authz/index.ts", '  if (!readyForEmployers({ consent: settings.consent, rightsAttestedAt: settings.rightsAttestedAt })) return "consent_not_in_force";\n', ""),
+    ("convex/authz/index.ts", '  if (!readyForEmployers({ consent: settings?.consent, rightsAttestedAt: settings?.rightsAttestedAt })) return "consent_not_in_force";\n', ""),
     ("convex/authz/index.ts", 'if (nameBlock) return "candidate_blocks_company";', ""),
     ("convex/authz/index.ts", 'const nameKey = company ? companyNameKey(company.name) : "";', 'const nameKey = company ? company.name : "";'),
     ("convex/authz/index.ts", '.eq("candidateId", scope.candidateId).eq("nameKey", nameKey))', '.eq("candidateId", scope.candidateId))'),
