@@ -4,8 +4,7 @@ import { checkTwice } from '../ci/check-migrations-twice.mjs';
 
 const r = (migrationId, skipped, changed) => ({ migrationId, skipped, batches: skipped ? 0 : 1, changed });
 
-test('(SC1) a clean twice-run passes, including an empty registry', () => {
-  assert.deepEqual(checkTwice([], [], [], []), []);
+test('(SC1) a clean twice-run passes', () => {
   assert.deepEqual(checkTwice([r('a', false, 3), r('b', false, 0)], [r('a', false, 3), r('b', false, 0)], [r('a', true, 0), r('b', true, 0)], [r('a', false, 0), r('b', false, 0)]), []);
 });
 
@@ -22,4 +21,9 @@ test('(SC1) a twice-run that is not idempotent, re-runs, mispredicts or drifts f
     'not a list': { ...ok, second: { migrationId: 'a' } },
   };
   for (const [name, c] of Object.entries(cases)) assert.ok(checkTwice(c.dry, c.first, c.second, c.after).length >= 1, name);
+});
+
+test('(SC1 follow-up) a twice-run of nothing, or one that changed nothing, fails', () => {
+  assert.ok(checkTwice([], [], [], []).some((p) => p.includes('no migration ran')));
+  assert.ok(checkTwice([r('a', false, 0)], [r('a', false, 0)], [r('a', true, 0)], [r('a', false, 0)]).some((p) => p.includes('changed nothing')));
 });

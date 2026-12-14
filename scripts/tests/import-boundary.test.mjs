@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { convexFiles, findBadModuleNames, findUnindexedQueries, findViolations, OPERATOR_PAYLOAD_NAMES, REV9_OPERATOR_OPS, Z2_TABLES } from '../import-boundary.mjs';
+import { convexFiles, findBadModuleNames, findUnboundedReads, findUnindexedQueries, findViolations, listFullReads, OPERATOR_PAYLOAD_NAMES, REV9_OPERATOR_OPS, Z2_TABLES } from '../import-boundary.mjs';
 
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 
@@ -403,4 +403,62 @@ test('(SC1) the index check accepts withIndex and withSearchIndex, with or witho
   ];
   for (const text of good) assert.deepEqual(findUnindexedQueries([{ file: 'convex/notes/list.ts', text }]), [], text);
   assert.deepEqual(findUnindexedQueries([{ file: 'convex/_generated/server.ts', text: 'db.query("x").collect();' }]), []);
+});
+
+test('(SC1 follow-up) the index check follows any variable that holds the database handle', () => {
+  const aliased = [
+    'export const f = query(async (ctx) => { const store = ctx.db; return store.query("notes").collect(); });',
+    'export const f = query(async (ctx) => { const { db: store } = ctx; return store.query("notes").collect(); });',
+    'export const f = query(async ({ db: store }) => store.query("notes").collect());',
+    'export const f = query(async (ctx) => { let store; store = ctx.db; return store.query("notes").collect(); });',
+    'export const f = query(async (ctx) => { const a = ctx.db; const b = a; return b.query("notes").collect(); });',
+    'export const f = query(async (ctx) => { const store = (ctx.db as typeof ctx.db)!; return store.query("notes").collect(); });',
+    'export const f = query(async (ctx) => { const store = flag ? wrap(ctx.db) : ctx.db; return store.query("notes").collect(); });',
+    'export const f = query(async (ctx) => ctx.db.table("notes").query().collect());',
+  ];
+  for (const text of aliased) assert.equal(findUnindexedQueries([{ file: 'convex/notes/list.ts', text }]).length, 1, text);
+  // a query on something that never held the handle is not a database query
+  assert.deepEqual(findUnindexedQueries([{ file: 'convex/notes/list.ts', text: 'const store = makeStore(); store.query("notes").collect();' }]), []);
+});
+
+test('(SC1 follow-up) a protected-table read needs an index range, a search or a limit', () => {
+  const unbounded = [
+    'export const f = query(async (ctx) => ctx.db.query("companies").withIndex("by_status").collect());',
+    'export const f = query(async (ctx) => ctx.db.query("companies").withIndex("by_creation_time").order("desc").collect());',
+    'export const f = query(async (ctx) => { const store = ctx.db; return store.query("auditLog").withIndex("by_seq").collect(); });',
+    'export const f = query(async (ctx) => ctx.db.query(table).withIndex("by_candidate").collect());',
+    'export const f = query(async (ctx) => ctx.db.table("memberships").query().withIndex("by_company").collect());',
+    'export const f = query(async (ctx) => ctx.db.query("auditLog").withIndex("by_seq").collect()); // full-read:',
+  ];
+  for (const text of unbounded) assert.deepEqual(findUnboundedReads([{ file: 'convex/authz/x.ts', text }]), [{ file: 'convex/authz/x.ts', line: 1 }], text);
+  const bounded = [
+    'export const f = query(async (ctx) => ctx.db.query("companies").withIndex("by_status", (q) => q.eq("status", "approved")).collect());',
+    'export const f = query(async (ctx) => ctx.db.query("auditLog").withIndex("by_seq").order("desc").first());',
+    'export const f = query(async (ctx) => ctx.db.query("instanceSettings").withIndex("by_creation_time").take(2));',
+    'export const f = query(async (ctx) => ctx.db.query("companies").withIndex("by_creation_time").paginate(opts));',
+    'export const f = query(async (ctx) => ctx.db.query("candidateSettings").withIndex("by_user").unique());',
+    'export const f = query(async (ctx) => ctx.db.query("companies").withSearchIndex("search_name", (q) => q.search("name", "x")).collect());',
+    // not a protected table: an index is enough
+    'export const f = query(async (ctx) => ctx.db.query("notes").withIndex("by_creation_time").collect());',
+    // an intended full read, marked with its reason on the query line
+    'export const f = query(async (ctx) => ctx.db.query("auditLog").withIndex("by_seq").collect()); // full-read: chain check',
+  ];
+  for (const text of bounded) assert.deepEqual(findUnboundedReads([{ file: 'convex/authz/x.ts', text }]), [], text);
+  // the marker counts only on the query's own line
+  const elsewhere = '// full-read: misplaced\nexport const f = query(async (ctx) => ctx.db.query("auditLog").withIndex("by_seq").collect());';
+  assert.deepEqual(findUnboundedReads([{ file: 'convex/authz/x.ts', text: elsewhere }]), [{ file: 'convex/authz/x.ts', line: 2 }]);
+});
+
+test('(SC1 follow-up) every protected-table read in convex/ is bounded or a listed full read', async () => {
+  const files = await convexFiles(path.join(repo, 'convex'));
+  const sources = await Promise.all(files.map(async (file) => ({ file: path.relative(repo, file), text: await readFile(file, 'utf8') })));
+  assert.deepEqual(findUnboundedReads(sources), []);
+  // A new full read changes this list, so it shows up in review.
+  assert.deepEqual(listFullReads(sources).map(({ file, table }) => `${file} ${table}`).sort(), [
+    'convex/authz/logs.ts accessLog',
+    'convex/authz/logs.ts auditLog',
+    'convex/authz/migrations.ts migrations',
+    'convex/authz/operatorCompanies.ts companies',
+  ]);
+  for (const read of listFullReads(sources)) assert.ok(read.reason.length >= 10, `${read.file}:${read.line} needs a real reason`);
 });

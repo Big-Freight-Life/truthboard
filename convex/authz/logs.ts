@@ -7,6 +7,8 @@ import type { MutationCtx, QueryCtx } from "../_generated/server";
  * Nothing here patches, replaces or deletes a log row (a test scans the codebase to keep it that way).
  */
 export const GENESIS_HASH = "0".repeat(64);
+/** The two hash-chained logs: written only by appendAudit and appendAccess here, never patched (SC1: a migration may not write them). */
+export const LOG_TABLES = ["auditLog", "accessLog"] as const;
 
 const MAX_FIELD = 128;
 const CONTROL = /[\u0000-\u001f\u007f]/;
@@ -91,8 +93,8 @@ export async function verifyChain(ctx: QueryCtx | MutationCtx, table: "auditLog"
   let expectedPrev = GENESIS_HASH;
   let expectedSeq = 1;
   const rows = table === "auditLog"
-    ? await ctx.db.query("auditLog").withIndex("by_seq").collect()
-    : await ctx.db.query("accessLog").withIndex("by_seq").collect();
+    ? await ctx.db.query("auditLog").withIndex("by_seq").collect() // full-read: the chain check recomputes every entry's hash
+    : await ctx.db.query("accessLog").withIndex("by_seq").collect(); // full-read: the chain check recomputes every entry's hash
   for (const row of rows) {
     if (row.seq !== expectedSeq || row.prevHash !== expectedPrev) return { ok: false, brokenAtSeq: row.seq };
     const recomputed = "action" in row

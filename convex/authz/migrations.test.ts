@@ -1,9 +1,13 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { internal } from "../_generated/api";
 import type { Id } from "../_generated/dataModel";
 import type { MutationCtx } from "../_generated/server";
 import * as migrations from "./migrations";
-import { checkRegistry, MIGRATIONS, MIGRATION_ID, runStep, runToEnd, type Migration, type MigrationBatchResult } from "./migrations";
+import { companyNameKey } from "@truthboard/core";
+import { checkRegistry, MIGRATIONS, MIGRATION_ID, registry, resetDryRun, runStep, runToEnd, type Migration, type MigrationBatchResult } from "./migrations";
+import { REAL_ISSUER_ENV } from "../identity/authProviders";
+import { appendAccess } from "./logs";
+import { SMOKE_MIGRATION } from "./migrationSmoke";
 import { buildWorld } from "./world.test-helper";
 
 type World = Awaited<ReturnType<typeof buildWorld>>;
@@ -58,11 +62,14 @@ async function seed(w: World) {
 
 const step = (w: World, registry: readonly Migration[], id: string, dryRun: boolean) =>
   w.t.run((ctx) => runStep(ctx, registry, id, dryRun));
-const toEnd = (w: World, registry: readonly Migration[], id: string, dryRun: boolean) =>
-  runToEnd(() => step(w, registry, id, dryRun));
+/** A whole run, as the `run` action does it: a new dry run first resets its record. */
+const toEnd = async (w: World, registry: readonly Migration[], id: string, dryRun: boolean) => {
+  if (dryRun) await w.t.run((ctx) => resetDryRun(ctx, id));
+  return runToEnd(() => step(w, registry, id, dryRun));
+};
 const snapshot = (w: World) =>
   w.t.run(async (ctx) => ({
-    companies: (await ctx.db.query("companies").collect()).map(({ _id, website }) => ({ _id, website })),
+    companies: (await ctx.db.query("companies").collect()).map(({ _id, website, nameKey }) => ({ _id, website, nameKey })),
     jobs: (await ctx.db.query("jobs").collect()).map(({ _id, status }) => ({ _id, status })),
   }));
 const records = (w: World) => w.t.run((ctx) => ctx.db.query("migrations").collect());
@@ -85,6 +92,8 @@ describe("(SC1) migration registry", () => {
 
   it("refuses a malformed id, a duplicate, an out-of-order registry and an out-of-range batch size", () => {
     const like = (over: Partial<Migration>): Migration => ({ ...lowerWebsites, ...over });
+    expect(() => checkRegistry([like({ id: `2026-12-14-01-${"a".repeat(migrations.MAX_ID_LENGTH - 13)}` })])).toThrow("migration_invalid_id");
+    expect(() => checkRegistry([like({ id: `2026-12-14-01-${"a".repeat(migrations.MAX_ID_LENGTH - 14)}` })])).not.toThrow();
     for (const id of ["lower-case", "2026-12-14-lower", "2026-13-01-01-x", "2026-12-32-01-x", "2026-12-14-01-Upper", "2026-12-14-01-a_b", "2026-12-14-01-", "2026-12-14-1-x", " 2026-12-14-01-x"]) {
       expect(() => checkRegistry([like({ id })]), id).toThrow("migration_invalid_id");
     }
@@ -106,10 +115,10 @@ describe("(SC1) migration registry", () => {
 });
 
 describe("(SC1) every migration runs twice on a seeded world and changes nothing the second time", () => {
-  it.each([...MIGRATIONS, ...FIXTURES].map((m) => [m.id, m] as const))("%s", async (_id, migration) => {
+  it.each([...MIGRATIONS, ...FIXTURES, SMOKE_MIGRATION].map((m) => [m.id, m] as const))("%s", async (_id, migration) => {
     const w = await buildWorld();
     await seed(w);
-    const registry = MIGRATIONS.includes(migration) ? MIGRATIONS : FIXTURES;
+    const registry = MIGRATIONS.includes(migration) ? MIGRATIONS : migration === SMOKE_MIGRATION ? [SMOKE_MIGRATION] : FIXTURES;
     await toEnd(w, registry, migration.id, false);
     const after = await snapshot(w);
     // A second real run of a finished migration is skipped: no batch, no change.
@@ -218,6 +227,96 @@ describe("(SC1) dry run, resume, record and audit", () => {
     expect(rows.map((r) => [r.dryRun, r.status, r.changed]).sort()).toEqual([[false, "done", 3], [true, "done", 3]]);
   });
 
+  it("a new dry run resets an interrupted one, so it reports the full count", async () => {
+    const w = await buildWorld();
+    await seed(w);
+    // Interrupted after two of four batches (one change seen so far).
+    await w.t.run((ctx) => resetDryRun(ctx, lowerWebsites.id));
+    await step(w, FIXTURES, lowerWebsites.id, true);
+    await step(w, FIXTURES, lowerWebsites.id, true);
+    expect((await records(w))[0]).toMatchObject({ dryRun: true, status: "running", batches: 2, changed: 1 });
+    // A failed dry run is reset too.
+    await w.t.run((ctx) => migrations.recordFailure(ctx, lowerWebsites.id, true));
+    expect(await toEnd(w, FIXTURES, lowerWebsites.id, true)).toEqual({ skipped: false, batches: 4, changed: 3 });
+    expect((await records(w))[0]).toMatchObject({ dryRun: true, status: "done", batches: 4, changed: 3 });
+    // Resetting touches only the dry-run record.
+    await toEnd(w, FIXTURES, lowerWebsites.id, false);
+    await w.t.run((ctx) => resetDryRun(ctx, lowerWebsites.id));
+    expect((await records(w)).map((r) => [r.dryRun, r.status, r.cursor, r.batches, r.changed])).toEqual([
+      [true, "running", null, 0, 0],
+      [false, "done", expect.any(String), 4, 3],
+    ]);
+  });
+
+  it("a real run's database refuses writes to the logs and the migration record; other tables are written", async () => {
+    const w = await buildWorld();
+    await seed(w);
+    await w.t.run(async (ctx) => {
+      await ctx.db.insert("migrations", { migrationId: "x", dryRun: false, status: "done", started: 1, finished: 1, batches: 1, changed: 0, cursor: null });
+    });
+    // An audit entry and an access entry to aim at.
+    await toEnd(w, FIXTURES, closeDraftJobs.id, false);
+    const ids = await w.t.run(async (ctx) => ({
+      audit: (await ctx.db.query("auditLog").collect())[0]!._id,
+      record: (await ctx.db.query("migrations").collect())[0]!._id,
+    }));
+    const access = await w.t.run(async (ctx) => {
+      await appendAccess(ctx, { candidateId: w.ids.candidate, actorId: w.ids.recruiter, kind: "reveal" });
+      return (await ctx.db.query("accessLog").collect())[0]!._id;
+    });
+    type Write = (db: MutationCtx["db"]) => Promise<unknown>;
+    const refused: [string, Write][] = [
+      ["insert auditLog", (db) => db.insert("auditLog", { seq: 99, at: 1, actorId: "system", action: "x", targetKind: "x", targetId: "x", prevHash: "x", hash: "x" })],
+      ["insert accessLog", (db) => db.insert("accessLog", { seq: 99, at: 1, candidateId: w.ids.candidate, actorId: w.ids.recruiter, kind: "reveal", prevHash: "x", hash: "x" })],
+      ["insert migrations", (db) => db.insert("migrations", { migrationId: "y", dryRun: false, status: "done", started: 1, finished: 1, batches: 1, changed: 0, cursor: null })],
+      ["patch auditLog", (db) => db.patch(ids.audit, { action: "edited" })],
+      ["patch auditLog by table", (db) => db.patch("auditLog", ids.audit, { action: "edited" })],
+      ["replace auditLog", (db) => db.replace(ids.audit, { seq: 1, at: 1, actorId: "system", action: "x", targetKind: "x", targetId: "x", prevHash: "x", hash: "x" })],
+      ["delete accessLog", (db) => db.delete(access)],
+      ["delete accessLog by table", (db) => db.delete("accessLog", access)],
+      ["patch migrations", (db) => db.patch(ids.record, { status: "failed" })],
+      ["delete migrations by table", (db) => db.delete("migrations", ids.record)],
+    ];
+    const before = await w.t.run(async (ctx) => ({
+      audit: await ctx.db.query("auditLog").collect(),
+      access: await ctx.db.query("accessLog").collect(),
+      records: await ctx.db.query("migrations").collect(),
+    }));
+    for (const [index, [label, write]] of refused.entries()) {
+      const m: Migration = {
+        id: `2026-12-14-${String(20 + index).padStart(2, "0")}-refused`,
+        description: label,
+        async batch({ db }) {
+          await write(db);
+          return { cursor: null, done: true, changed: 1 };
+        },
+      };
+      await expectCode(step(w, [m], m.id, false).then(() => "wrote"), "migration_write_refused");
+    }
+    const after = await w.t.run(async (ctx) => ({
+      audit: await ctx.db.query("auditLog").collect(),
+      access: await ctx.db.query("accessLog").collect(),
+      records: await ctx.db.query("migrations").collect(),
+    }));
+    expect(after).toEqual(before);
+    // The same handle writes ordinary tables, in both call forms, and has only the documented members.
+    const allowed: Migration = {
+      id: "2026-12-14-40-allowed",
+      description: "Writes a company (test fixture).",
+      async batch({ db }) {
+        expect(Object.keys(db).sort()).toEqual(["delete", "get", "insert", "normalizeId", "patch", "query", "replace", "system"]);
+        expect(Object.isFrozen(db)).toBe(true);
+        const id = await db.insert("companies", { name: "Allowed", website: "https://allowed.example", domainVerified: false, status: "unreviewed", revealQuota: 0 });
+        await db.patch(id, { website: "https://allowed.example/a" });
+        await db.patch("companies", id, { revealQuota: 1 });
+        return { cursor: null, done: true, changed: 1 };
+      },
+    };
+    await step(w, [allowed], allowed.id, false);
+    const company = await w.t.run(async (ctx) => (await ctx.db.query("companies").collect()).find((c) => c.name === "Allowed"));
+    expect(company).toMatchObject({ website: "https://allowed.example/a", revealQuota: 1 });
+  });
+
   it("a finished real run writes one audit entry as the system; a dry run and a skipped run write none", async () => {
     const w = await buildWorld();
     await seed(w);
@@ -226,8 +325,15 @@ describe("(SC1) dry run, resume, record and audit", () => {
     await toEnd(w, FIXTURES, lowerWebsites.id, false);
     await toEnd(w, FIXTURES, lowerWebsites.id, false);
     const log = await audit(w);
-    expect(log.map(({ actorId, action, targetKind, targetId }) => ({ actorId, action, targetKind, targetId }))).toEqual([
-      { actorId: "system", action: "migration.done", targetKind: "migration", targetId: lowerWebsites.id },
+    expect(log.map(({ actorId, action, targetKind, targetId, reason }) => ({ actorId, action, targetKind, targetId, reason }))).toEqual([
+      {
+        actorId: "system",
+        action: "migration.done",
+        targetKind: "migration",
+        targetId: lowerWebsites.id,
+        // name, version and the run's total change count (3 over four batches, not the last batch's 0)
+        reason: "version 2026-12-14-01; name lower-case-websites; changed 3",
+      },
     ]);
   });
 
@@ -296,8 +402,10 @@ describe("(SC1) dry run, resume, record and audit", () => {
 });
 
 describe("(SC1) the migration functions are internal and run the production registry", () => {
+  afterEach(() => vi.unstubAllEnvs());
+
   it("no migration function can be called by a client", () => {
-    for (const name of ["step", "markFailed", "run", "runAll", "status"] as const) {
+    for (const name of ["step", "startDryRun", "markFailed", "run", "runAll", "status"] as const) {
       const fn = migrations[name] as unknown as { isInternal?: boolean; isPublic?: boolean };
       expect(fn.isInternal, name).toBe(true);
       expect(fn.isPublic, name).not.toBe(true);
@@ -319,6 +427,53 @@ describe("(SC1) the migration functions are internal and run the production regi
     for (const row of status) {
       expect(Object.keys(row).sort()).toEqual(["batches", "changed", "dryRun", "finished", "migrationId", "started", "status"]);
     }
+  });
+
+  it("the smoke migration is registered only on a local deployment that opts in, with no real issuer", () => {
+    const local = { TRUTHBOARD_MIGRATION_SMOKE: "1", CONVEX_CLOUD_URL: "http://127.0.0.1:3210" };
+    expect(registry({})).toEqual(MIGRATIONS);
+    expect(registry(local)).toEqual([...MIGRATIONS, SMOKE_MIGRATION]);
+    expect(() => checkRegistry(registry(local))).not.toThrow();
+    for (const env of [
+      { ...local, TRUTHBOARD_MIGRATION_SMOKE: "true" },
+      { ...local, TRUTHBOARD_MIGRATION_SMOKE: undefined },
+      { ...local, CONVEX_CLOUD_URL: "https://happy-animal-123.convex.cloud" },
+      { ...local, CONVEX_CLOUD_URL: undefined },
+      { ...local, [REAL_ISSUER_ENV]: "https://issuer.example.com" },
+    ]) {
+      expect(registry(env), JSON.stringify(env)).toEqual(MIGRATIONS);
+    }
+    // The smoke migration sorts after every real one, so it never runs before them.
+    for (const m of MIGRATIONS) expect(m.id < SMOKE_MIGRATION.id).toBe(true);
+  });
+
+  it("the smoke migration backfills missing company name keys, and only those", async () => {
+    const w = await buildWorld();
+    const ids = await seed(w);
+    await w.t.run((ctx) => ctx.db.patch(ids[0]!, { nameKey: "kept" }));
+    // The world's two companies already have keys; four of the five seeded ones have none.
+    expect(await toEnd(w, [SMOKE_MIGRATION], SMOKE_MIGRATION.id, false)).toMatchObject({ changed: 4 });
+    const companies = await w.t.run((ctx) => ctx.db.query("companies").collect());
+    for (const c of companies) expect(c.nameKey).toBe(c._id === ids[0] ? "kept" : companyNameKey(c.name));
+  });
+
+  it("the run action resets a dry run first, and runs the smoke migration where it is registered", async () => {
+    vi.stubEnv("TRUTHBOARD_MIGRATION_SMOKE", "1");
+    vi.stubEnv("CONVEX_CLOUD_URL", "http://127.0.0.1:3210");
+    const w = await buildWorld();
+    await seed(w);
+    // An interrupted dry run: two batches recorded, two of the five changes already counted. Resuming would report 3.
+    await w.t.mutation(internal.authz.migrations.startDryRun, { migrationId: SMOKE_MIGRATION.id });
+    await w.t.mutation(internal.authz.migrations.step, { migrationId: SMOKE_MIGRATION.id, dryRun: true });
+    await w.t.mutation(internal.authz.migrations.step, { migrationId: SMOKE_MIGRATION.id, dryRun: true });
+    const dry = await w.t.action(internal.authz.migrations.run, { migrationId: SMOKE_MIGRATION.id, dryRun: true });
+    expect(dry).toMatchObject({ skipped: false, changed: 5 });
+    const all = await w.t.action(internal.authz.migrations.runAll, { dryRun: false });
+    expect(all).toEqual([{ migrationId: SMOKE_MIGRATION.id, skipped: false, batches: expect.any(Number), changed: 5 }]);
+    const after = await w.t.action(internal.authz.migrations.runAll, { dryRun: true });
+    expect(after).toEqual([{ migrationId: SMOKE_MIGRATION.id, skipped: false, batches: expect.any(Number), changed: 0 }]);
+    vi.unstubAllEnvs();
+    await expectCode(w.t.mutation(internal.authz.migrations.startDryRun, { migrationId: SMOKE_MIGRATION.id }), "unknown_migration");
   });
 
   it("runAll runs every registered migration, dry run and real, and status lists the records", async () => {

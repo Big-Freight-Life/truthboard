@@ -322,42 +322,143 @@ export function findBadModuleNames(paths) {
 /**
  * (SC1) Every database query in convex/ reads through an index: a `.query(...)` call on the database handle must be
  * followed directly by `.withIndex(...)` or `.withSearchIndex(...)`, so no read is a full-table scan by accident.
- * Generated code and test files that never reach a server module are not checked. An index without a range may still
- * read every row (the log chain check does on purpose); the index makes the read deliberate and reviewable.
+ * "The database handle" is anything named `db`, `<x>.db`, `<x>["db"]`, or any variable assigned or destructured from
+ * one in the same file. Generated code and test files that never reach a server module are not checked.
  */
 export function findUnindexedQueries(sources) {
-  const found = [];
+  return queryCalls(sources).filter((call) => !call.indexed).map(({ file, line }) => ({ file, line }));
+}
+
+/**
+ * (SC1 follow-up) A read of a protected table (or of a table whose name is not a literal) must also be bounded: an index
+ * range (`.withIndex(name, (q) => ...)`), a search, or a limit (`.take`, `.first`, `.unique`, `.paginate`). An intended
+ * full read carries `// full-read: <reason>` on the line of its `.query(` call; `listFullReads` lists them for review.
+ */
+export function findUnboundedReads(sources) {
+  return queryCalls(sources)
+    .filter((call) => call.protectedTable && !call.bounded && call.fullRead === null)
+    .map(({ file, line }) => ({ file, line }));
+}
+
+/** Every `// full-read: <reason>` marker on a query line, with its table (null when not a literal). */
+export function listFullReads(sources) {
+  return queryCalls(sources)
+    .filter((call) => call.fullRead !== null)
+    .map(({ file, line, table, fullRead }) => ({ file, line, table, reason: fullRead }));
+}
+
+const LIMITS = new Set(['take', 'first', 'unique', 'paginate']);
+const FULL_READ = /\/\/\s*full-read:\s*(\S.*?)\s*$/;
+
+function queryCalls(sources) {
+  const calls = [];
   for (const { file, text } of sources) {
     const normalized = file.replaceAll('\\', '/');
     const source = parse(normalized, text);
     if (exempt(normalized, source)) continue;
+    const aliases = dbAliases(source);
+    const lines = text.split('\n');
     const visit = (node) => {
-      if (isDbQueryCall(node)) {
-        const next = node.parent;
-        const indexed = ts.isPropertyAccessExpression(next) && next.expression === node &&
-          (next.name.text === 'withIndex' || next.name.text === 'withSearchIndex') &&
-          ts.isCallExpression(next.parent) && next.parent.expression === next;
-        if (!indexed) {
-          const { line } = source.getLineAndCharacterOfPosition(node.getStart(source));
-          found.push({ file: normalized, line: line + 1 });
-        }
+      if (isDbQueryCall(node, aliases)) {
+        const chain = chainAfter(node);
+        const first = chain[0];
+        const indexed = first !== undefined && (first.method === 'withIndex' || first.method === 'withSearchIndex');
+        const bounded = chain.some((link) =>
+          (link.method === 'withIndex' && link.args >= 2) || link.method === 'withSearchIndex' || LIMITS.has(link.method));
+        const argument = tableArgument(node);
+        const table = argument !== undefined && isLiteral(argument) ? argument.text : null;
+        const { line } = source.getLineAndCharacterOfPosition(node.getStart(source));
+        const marker = FULL_READ.exec(lines[line] ?? '');
+        calls.push({ file: normalized, line: line + 1, table, indexed, bounded, protectedTable: table === null || PROTECTED.has(table), fullRead: marker ? marker[1] : null });
       }
       ts.forEachChild(node, visit);
     };
     visit(source);
   }
-  return found;
+  return calls;
 }
 
-/** `<x>.db.query(...)`, `db.query(...)`, or `<x>["db"].query(...)`: any query on something named `db`. */
-function isDbQueryCall(node) {
-  if (!ts.isCallExpression(node)) return false;
-  const callee = node.expression;
-  const method = ts.isPropertyAccessExpression(callee) ? callee.name.text
+/** The methods called on a query, in order: `.withIndex(a, b).order(c).first()` gives withIndex/2, order/1, first/0. */
+function chainAfter(call) {
+  const chain = [];
+  let current = call;
+  for (;;) {
+    const access = current.parent;
+    if (!access || !ts.isPropertyAccessExpression(access) || access.expression !== current) break;
+    const next = access.parent;
+    if (!ts.isCallExpression(next) || next.expression !== access) break;
+    chain.push({ method: access.name.text, args: next.arguments.length });
+    current = next;
+  }
+  return chain;
+}
+
+/** Strips parentheses, casts and non-null assertions; looks into both sides of `?:`, `??` and `||`. */
+function isDbExpression(node, aliases) {
+  if (!node) return false;
+  if (ts.isParenthesizedExpression(node) || ts.isAsExpression(node) || ts.isNonNullExpression(node) || ts.isSatisfiesExpression?.(node)) {
+    return isDbExpression(node.expression, aliases);
+  }
+  if (ts.isConditionalExpression(node)) return isDbExpression(node.whenTrue, aliases) || isDbExpression(node.whenFalse, aliases);
+  if (ts.isBinaryExpression(node) && (node.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken || node.operatorToken.kind === ts.SyntaxKind.BarBarToken)) {
+    return isDbExpression(node.left, aliases) || isDbExpression(node.right, aliases);
+  }
+  if (ts.isIdentifier(node)) return aliases.has(node.text);
+  if (ts.isPropertyAccessExpression(node)) return node.name.text === 'db';
+  if (ts.isElementAccessExpression(node)) return isLiteral(node.argumentExpression) && node.argumentExpression.text === 'db';
+  return false;
+}
+
+/**
+ * Names that hold the database handle in this file: `db`, and anything assigned (`const store = ctx.db`,
+ * `store = ctx.db`) or destructured (`const { db: store } = ctx`, `({ db: store }) => ...`) from one, followed through
+ * chains of aliases. Over-approximates on purpose: a name bound to the handle anywhere in the file counts everywhere.
+ */
+function dbAliases(source) {
+  const aliases = new Set(['db']);
+  let grew = true;
+  while (grew) {
+    grew = false;
+    const add = (name) => {
+      if (!aliases.has(name)) { aliases.add(name); grew = true; }
+    };
+    const visit = (node) => {
+      if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && isDbExpression(node.initializer, aliases)) add(node.name.text);
+      if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken && ts.isIdentifier(node.left) && isDbExpression(node.right, aliases)) {
+        add(node.left.text);
+      }
+      if (ts.isBindingElement(node) && ts.isIdentifier(node.name)) {
+        const property = node.propertyName ?? node.name;
+        const key = ts.isIdentifier(property) || ts.isStringLiteral(property) ? property.text : null;
+        if (key === 'db') add(node.name.text);
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(source);
+  }
+  return aliases;
+}
+
+const calledMethod = (call) => {
+  const callee = call.expression;
+  return ts.isPropertyAccessExpression(callee) ? callee.name.text
     : ts.isElementAccessExpression(callee) && isLiteral(callee.argumentExpression) ? callee.argumentExpression.text : null;
-  if (method !== 'query') return false;
-  const target = callee.expression;
-  return (ts.isIdentifier(target) && target.text === 'db') ||
-    (ts.isPropertyAccessExpression(target) && target.name.text === 'db') ||
-    (ts.isElementAccessExpression(target) && isLiteral(target.argumentExpression) && target.argumentExpression.text === 'db');
+};
+
+/**
+ * `<handle>.query(...)`, `<handle>["query"](...)`, or the table-scoped form `<handle>.table("t").query()`, where the
+ * handle is the database by `isDbExpression`.
+ */
+function isDbQueryCall(node, aliases) {
+  if (!ts.isCallExpression(node) || calledMethod(node) !== 'query') return false;
+  const target = node.expression.expression;
+  if (isDbExpression(target, aliases)) return true;
+  return ts.isCallExpression(target) && calledMethod(target) === 'table' && isDbExpression(target.expression.expression, aliases);
+}
+
+/** The table argument: `query("t")`, or `table("t")` for the table-scoped form. */
+function tableArgument(call) {
+  const target = call.expression.expression;
+  if (ts.isCallExpression(target) && calledMethod(target) === 'table') return target.arguments[0];
+  return call.arguments[0];
 }

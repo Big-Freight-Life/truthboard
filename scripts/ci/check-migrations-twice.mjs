@@ -9,6 +9,9 @@ export function checkTwice(dry, first, second, after) {
     if (!Array.isArray(value)) problems.push(`${name}: not a list of results`);
   }
   if (problems.length) return problems;
+  // Non-vacuous: at least one migration ran, and the first run changed something (the local smoke migration does).
+  if (first.length === 0) problems.push('no migration ran: the local deployment should register the smoke migration');
+  else if (first.reduce((sum, r) => sum + r.changed, 0) === 0) problems.push('the first run changed nothing, so running it twice proves nothing');
   const ids = (list) => list.map((r) => r.migrationId).join(',');
   for (const [name, value] of Object.entries(runs)) {
     if (ids(value) !== ids(first)) problems.push(`${name}: ran different migrations than the first run`);
