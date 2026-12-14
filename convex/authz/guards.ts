@@ -1,13 +1,49 @@
 import { ConvexError } from "convex/values";
 import type { Id } from "../_generated/dataModel";
-import { FORBIDDEN, OPERATOR_FIELDS, OPERATOR_NEVER, type Capability, type CapabilityWith, type Operation, type OperatorOperation, type RequestFor, type SelfOperation } from "./contract";
+import type { QueryCtx } from "../_generated/server";
+import {
+  FORBIDDEN,
+  OPERATOR_ENUMS,
+  OPERATOR_FIELD_KINDS,
+  OPERATOR_FIELDS,
+  OPERATOR_NEVER,
+  type Actor,
+  type Capability,
+  type CapabilityWith,
+  type Operation,
+  type OperatorOperation,
+  type OperatorPayload,
+  type OperatorResult,
+  type RequestFor,
+  type SelfOperation,
+} from "./contract";
+import { authorize } from "./index";
 
 /**
- * (Z2) Guards for the readers and writers that hold a capability. Each one refuses with the opaque `forbidden` error,
- * like a denial. They narrow what a capability already allows; none of them can widen it.
+ * (Z2) Guards for the readers and writers that hold a capability. Each refuses with the opaque `forbidden` error, like
+ * a denial; the `rule` it carries is for tests and the audit log, and never reaches a client (only the error's data
+ * does). They narrow what a capability already allows; none of them can widen it.
  */
-const refuse = (): never => {
-  throw new ConvexError(FORBIDDEN);
+export type RefusalRule =
+  | "wrong_operation"
+  | "field_mismatch"
+  | "no_actor"
+  | "not_operator"
+  | "never"
+  | "not_listed"
+  | "wrong_kind"
+  | "not_enum_value"
+  | "not_self"
+  | "not_own_user"
+  | "no_company";
+
+export class Refusal extends ConvexError<typeof FORBIDDEN> {
+  constructor(readonly rule: RefusalRule) {
+    super(FORBIDDEN);
+  }
+}
+const refuse = (rule: RefusalRule): never => {
+  throw new Refusal(rule);
 };
 const own = (object: object, key: string) => Object.prototype.hasOwnProperty.call(object, key);
 
@@ -21,48 +57,109 @@ export function requireCapability<Op extends Operation, F extends Partial<Omit<R
   op: Op,
   fields: F,
 ): CapabilityWith<Op, F> {
-  if (capability.op !== op) return refuse();
+  if (capability.op !== op) return refuse("wrong_operation");
   const held = capability as unknown as Record<string, unknown>;
-  for (const [key, value] of Object.entries(fields)) if (!own(held, key) || held[key] !== value) return refuse();
+  for (const [key, value] of Object.entries(fields)) if (!own(held, key) || held[key] !== value) return refuse("field_mismatch");
   return capability as unknown as CapabilityWith<Op, F>;
 }
 
 /**
- * The named fields of one row for an operator payload. Every field must be on the operation's allow-list
- * (`OPERATOR_FIELDS`), never a name in `OPERATOR_NEVER`, and hold a plain value (string, number, boolean, null or
- * undefined), so candidate content cannot ride inside an allowed field. Refuses any capability that is not an
- * operator's, for a rev 9 operator operation.
+ * Every writer calls this: it refuses a capability with no actor (a `public.*` one, read-only by definition) and
+ * returns the verified caller.
+ */
+export function requireActor(capability: Capability): Actor {
+  const actor = capability.actor;
+  if (!actor) return refuse("no_actor");
+  return actor;
+}
+
+/** The tables `operatorFields` checks against. Passed in only so a test can prove each rule holds on its own. */
+export type OperatorTables = {
+  fields: Readonly<Record<string, readonly string[]>>;
+  kinds: Readonly<Record<string, string>>;
+  enums: Readonly<Record<string, Readonly<Record<string, readonly string[]>>>>;
+  never: readonly string[];
+};
+const CONTRACT_TABLES: OperatorTables = { fields: OPERATOR_FIELDS, kinds: OPERATOR_FIELD_KINDS, enums: OPERATOR_ENUMS, never: OPERATOR_NEVER };
+const DATABASE_ID = /^[0-9A-Za-z]{16,40}$/;
+
+/** `operatorFields` against the given tables. Use `operatorFields`; this exists for the guard's own tests. */
+export function pickOperatorFields<T extends Record<string, unknown>, K extends keyof T & string>(
+  tables: OperatorTables,
+  capability: Capability<OperatorOperation>,
+  row: T,
+  fields: readonly K[],
+): OperatorPayload<Pick<T, K>> {
+  const op: string = capability.op;
+  if (!own(tables.fields, op) || capability.actor?.role !== "operator") return refuse("not_operator");
+  const listed = tables.fields[op]!;
+  const enums = own(tables.enums, op) ? tables.enums[op]! : {};
+  const picked: Record<string, unknown> = {};
+  for (const field of fields) {
+    if (tables.never.includes(field)) return refuse("never");
+    if (!listed.includes(field)) return refuse("not_listed");
+    const value = own(row, field) ? row[field] : undefined;
+    if (value !== null && value !== undefined) {
+      const kind = own(tables.kinds, field) ? tables.kinds[field] : undefined;
+      if (kind === "number") {
+        if (typeof value !== "number" || !Number.isFinite(value)) return refuse("wrong_kind");
+      } else if (kind === "id") {
+        if (typeof value !== "string" || !DATABASE_ID.test(value)) return refuse("wrong_kind");
+      } else if (kind === "enum") {
+        if (typeof value !== "string") return refuse("wrong_kind");
+        const allowed = own(enums, field) ? enums[field]! : [];
+        if (!allowed.includes(value)) return refuse("not_enum_value");
+      } else {
+        return refuse("wrong_kind");
+      }
+    }
+    picked[field] = value;
+  }
+  return picked as OperatorPayload<Pick<T, K>>;
+}
+
+/**
+ * The named fields of one row for an operator payload, the only way to make an `OperatorPayload`. Each field must be
+ * on the operation's allow-list (`OPERATOR_FIELDS`) and never a name in `OPERATOR_NEVER`, and its value must be of its
+ * kind (`OPERATOR_FIELD_KINDS`): a finite number, a database id, or a value on the operation's list for an enum field
+ * (`OPERATOR_ENUMS`). No other string and no object or array passes, so free text cannot ride in an allowed field.
+ * Refuses any capability that is not an operator's, for a rev 9 operator operation.
  */
 export function operatorFields<T extends Record<string, unknown>, K extends keyof T & string>(
   capability: Capability<OperatorOperation>,
   row: T,
   fields: readonly K[],
-): Pick<T, K> {
-  const op: string = capability.op;
-  if (!own(OPERATOR_FIELDS, op) || capability.actor?.role !== "operator") return refuse();
-  const allowed = OPERATOR_FIELDS[op as OperatorOperation];
-  const never: readonly string[] = OPERATOR_NEVER;
-  const picked: Record<string, unknown> = {};
-  for (const field of fields) {
-    if (!allowed.includes(field) || never.includes(field)) return refuse();
-    const value = own(row, field) ? row[field] : undefined;
-    if (value !== null && value !== undefined && typeof value !== "string" && typeof value !== "number" && typeof value !== "boolean") return refuse();
-    picked[field] = value;
-  }
-  return picked as Pick<T, K>;
+): OperatorPayload<Pick<T, K>> {
+  return pickOperatorFields(CONTRACT_TABLES, capability, row, fields);
+}
+
+/**
+ * Every rev 9 operator reader and writer: authorizes the request in the same transaction and runs `read` with the
+ * capability. `read` must return operator payloads (or `null`): a row read from a table does not type-check, and the
+ * import boundary refuses a rev 9 operator operation named anywhere but here.
+ */
+export async function operatorRead<R extends RequestFor<OperatorOperation>, T>(
+  ctx: QueryCtx,
+  request: R,
+  read: (capability: Capability<R["op"], R>) => Promise<OperatorResult<T>>,
+): Promise<OperatorResult<T>> {
+  const decision = await authorize(ctx, request);
+  if (!decision.allowed) throw new ConvexError(FORBIDDEN);
+  return read(decision.capability);
 }
 
 /** Only the caller's own rows, for a `self.*` capability (whose user id came from the session). */
 export function onlyOwnRows<T extends { userId: Id<"users"> }>(capability: Capability<SelfOperation>, rows: readonly T[]): T[] {
   const op: string = capability.op;
+  if (!op.startsWith("self.")) return refuse("not_self");
   const userId = capability.userId;
-  if (!op.startsWith("self.") || !userId || userId !== capability.actor.userId) return refuse();
+  if (!userId || userId !== capability.actor.userId) return refuse("not_own_user");
   return rows.filter((row) => row.userId === userId);
 }
 
 /** Only rows of the capability's company (derived by `authorize` from the job or the caller's membership). */
 export function onlyCompanyRows<T extends { companyId: Id<"companies"> }>(capability: Capability, rows: readonly T[]): T[] {
   const companyId = capability.companyId;
-  if (!companyId) return refuse();
+  if (!companyId) return refuse("no_company");
   return rows.filter((row) => row.companyId === companyId);
 }

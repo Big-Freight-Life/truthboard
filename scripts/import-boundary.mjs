@@ -32,6 +32,10 @@ const PROTECTED = new Set([
   ...Z2_TABLES,
 ]);
 const LOGS = new Set(['auditLog', 'accessLog']);
+// (Z2) Rev 9 operator operations: named only in the contract, authorize and the guards, or as the `op` of an
+// `operatorRead(ctx, { op: ... }, read)` call, whose reader must return branded operator payloads.
+export const REV9_OPERATOR_OPS = Object.freeze(['instance.settings', 'operator.aiConfig', 'operator.support', 'operator.reports', 'operator.dataRequests', 'operator.policies']);
+const OPERATOR_OP_HOMES = new Set(['convex/authz/contract.ts', 'convex/authz/index.ts', 'convex/authz/guards.ts']);
 // Tables owned by the candidate domain (convex/candidate): reachable only from there and from convex/authz.
 const CANDIDATE_OWNED = new Set(['sources', 'excerpts', 'receipts']);
 // Tables owned by the identity adapter (convex/identity, ID1): reachable only from there and from convex/authz.
@@ -133,6 +137,9 @@ export function findViolations(sources) {
         if (!inAuthz && !inIdentity && IDENTITY_OWNED.has(node.text)) report('identity-owned table named outside convex/identity and convex/authz');
         if (!inAuthz && PROTECTED.has(node.text)) report('protected table named outside convex/authz');
         if (!isLogs && LOGS.has(node.text)) report('log table named outside convex/authz/logs.ts');
+        if (REV9_OPERATOR_OPS.includes(node.text) && !OPERATOR_OP_HOMES.has(normalized) && !isOperatorReadOp(node)) {
+          report('rev 9 operator operation named outside operatorRead');
+        }
       }
       // File storage: only the candidate domain and authz may touch it, and nobody may mint a URL for a stored file until
       // the authorized serving path (grant plus per-file approval, isolated origin) exists. Both rules cover aliasing.
@@ -168,6 +175,17 @@ export function findViolations(sources) {
     visit(source);
   }
   return violations;
+}
+
+/** `operatorRead(ctx, { op: "<literal>", ... }, read)`: the literal is the `op` of the call's second argument. */
+function isOperatorReadOp(literal) {
+  const property = literal.parent;
+  if (!property || !ts.isPropertyAssignment(property) || property.initializer !== literal) return false;
+  const name = ts.isIdentifier(property.name) || ts.isStringLiteral(property.name) ? property.name.text : null;
+  const object = property.parent;
+  const call = object?.parent;
+  return name === 'op' && ts.isObjectLiteralExpression(object) && call !== undefined && ts.isCallExpression(call) &&
+    ts.isIdentifier(call.expression) && call.expression.text === 'operatorRead' && call.arguments[1] === object;
 }
 
 /** `<x>.db.get(id)` and the other by-id calls, allowed in the candidate domain (ids can only name owned tables, see v.id). */

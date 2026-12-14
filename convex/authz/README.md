@@ -38,21 +38,25 @@ Every rev 9 slice reads and writes its tables only through these operations (the
 | Operation | Who | Scope the capability carries |
 |---|---|---|
 | `instance.settings`, `operator.aiConfig` (`area`), `operator.support`, `operator.reports`, `operator.dataRequests`, `operator.policies` | operators | none: no candidate, job, company or user |
-| `employer.candidateRequest` | the job's Admins and Recruiters (never a hiring manager), every masked-read check | `jobId`, `candidateId`, derived `companyId`, `via: "review"` |
+| `employer.candidateRequest` | the job's Admins and Recruiters (never a hiring manager), every masked-read check, also after the job closes | `jobId`, `candidateId`, derived `companyId`, `via: "review"` |
 | `employer.humanRating` (`give` or `read`) | whoever may see the candidate: Admins and Recruiters by review, hiring managers by share | as comments, plus `access` |
 | `employer.companyDataRequests`, `employer.writingStyle`, `employer.branding`, `employer.email` | Admins of the named company (also while it is suspended: no candidate data) | `companyId`, `companyRole` |
 | `self.notifications`, `self.policyAcceptance`, `self.account` | anyone signed in with a role | `userId`: the caller's, from the session |
 | `public.status`, `public.policyVersions` | anyone, signed in or not; decided before the session is read | nothing: `actor` is `null` |
 
-Guards in `guards.ts`, for the readers and writers:
+Guards in `guards.ts`, for the readers and writers. Each refuses with the opaque `forbidden` error; the `Refusal.rule` it carries is for tests and logs and never reaches a client.
 
+- **`operatorRead(ctx, { op }, read)`**: every rev 9 operator reader and writer. It authorizes in the same transaction, and `read` must return `OperatorPayload`s (or `null`): a row read from a table does not type-check. The import boundary refuses a rev 9 operator operation named anywhere except as the `op` of an `operatorRead` call (and in the contract, `authorize` and the guards).
+- **`operatorFields(capability, row, fields)`**: the only way to make an `OperatorPayload`. A field must be on `OPERATOR_FIELDS` for that operation and never in `OPERATOR_NEVER`, and its value must match its kind in `OPERATOR_FIELD_KINDS`: a finite number; a database id (letters and digits, 16 to 40); or, for `kind`, `type`, `topic`, `status`, `outcome` and `routedTo`, a value on that operation's list in `OPERATOR_ENUMS`. No other string, object or array passes. A slice that needs another field or value changes the contract, under security review.
 - **`requireCapability(capability, op, fields)`**: a writer's runtime check, e.g. `{ access: "publish" }`. The types already refuse a weaker capability (`JobPublishCapability`, `JobRequestDecideCapability`, `FeedbackGiveCapability`, `HumanRatingGiveCapability`, or `CapabilityWith<Op, Fields>`); this refuses one that arrives some other way.
-- **`operatorFields(capability, row, fields)`**: every operator payload is built with it. Only fields on `OPERATOR_FIELDS` for that operation (kind, status, dates, age, assignee, company), only plain values, never a name in `OPERATOR_NEVER` (evidence, excerpt text, identity, the candidate's request wording). A slice that needs another field changes `OPERATOR_FIELDS` in the contract, which is security-reviewed; a test refuses any never-name on the list.
+- **`requireActor(capability)`**: every writer calls it; it refuses a `public.*` capability (no actor) and returns the verified caller.
 - **`onlyOwnRows(capability, rows)`** for `self.*` readers and **`onlyCompanyRows(capability, rows)`** for employer readers: a backstop after the indexed query on `capability.userId` or `capability.companyId`.
+
+Request fields with a fixed set of values (`access`, `view`, `area`) are checked against `REQUEST_ENUMS` before anything else: any other value is refused with `invalid_request`.
 
 Notes for the rev 9 slices:
 
-- **Interview feedback closes with the job** (`jobOpenForCandidates`), as do comments, shares and human ratings: intended.
+- **Interview feedback closes with the job** (`jobOpenForCandidates`), as do comments, shares and human ratings: intended. **Candidate requests are the exception**: a closed job's requests stay answerable (their deadline is legal), with every other check (company approved and verified, membership, review only, blocks, hiding, deletion, eligibility). A draft job is never open.
 - **Candidate requests (RQ1)** are handled from the masked view; the operator's oversight of employer-routed requests is `operator.dataRequests` through `operatorFields`.
 - **Human ratings (HR1):** `give` lets the writer change only rows whose rater is `capability.actor.userId`; the reader hides teammates' ratings until the caller has rated.
 - **Self rows:** readers query by `capability.userId`, never by an id from the browser. A signed-in person who has not chosen a role yet gets no `self.*` operation.

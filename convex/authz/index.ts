@@ -2,7 +2,7 @@ import type { Id } from "../_generated/dataModel";
 import type { QueryCtx } from "../_generated/server";
 import { resolveSession } from "../identity/resolveSession";
 import type { Doc } from "../_generated/dataModel";
-import type { Actor, Authorize, AuthzRequest, Capability, CompanyRole, DenyReason, Operation, RequestFor } from "./contract";
+import { REQUEST_ENUMS, type Actor, type Authorize, type AuthzRequest, type Capability, type CompanyRole, type DenyReason, type Operation, type RequestFor } from "./contract";
 
 /**
  * Deny by default. Every branch below must reach an explicit `allow`; anything unexpected falls through
@@ -122,12 +122,16 @@ async function activeMembership(ctx: QueryCtx, companyId: Id<"companies">, userI
   return { role: membership.role };
 }
 
-/** An approved, domain-verified company and a published (open) job: the first-row conditions of spec 6.6. */
-async function jobOpenForCandidates(ctx: QueryCtx, job: Doc<"jobs">): Promise<DenyReason | null> {
+/**
+ * An approved, domain-verified company and a published (open) job: the first-row conditions of spec 6.6.
+ * `alsoClosed` (Z2, candidate requests only) also accepts a closed job: a request routed to the employer has a legal
+ * deadline that outlives the job. A draft job is never open.
+ */
+async function jobOpenForCandidates(ctx: QueryCtx, job: Doc<"jobs">, alsoClosed = false): Promise<DenyReason | null> {
   const company = await ctx.db.get(job.companyId);
   if (!company || company.status !== "approved") return "company_not_approved";
   if (!company.domainVerified) return "company_domain_unverified";
-  if (job.status !== "published") return "job_not_open";
+  if (job.status !== "published" && !(alsoClosed && job.status === "closed")) return "job_not_open";
   return null;
 }
 
@@ -195,7 +199,16 @@ const PUBLIC_OPS: ReadonlySet<Operation> = new Set<Operation>(["public.status", 
 
 const allowPublic = <R extends AuthzRequest>(request: R) => ({ allowed: true as const, capability: { op: request.op, actor: null } as unknown as Capability<R["op"], R> });
 
+/** (Z2) A request field with a fixed set of values holds one of them (`REQUEST_ENUMS`). */
+function requestFieldsValid(request: AuthzRequest): boolean {
+  if (!Object.prototype.hasOwnProperty.call(REQUEST_ENUMS, request.op)) return true;
+  const fields: Readonly<Record<string, readonly string[]>> = REQUEST_ENUMS[request.op as keyof typeof REQUEST_ENUMS];
+  const asked = request as unknown as Record<string, unknown>;
+  return Object.entries(fields).every(([field, allowed]) => typeof asked[field] === "string" && allowed.includes(asked[field] as string));
+}
+
 export const authorize: Authorize = async (ctx, request) => {
+  if (!requestFieldsValid(request)) return deny("invalid_request");
   if (PUBLIC_OPS.has(request.op)) return allowPublic(request);
   const session = await resolveSession(ctx);
   if (session.state === "anonymous") return deny("not_authenticated");
@@ -256,8 +269,9 @@ export const authorize: Authorize = async (ctx, request) => {
       if (reviewOnly && via !== "review") return deny("role_cannot_review");
       if (request.op === "employer.sharedCandidate" && via !== "share") return deny("role_cannot_review");
 
-      // Intended: this also closes interview feedback (give and read), comments and shares when the job closes.
-      const closed = await jobOpenForCandidates(ctx, job);
+      // Intended: this also closes interview feedback (give and read), comments, shares and human ratings when the job
+      // closes. Candidate requests are the one exception: their legal deadline outlives the job.
+      const closed = await jobOpenForCandidates(ctx, job, request.op === "employer.candidateRequest");
       if (closed) return deny(closed);
       if (via === "share" && !(await assignedToJob(ctx, request.jobId, actor.userId))) return deny("not_assigned_to_job");
 

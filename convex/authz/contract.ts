@@ -177,6 +177,8 @@ export const DENY_REASONS = [
   "round_not_found",
   "not_assigned_to_round",
   "not_named_approver",
+  // Z2
+  "invalid_request",
 ] as const;
 export type DenyReason = (typeof DENY_REASONS)[number];
 
@@ -186,12 +188,38 @@ export type OperatorOperation = "instance.settings" | "operator.aiConfig" | "ope
 export type SelfOperation = Extract<Operation, `self.${string}`>;
 
 /**
- * (Z2) The only row fields an operator payload may carry, per operation: kind, status, dates, age, assignee and
- * company. A slice that needs another field changes this list, which is security-owned and reviewed. A name in
- * `OPERATOR_NEVER` can never be added (a test enforces it).
+ * (Z2) What each field an operator payload may carry holds. `id`: a database id (letters and digits only, 16 to 40 of
+ * them, so no sentence fits). `number`: a date, age or count. `enum`: only a value on its operation's list in
+ * `OPERATOR_ENUMS`, never free text. Strings are allowed nowhere else.
  */
-const OPERATOR_BASE_FIELDS = ["_id", "_creationTime", "kind", "type", "topic", "status", "outcome", "createdAt", "updatedAt", "receivedAt", "dueAt", "extendedDueAt", "ageDays", "assigneeId", "routedTo", "companyId"] as const;
-export const OPERATOR_FIELDS: Readonly<Record<OperatorOperation, readonly string[]>> = Object.freeze({
+export const OPERATOR_FIELD_KINDS = Object.freeze({
+  _id: "id",
+  _creationTime: "number",
+  kind: "enum",
+  type: "enum",
+  topic: "enum",
+  status: "enum",
+  outcome: "enum",
+  routedTo: "enum",
+  createdAt: "number",
+  updatedAt: "number",
+  receivedAt: "number",
+  dueAt: "number",
+  extendedDueAt: "number",
+  ageDays: "number",
+  assigneeId: "id",
+  companyId: "id",
+} as const);
+export type OperatorField = keyof typeof OPERATOR_FIELD_KINDS;
+export type OperatorEnumField = { [F in OperatorField]: (typeof OPERATOR_FIELD_KINDS)[F] extends "enum" ? F : never }[OperatorField];
+
+/**
+ * (Z2) The only row fields an operator payload may carry, per operation: kind, status, dates, age, assignee and
+ * company. A slice that needs another field changes this list (and `OPERATOR_FIELD_KINDS`), which is security-owned
+ * and reviewed. A name in `OPERATOR_NEVER` can never be added (a test enforces it).
+ */
+const OPERATOR_BASE_FIELDS = Object.freeze(Object.keys(OPERATOR_FIELD_KINDS) as OperatorField[]);
+export const OPERATOR_FIELDS: Readonly<Record<OperatorOperation, readonly OperatorField[]>> = Object.freeze({
   "instance.settings": OPERATOR_BASE_FIELDS,
   "operator.aiConfig": OPERATOR_BASE_FIELDS,
   "operator.support": OPERATOR_BASE_FIELDS,
@@ -200,12 +228,63 @@ export const OPERATOR_FIELDS: Readonly<Record<OperatorOperation, readonly string
   "operator.policies": OPERATOR_BASE_FIELDS,
 });
 
+const values = (...list: string[]) => Object.freeze(list);
+/**
+ * (Z2) The values each enum field may hold, per operation. A field with no list here holds no string at all for that
+ * operation. The slices that add these tables refine the lists through review (values from the rev 9 plan rows).
+ */
+export const OPERATOR_ENUMS: Readonly<Record<OperatorOperation, Readonly<Partial<Record<OperatorEnumField, readonly string[]>>>>> = Object.freeze({
+  // IN1, WS1
+  "instance.settings": Object.freeze({ kind: values("incident", "subprocessor_notice", "maintenance"), status: values("open", "monitoring", "resolved", "scheduled", "sent") }),
+  // AG1, JM1
+  "operator.aiConfig": Object.freeze({ kind: values("job_description", "criteria", "evidence_gathering", "judgment"), status: values("draft", "live", "archived") }),
+  // SP1 (the private-information topic goes to Reports instead)
+  "operator.support": Object.freeze({ topic: values("account", "company", "candidate", "employer", "accessibility", "other"), status: values("open", "assigned", "resolved") }),
+  // RP1
+  "operator.reports": Object.freeze({
+    kind: values("takedown", "accessibility", "private_information"),
+    status: values("open", "in_review", "actioned", "closed"),
+    outcome: values("excerpt_hidden", "excerpt_restored", "candidate_notified", "account_suspended", "suspension_lifted", "forwarded_to_company", "no_action"),
+  }),
+  // DR1, and RQ1's employer-routed requests
+  "operator.dataRequests": Object.freeze({
+    type: values("access", "delete", "correct", "human_review", "accommodation", "without_ai_ratings"),
+    status: values("received", "verifying", "in_progress", "with_employer", "done", "refused"),
+    outcome: values("reviewed_no_change", "corrected"),
+    routedTo: values("employer", "operator"),
+  }),
+  // RC1
+  "operator.policies": Object.freeze({ kind: values("privacy_notice", "candidate_terms", "employer_terms"), status: values("draft", "published") }),
+});
+
+declare const operatorPayloadBrand: unique symbol;
+/**
+ * (Z2) An operator payload: made only by `operatorFields`, so a row read from a table never type-checks as one.
+ * `operatorRead` (`convex/authz/guards.ts`) takes a reader that must return these.
+ */
+export type OperatorPayload<T> = Readonly<T> & { readonly [operatorPayloadBrand]: true };
+/** What an operator reader returns: one payload, a list of them, or nothing (a writer). */
+export type OperatorResult<T> = OperatorPayload<T> | readonly OperatorPayload<T>[] | null;
+
 /** (Z2) Candidate evidence, excerpt text, identity and a candidate's own words: never in an operator payload. */
 export const OPERATOR_NEVER = Object.freeze([
   "evidence", "excerpt", "excerpts", "excerptText", "quote", "receipt", "receipts",
   "identity", "candidateId", "candidateName", "candidateEmail", "candidatePhone", "linkedinUrl", "sourceUrl", "sourceUrls",
   "requestText", "requestWording", "wording", "words",
 ] as const);
+
+/**
+ * (Z2) Every request field with a fixed set of values, and those values. `authorize` refuses any other value with
+ * `invalid_request` before anything else, so an unknown `access` or `area` never reaches a capability.
+ */
+export const REQUEST_ENUMS = Object.freeze({
+  "employer.interviewFeedback": Object.freeze({ access: Object.freeze(["give", "read"] as const) }),
+  "employer.jobRequest": Object.freeze({ access: Object.freeze(["write", "read", "decide"] as const) }),
+  "employer.jobs": Object.freeze({ access: Object.freeze(["draft", "publish"] as const) }),
+  "employer.inviteTallies": Object.freeze({ view: Object.freeze(["job", "ownReferral"] as const) }),
+  "employer.humanRating": Object.freeze({ access: Object.freeze(["give", "read"] as const) }),
+  "operator.aiConfig": Object.freeze({ area: Object.freeze(["agent", "judgment"] as const) }),
+}) satisfies { readonly [Op in Operation]?: { readonly [F in Exclude<keyof RequestFor<Op>, "op">]?: readonly RequestFor<Op>[F][] } };
 
 /** (Z2) Operations anyone may ask, signed in or not. Read-only; their capability carries no actor. */
 export type PublicOperation = Extract<Operation, `public.${string}`>;

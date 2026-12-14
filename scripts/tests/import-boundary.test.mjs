@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { convexFiles, findBadModuleNames, findViolations, Z2_TABLES } from '../import-boundary.mjs';
+import { convexFiles, findBadModuleNames, findViolations, REV9_OPERATOR_OPS, Z2_TABLES } from '../import-boundary.mjs';
 
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 
@@ -300,6 +300,27 @@ test('(Z2) the rev 9 tables are protected: only convex/authz may read or write t
         assert.ok(findViolations([{ file, text }]).some((v) => v.rule.includes('protected')), `${file} ${text}`);
       }
       assert.deepEqual(findViolations([{ file: 'convex/authz/x.ts', text }]), [], `authz ${text}`);
+    }
+  }
+});
+
+test('(Z2) a rev 9 operator operation is named only as the op of an operatorRead call', () => {
+  const rule = 'rev 9 operator operation named outside operatorRead';
+  const has = (file, text) => findViolations([{ file, text }]).some((v) => v.rule === rule);
+  assert.equal(REV9_OPERATOR_OPS.length, 6);
+  for (const op of REV9_OPERATOR_OPS) {
+    for (const file of ['convex/authz/support.ts', 'convex/operator/support.ts']) {
+      assert.equal(has(file, `export const x = (ctx) => operatorRead(ctx, { op: "${op}" }, async (c) => null);`), false, `${file} operatorRead ${op}`);
+      assert.equal(has(file, `export const x = (ctx) => operatorRead(ctx, { "op": "${op}" }, async (c) => null);`), false, `${file} quoted key ${op}`);
+      // Straight to authorize, through a variable, as another argument or another property: refused.
+      assert.ok(has(file, `export const x = (ctx) => authorize(ctx, { op: "${op}" });`), `${file} authorize ${op}`);
+      assert.ok(has(file, `const op = "${op}"; export const x = (ctx) => operatorRead(ctx, { op }, async () => null);`), `${file} variable ${op}`);
+      assert.ok(has(file, `export const x = (ctx) => operatorRead(ctx, { op: "operator.support", next: "${op}" }, async () => null);`), `${file} other property ${op}`);
+      assert.ok(has(file, `export const x = (ctx) => operatorRead("${op}", { op: "${op}" }, async () => null);`), `${file} first argument ${op}`);
+      assert.ok(has(file, `export const x = (ctx) => other(ctx, { op: "${op}" }, async () => null);`), `${file} other call ${op}`);
+    }
+    for (const file of ['convex/authz/contract.ts', 'convex/authz/index.ts', 'convex/authz/guards.ts']) {
+      assert.equal(has(file, `export const ops = ["${op}"];`), false, `${file} home ${op}`);
     }
   }
 });
