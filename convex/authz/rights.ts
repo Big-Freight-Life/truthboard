@@ -34,6 +34,13 @@ export const RIGHT_NAMES = [
   "seeInviteTallies",
   "seeOwnReferralCounts",
   "manageSettings",
+  // Z2 (rev 9): the new settings tabs and the candidate-facing work they open.
+  "handleCandidateRequests",
+  "rateCandidates",
+  "answerDataRequests",
+  "manageWritingStyle",
+  "manageBranding",
+  "manageEmail",
 ] as const;
 export type RightName = (typeof RIGHT_NAMES)[number];
 export type Rights = Readonly<Record<RightName, Right>>;
@@ -54,6 +61,12 @@ const NONE: Rights = Object.freeze({
   seeInviteTallies: "no",
   seeOwnReferralCounts: "no",
   manageSettings: "no",
+  handleCandidateRequests: "no",
+  rateCandidates: "no",
+  answerDataRequests: "no",
+  manageWritingStyle: "no",
+  manageBranding: "no",
+  manageEmail: "no",
 });
 
 const MATRIX: Readonly<Record<MembershipRole, Rights>> = Object.freeze({
@@ -74,6 +87,14 @@ const MATRIX: Readonly<Record<MembershipRole, Rights>> = Object.freeze({
     seeInviteTallies: "yes",
     seeOwnReferralCounts: "yes",
     manageSettings: "yes",
+    // Z2: candidate requests routed to the employer (RQ1), human ratings (HR1), the company's data-request questions
+    // (DR1), writing style (AG2), branding and email (NT1).
+    handleCandidateRequests: "yes",
+    rateCandidates: "yes",
+    answerDataRequests: "yes",
+    manageWritingStyle: "yes",
+    manageBranding: "yes",
+    manageEmail: "yes",
   }),
   recruiter: Object.freeze({
     readEvidence: "yes",
@@ -91,6 +112,12 @@ const MATRIX: Readonly<Record<MembershipRole, Rights>> = Object.freeze({
     seeInviteTallies: "yes",
     seeOwnReferralCounts: "yes",
     manageSettings: "no",
+    handleCandidateRequests: "yes",
+    rateCandidates: "yes",
+    answerDataRequests: "no",
+    manageWritingStyle: "no",
+    manageBranding: "no",
+    manageEmail: "no",
   }),
   hiring_manager: Object.freeze({
     readEvidence: "shared",
@@ -108,6 +135,12 @@ const MATRIX: Readonly<Record<MembershipRole, Rights>> = Object.freeze({
     seeInviteTallies: "no",
     seeOwnReferralCounts: "assignedJob",
     manageSettings: "no",
+    handleCandidateRequests: "no",
+    rateCandidates: "shared",
+    answerDataRequests: "no",
+    manageWritingStyle: "no",
+    manageBranding: "no",
+    manageEmail: "no",
   }),
   // The dropped Reviewer role (spec 13a): nothing.
   viewer: NONE,

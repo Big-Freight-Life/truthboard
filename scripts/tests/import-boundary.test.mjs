@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { convexFiles, findBadModuleNames, findViolations } from '../import-boundary.mjs';
+import { convexFiles, findBadModuleNames, findViolations, Z2_TABLES } from '../import-boundary.mjs';
 
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 
@@ -285,6 +285,18 @@ test('(Z1) the rev 8 employer tables are protected: only convex/authz may read o
   for (const table of tables) {
     for (const text of [`ctx.db.query("${table}").collect()`, `ctx.db.insert("${table}", {})`]) {
       for (const file of ['convex/manager/shares.ts', 'convex/candidate/receipts.ts', 'convex/identity/session.ts']) {
+        assert.ok(findViolations([{ file, text }]).some((v) => v.rule.includes('protected')), `${file} ${text}`);
+      }
+      assert.deepEqual(findViolations([{ file: 'convex/authz/x.ts', text }]), [], `authz ${text}`);
+    }
+  }
+});
+
+test('(Z2) the rev 9 tables are protected: only convex/authz may read or write them', () => {
+  assert.ok(Z2_TABLES.length >= 38);
+  for (const table of [...Z2_TABLES, 'candidateRequests', 'humanRatings', 'notifications', 'policyAcceptances', 'supportTickets', 'writingStyles']) {
+    for (const text of [`ctx.db.query("${table}").collect()`, `ctx.db.insert("${table}", {})`]) {
+      for (const file of ['convex/notify/bell.ts', 'convex/candidate/receipts.ts', 'convex/identity/session.ts', 'convex/operator/support.ts']) {
         assert.ok(findViolations([{ file, text }]).some((v) => v.rule.includes('protected')), `${file} ${text}`);
       }
       assert.deepEqual(findViolations([{ file: 'convex/authz/x.ts', text }]), [], `authz ${text}`);
