@@ -46,6 +46,10 @@ export default defineSchema({
 
   companies: defineTable({
     name: v.string(),
+    // C4: core `companyNameKey(name)`, so a candidate's block by typed name finds the company's grants through
+    // `by_name_key`. Whoever creates or renames a company must set it. The candidate gate does not rely on it: it
+    // matches the live `name` on every read.
+    nameKey: v.optional(v.string()),
     website: v.string(),
     domainVerified: v.boolean(),
     // `needs-info` behaves like `unreviewed`: no candidate data, no reveals. Only `approved` unlocks anything.
@@ -62,7 +66,7 @@ export default defineSchema({
     statusBeforeSuspension: v.optional(
       v.union(v.literal("unreviewed"), v.literal("approved"), v.literal("rejected"), v.literal("needs-info")),
     ),
-  }),
+  }).index("by_name_key", ["nameKey"]),
 
   memberships: defineTable({
     companyId: v.id("companies"),

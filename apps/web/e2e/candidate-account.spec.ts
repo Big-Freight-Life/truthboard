@@ -92,6 +92,14 @@ test.describe('candidate account (C4: onboarding, consent, settings and rights)'
     await expect(row).toContainText('Blocked');
     await row.getByRole('button', { name: 'Unblock Northwind Analytics' }).click();
     await expect(row).toContainText('Allowed');
+    // A block by typed name shows on the company's access-log row too, with no Block button there.
+    await page.getByLabel('Company name').fill('northwind analytics');
+    await page.getByRole('button', { name: 'Block', exact: true }).click();
+    await expect(row.first()).toContainText('Blocked by name');
+    await expect(row.first().getByRole('button', { name: 'Block Northwind Analytics' })).toHaveCount(0);
+    await page.goto('/candidate/activity');
+    await expect(entry).toContainText('Blocked by name');
+    await expect(entry.getByRole('button')).toHaveCount(0);
   });
 
   test('saves notification choices', async ({ page }) => {

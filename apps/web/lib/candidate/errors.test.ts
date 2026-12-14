@@ -17,6 +17,8 @@ describe('candidateErrorMessage', () => {
     expect(candidateErrorMessage(new Error('ConvexError: invalid_company_name'))).toMatch(/company name/);
     expect(candidateErrorMessage(new Error('ConvexError: consent_version_changed'))).toMatch(/consent text has changed/);
     expect(candidateErrorMessage(new Error('ConvexError: detail_too_short'))).toMatch(/more detail/);
+    expect(candidateErrorMessage(new Error('ConvexError: name_block_limit'))).toMatch(/Unblock one/);
+    expect(candidateErrorMessage(new Error('ConvexError: request_limit'))).toMatch(/open requests/);
   });
   test('does not expose unknown backend details', () => {
     expect(candidateErrorMessage(new Error('private stack trace'))).toBe('That action could not be completed. Try again.');

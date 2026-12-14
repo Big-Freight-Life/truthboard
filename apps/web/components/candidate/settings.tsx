@@ -13,7 +13,7 @@ type Points = { age: boolean; score: boolean; reveal: boolean; human: boolean };
 type Channels = { app: boolean; email: boolean };
 type Prefs = Record<(typeof NOTIFICATION_ORDER)[number], Channels>;
 type Blocks = { companies: { companyId: string; name: string | null }[]; names: { name: string; nameKey: string }[] };
-type AccessEntry = { seq: number; at: number; kind: string; companyId: string | null; companyName: string | null; blocked: boolean };
+type AccessEntry = { id: string; at: number; kind: string; companyId: string | null; companyName: string | null; blocked: boolean; blockedBy: 'company' | 'name' | null; blockedNameKey: string | null };
 type Request = { id: string; type: 'review' | 'correct'; detail: string; status: string; createdAt: number };
 type Receipt = { _id: string; claim: string; state: string };
 
@@ -92,13 +92,13 @@ function CompaniesTab() {
   const { busy, run, lines } = useFeedback();
   if (!blocks || !log) return <p className="candidate-loading" role="status">Loading…</p>;
   // Companies the candidate knows of: those in their access log, plus any they blocked.
-  const known = new Map<string, { name: string; lastAt: number | null; blocked: boolean }>();
-  for (const entry of log) if (entry.companyId && !known.has(entry.companyId)) known.set(entry.companyId, { name: entry.companyName ?? 'A company', lastAt: entry.at, blocked: entry.blocked });
-  for (const company of blocks.companies) known.set(company.companyId, { name: company.name ?? 'A company', lastAt: known.get(company.companyId)?.lastAt ?? null, blocked: true });
+  const known = new Map<string, { name: string; lastAt: number | null; blockedBy: AccessEntry['blockedBy'] }>();
+  for (const entry of log) if (entry.companyId && !known.has(entry.companyId)) known.set(entry.companyId, { name: entry.companyName ?? 'A company', lastAt: entry.at, blockedBy: entry.blockedBy });
+  for (const company of blocks.companies) known.set(company.companyId, { name: company.name ?? 'A company', lastAt: known.get(company.companyId)?.lastAt ?? null, blockedBy: 'company' });
   const rows = [...known.entries()];
   return <div className="candidate-sheet" aria-labelledby="companies-heading"><h2 id="companies-heading">Companies</h2><p className="candidate-fine">Blocking a company ends any access it has to your profile and stops future reveals. It doesn’t undo identity that was already revealed.</p>
     <div className="candidate-co-list">
-      {rows.map(([id, row]) => <div className="candidate-co-row" key={id}><div><strong>{row.name}</strong><span>{row.lastAt ? `Last saw your work ${dateOf(row.lastAt)}` : 'Blocked'}</span></div><span className={`candidate-badge ${row.blocked ? 'suggested' : 'approved'}`}>{row.blocked ? 'Blocked' : 'Allowed'}</span>{row.blocked
+      {rows.map(([id, row]) => <div className="candidate-co-row" key={id}><div><strong>{row.name}</strong><span>{row.blockedBy === 'name' ? 'Blocked by name' : row.lastAt ? `Last saw your work ${dateOf(row.lastAt)}` : 'Blocked'}</span></div><span className={`candidate-badge ${row.blockedBy ? 'suggested' : 'approved'}`}>{row.blockedBy ? 'Blocked' : 'Allowed'}</span>{row.blockedBy === 'name' ? null : row.blockedBy
         ? <button className="candidate-btn" disabled={busy} onClick={() => void run(() => unblockCompany({ companyId: id }), `Unblocked ${row.name}.`)}>Unblock<span className="candidate-sr"> {row.name}</span></button>
         : <button className="candidate-btn" disabled={busy} onClick={() => void run(() => blockCompany({ companyId: id }), `Blocked ${row.name}. They can no longer see you.`)}>Block<span className="candidate-sr"> {row.name}</span></button>}</div>)}
       {blocks.names.map((row) => <div className="candidate-co-row" key={row.nameKey}><div><strong>{row.name}</strong><span>Blocked by name</span></div><span className="candidate-badge suggested">Blocked</span><button className="candidate-btn" disabled={busy} onClick={() => void run(() => unblockName({ nameKey: row.nameKey }), `Unblocked ${row.name}.`)}>Unblock<span className="candidate-sr"> {row.name}</span></button></div>)}
@@ -175,7 +175,7 @@ export function Activity() {
   const unblockCompany = useMutation(api.candidate.blocks.unblockCompany);
   const { busy, run, lines } = useFeedback();
   return <CandidatePage current="activity" title="Activity" lead="Every time a company opens your work or reveals you, it’s logged here."><div className="candidate-sheet" aria-labelledby="access-heading"><h2 id="access-heading">Access log</h2>
-    {log === undefined ? <p className="candidate-loading" role="status">Loading…</p> : log.length ? <ol className="candidate-timeline">{log.map((entry) => <li key={entry.seq} className="candidate-co-row"><div><strong>{entry.companyName ?? 'A company'}</strong><span>{ACCESS_LABEL[entry.kind] ?? 'Accessed your profile'} · <time dateTime={new Date(entry.at).toISOString()}>{dateOf(entry.at)}</time></span></div>{entry.companyId && (entry.blocked
+    {log === undefined ? <p className="candidate-loading" role="status">Loading…</p> : log.length ? <ol className="candidate-timeline">{log.map((entry) => <li key={entry.id} className="candidate-co-row"><div><strong>{entry.companyName ?? 'A company'}</strong><span>{ACCESS_LABEL[entry.kind] ?? 'Accessed your profile'} · <time dateTime={new Date(entry.at).toISOString()}>{dateOf(entry.at)}</time></span></div>{entry.blockedBy === 'name' ? <span className="candidate-badge suggested">Blocked by name</span> : entry.companyId && (entry.blocked
       ? <><span className="candidate-badge suggested">Blocked</span><button className="candidate-btn" disabled={busy} onClick={() => void run(() => unblockCompany({ companyId: entry.companyId! }), `Unblocked ${entry.companyName ?? 'the company'}.`)}>Unblock<span className="candidate-sr"> {entry.companyName}</span></button></>
       : <button className="candidate-btn" disabled={busy} onClick={() => void run(() => blockCompany({ companyId: entry.companyId! }), `Blocked ${entry.companyName ?? 'the company'}. They can no longer see you.`)}>Block<span className="candidate-sr"> {entry.companyName}</span></button>)}</li>)}</ol> : <p className="candidate-fine">No company has opened your work yet. When one does, you’ll see it here.</p>}
     {lines('activity-error')}

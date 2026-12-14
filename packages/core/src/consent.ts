@@ -45,6 +45,9 @@ export function companyNameKey(name: string): string {
 
 export const MAX_COMPANY_NAME_LENGTH = 100;
 
+/** Companies a candidate may block by typed name (refused with `name_block_limit`, whichever name is typed). */
+export const MAX_NAME_BLOCKS = 200;
+
 /** A typed company name to block: some visible text, at most the cap in code points. */
 export function companyNameProblem(name: string): "invalid_company_name" | null {
   const key = companyNameKey(name);

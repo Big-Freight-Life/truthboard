@@ -1,4 +1,4 @@
-import { requestProblem, visibleText } from "@truthboard/core";
+import { MAX_OPEN_REQUESTS, requestProblem, visibleText } from "@truthboard/core";
 import { ConvexError, v } from "convex/values";
 import { mutation, query } from "../_generated/server";
 import { requireCandidate } from "../authz/candidate";
@@ -22,6 +22,8 @@ export const create = mutation({
     const { candidateId } = await requireCandidate(ctx);
     const problem = requestProblem(detail);
     if (problem) throw new ConvexError(problem);
+    const open = (await ctx.db.query("candidateRequests").withIndex("by_candidate", (q) => q.eq("candidateId", candidateId)).collect()).filter((row) => row.status === "open");
+    if (open.length >= MAX_OPEN_REQUESTS) throw new ConvexError("request_limit");
     if (receiptId) {
       const receipt = await ctx.db.get(receiptId);
       if (!receipt || receipt.candidateId !== candidateId) throw new ConvexError("not_found");

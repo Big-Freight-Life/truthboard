@@ -24,6 +24,9 @@ export const DEFAULT_NOTIFICATION_PREFS: NotificationPrefs = Object.freeze({
 export const REQUEST_TYPES = ["review", "correct"] as const;
 export type RequestType = (typeof REQUEST_TYPES)[number];
 
+/** Open requests a candidate may have at once; more wait until one is answered (refused with `request_limit`). */
+export const MAX_OPEN_REQUESTS = 50;
+
 export const MIN_REQUEST_DETAIL = 10;
 export const MAX_REQUEST_DETAIL = 2000;
 

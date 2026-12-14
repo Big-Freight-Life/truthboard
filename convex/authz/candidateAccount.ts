@@ -1,6 +1,7 @@
 import {
   CONSENT_POINTS,
   CONSENT_VERSION,
+  MAX_NAME_BLOCKS,
   companyNameKey,
   companyNameProblem,
   consentInForce,
@@ -122,10 +123,16 @@ async function companyName(ctx: QueryCtx, companyId: Id<"companies"> | undefined
 export async function readOwnAccessLog(ctx: QueryCtx, capability: Self) {
   const candidateId = me(capability);
   const rows = await accessEntriesFor(ctx, candidateId);
-  const blocked = new Set((await ctx.db.query("blocks").withIndex("by_candidate", (q) => q.eq("candidateId", candidateId)).collect()).map((b) => b.companyId));
+  const blockedIds = new Set((await ctx.db.query("blocks").withIndex("by_candidate", (q) => q.eq("candidateId", candidateId)).collect()).map((b) => b.companyId));
+  const blockedKeys = new Set((await ctx.db.query("nameBlocks").withIndex("by_candidate_key", (q) => q.eq("candidateId", candidateId)).collect()).map((b) => b.nameKey));
   const out = [];
   for (const row of rows) {
-    out.push({ seq: row.seq, at: row.at, kind: row.kind, companyId: row.companyId ?? null, companyName: await companyName(ctx, row.companyId), blocked: row.companyId ? blocked.has(row.companyId) : false });
+    const name = await companyName(ctx, row.companyId);
+    const key = name === null ? "" : companyNameKey(name);
+    // Blocked by id first (unblocked from this row), else by a typed name that matches the company's name now.
+    const blockedBy = row.companyId && blockedIds.has(row.companyId) ? "company" : key && blockedKeys.has(key) ? "name" : null;
+    // The row's own id, never the log's global sequence number (that would reveal other candidates' activity volume).
+    out.push({ id: row._id, at: row.at, kind: row.kind, companyId: row.companyId ?? null, companyName: name, blocked: blockedBy !== null, blockedBy, blockedNameKey: blockedBy === "name" ? key : null });
   }
   return out;
 }
@@ -186,6 +193,9 @@ export async function blockName(ctx: MutationCtx, capability: Self, name: string
   const nameKey = companyNameKey(name);
   const existing = await ctx.db.query("nameBlocks").withIndex("by_candidate_key", (q) => q.eq("candidateId", candidateId).eq("nameKey", nameKey)).first();
   if (existing) return { status: "already_blocked" };
+  // The cap depends only on the candidate's own blocks, so it answers the same whatever name was typed.
+  const count = (await ctx.db.query("nameBlocks").withIndex("by_candidate_key", (q) => q.eq("candidateId", candidateId)).take(MAX_NAME_BLOCKS)).length;
+  if (count >= MAX_NAME_BLOCKS) throw new ConvexError("name_block_limit");
   await ctx.db.insert("nameBlocks", { candidateId, name: visibleText(name), nameKey, createdAt: Date.now() });
   await ctx.scheduler.runAfter(0, internal.authz.candidateAccount.applyNameBlock, { candidateId, nameKey });
   return { status: "blocked" };
@@ -204,9 +214,8 @@ export const applyNameBlock = internalMutation({
     // The block may have been removed before this ran: then there is nothing to apply.
     const still = await ctx.db.query("nameBlocks").withIndex("by_candidate_key", (q) => q.eq("candidateId", candidateId).eq("nameKey", nameKey)).first();
     if (!still) return;
-    // A full scan: companies has no name index, and the instance holds few companies. Revisit if that changes.
-    for (const company of await ctx.db.query("companies").collect()) {
-      if (companyNameKey(company.name) === nameKey) await revokeGrants(ctx, company._id, candidateId);
+    for (const company of await ctx.db.query("companies").withIndex("by_name_key", (q) => q.eq("nameKey", nameKey)).collect()) {
+      await revokeGrants(ctx, company._id, candidateId);
     }
   },
 });

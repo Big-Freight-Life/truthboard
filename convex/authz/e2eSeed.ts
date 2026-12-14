@@ -1,4 +1,4 @@
-import { CONSENT_POINTS, CONSENT_VERSION, claimHash } from "@truthboard/core";
+import { CONSENT_POINTS, CONSENT_VERSION, claimHash, companyNameKey } from "@truthboard/core";
 import { v } from "convex/values";
 import type { Id } from "../_generated/dataModel";
 import type { MutationCtx } from "../_generated/server";
@@ -72,7 +72,7 @@ const SEED_COMPANY = "Northwind Analytics";
 /** An access-log entry from a seeded company, so the activity page has a company to show and block. */
 async function seedAccess(ctx: MutationCtx, candidateId: Id<"users">) {
   const existing = (await ctx.db.query("companies").collect()).find((c) => c.name === SEED_COMPANY);
-  const companyId = existing?._id ?? (await ctx.db.insert("companies", { name: SEED_COMPANY, website: "https://northwind.example", domainVerified: true, status: "approved", revealQuota: 5 }));
+  const companyId = existing?._id ?? (await ctx.db.insert("companies", { name: SEED_COMPANY, nameKey: companyNameKey(SEED_COMPANY), website: "https://northwind.example", domainVerified: true, status: "approved", revealQuota: 5 }));
   const actorId = await ctx.db.insert("users", { role: "recruiter", createdAt: Date.now() });
   await appendAccess(ctx, { candidateId, actorId, companyId, kind: "evidence-read" });
 }

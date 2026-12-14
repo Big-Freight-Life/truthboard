@@ -24,6 +24,8 @@ const MESSAGES: Record<string, string> = {
   invalid_company_name: 'Enter a company name of up to 100 characters.',
   detail_too_short: 'Add a little more detail so the reviewer can help.',
   detail_too_long: 'Keep the details to 2,000 characters.',
+  name_block_limit: 'You’ve blocked the most companies by name that you can. Unblock one to add another.',
+  request_limit: 'You have the most open requests you can. Wait for a reply before sending another.',
   request_failed: 'That action could not be completed. Try again.',
 };
 

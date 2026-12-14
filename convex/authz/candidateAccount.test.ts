@@ -1,4 +1,4 @@
-import { CONSENT_VERSION } from "@truthboard/core";
+import { CONSENT_VERSION, MAX_NAME_BLOCKS } from "@truthboard/core";
 import { describe, expect, it } from "vitest";
 import { api } from "../_generated/api";
 import type { Id } from "../_generated/dataModel";
@@ -251,5 +251,68 @@ describe("the candidate's access log", () => {
     expect(log).toEqual([expect.objectContaining({ kind: "reveal", companyId: w.ids.company, companyName: "Acme", blocked: false })]);
     expect(JSON.stringify(log)).not.toContain(w.ids.recruiter);
     expect(JSON.stringify(log)).not.toContain("Other");
+  });
+});
+
+describe("review fixes: caps, no global sequence numbers, name blocks shown as blocked", () => {
+  it("caps name blocks per candidate with the same opaque error whether or not a company has the name, and schedules nothing", async () => {
+    const w = await buildWorld();
+    await w.t.run(async (ctx) => {
+      for (let i = 0; i < MAX_NAME_BLOCKS; i++) await ctx.db.insert("nameBlocks", { candidateId: w.ids.candidate, name: `Co ${i}`, nameKey: `co ${i}`, createdAt: 1 });
+    });
+    const me = as(w, "candidate");
+    expect(await outcome(me.mutation(api.candidate.blocks.blockName, { name: "Acme" }))).toBe("name_block_limit");
+    expect(await outcome(me.mutation(api.candidate.blocks.blockName, { name: "Nobody Holdings" }))).toBe("name_block_limit");
+    // An existing block is still recognised at the cap; nothing new is stored or scheduled.
+    expect(await me.mutation(api.candidate.blocks.blockName, { name: "co 1" })).toEqual({ status: "already_blocked" });
+    expect(await w.t.run(async (ctx) => (await ctx.db.system.query("_scheduled_functions").collect()).length)).toBe(0);
+    expect((await w.t.run((ctx) => ctx.db.query("nameBlocks").collect())).length).toBe(MAX_NAME_BLOCKS);
+    // The cap is per candidate.
+    expect(await as(w, "candidate2").mutation(api.candidate.blocks.blockName, { name: "Acme" })).toEqual({ status: "blocked" });
+  });
+
+  it("revokes grants only through the company name-key index", async () => {
+    const w = await buildWorld();
+    // A company whose stored key differs from its name's key is not found by the index (the key is the index's contract).
+    const grantId = await w.t.run(async (ctx) => {
+      await ctx.db.patch(w.ids.company, { nameKey: "something else" });
+      return ctx.db.insert("revealGrants", { recruiterId: w.ids.recruiter, companyId: w.ids.company, jobId: w.ids.job, candidateId: w.ids.candidate, status: "active", createdAt: 1 });
+    });
+    await as(w, "candidate").mutation(api.candidate.blocks.blockName, { name: "Acme" });
+    await w.t.finishAllScheduledFunctions(() => {});
+    expect((await w.t.run((ctx) => ctx.db.get(grantId)))!.status).toBe("active");
+    // The gate still matches the live company name, so the block holds regardless.
+    expect(await masked(w)).toEqual({ allowed: false, reason: "candidate_blocks_company" });
+  });
+
+  it("never returns the global access-log sequence number, in the access log or the export", async () => {
+    const w = await buildWorld();
+    await w.t.run(async (ctx) => {
+      const { appendAccess } = await import("./logs");
+      for (let i = 0; i < 3; i++) await appendAccess(ctx, { candidateId: w.ids.otherCandidate, actorId: w.ids.outsider, companyId: w.ids.otherCompany, kind: "evidence-read" });
+      await appendAccess(ctx, { candidateId: w.ids.candidate, actorId: w.ids.recruiter, companyId: w.ids.company, kind: "reveal" });
+    });
+    const log = await as(w, "candidate").query(api.candidate.activity.accessLog, {});
+    expect(log).toHaveLength(1);
+    expect(Object.keys(log[0]!)).not.toContain("seq");
+    expect(typeof log[0]!.id).toBe("string");
+    const exported = await as(w, "candidate").query(api.candidate.exportData.exportData, {});
+    expect(JSON.stringify(exported)).not.toMatch(/"seq"/);
+    expect(exported.accessLog.map((e: { id: string }) => e.id)).toEqual([log[0]!.id]);
+  });
+
+  it("shows a company the candidate blocked by name as blocked by name in their access log", async () => {
+    const w = await buildWorld();
+    await w.t.run(async (ctx) => {
+      const { appendAccess } = await import("./logs");
+      await appendAccess(ctx, { candidateId: w.ids.candidate, actorId: w.ids.recruiter, companyId: w.ids.company, kind: "reveal" });
+    });
+    const me = as(w, "candidate");
+    expect((await me.query(api.candidate.activity.accessLog, {}))[0]).toMatchObject({ blocked: false, blockedBy: null });
+    await me.mutation(api.candidate.blocks.blockName, { name: " ACME " });
+    expect((await me.query(api.candidate.activity.accessLog, {}))[0]).toMatchObject({ blocked: true, blockedBy: "name", blockedNameKey: "acme" });
+    await me.mutation(api.candidate.blocks.unblockName, { nameKey: "acme" });
+    await me.mutation(api.candidate.blocks.blockCompany, { companyId: w.ids.company });
+    expect((await me.query(api.candidate.activity.accessLog, {}))[0]).toMatchObject({ blocked: true, blockedBy: "company" });
   });
 });

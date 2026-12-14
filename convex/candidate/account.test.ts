@@ -1,4 +1,4 @@
-import { CONSENT_VERSION, DEFAULT_NOTIFICATION_PREFS } from "@truthboard/core";
+import { CONSENT_VERSION, DEFAULT_NOTIFICATION_PREFS, MAX_OPEN_REQUESTS } from "@truthboard/core";
 import { describe, expect, it } from "vitest";
 import { api } from "../_generated/api";
 import type { Id } from "../_generated/dataModel";
@@ -111,6 +111,18 @@ describe("requests for human review or correction", () => {
     expect(await outcome(me.mutation(api.candidate.requests.create, { type: "review", detail: "x".repeat(2001) }))).toBe("detail_too_long");
     expect(await outcome(me.mutation(api.candidate.requests.create, { type: "correct", receiptId: theirs, detail: "This receipt is not right." }))).toBe("not_found");
     expect(await w.t.run((ctx) => ctx.db.query("candidateRequests").collect())).toEqual([]);
+  });
+});
+
+describe("open request cap", () => {
+  it("refuses a new request once the candidate has the maximum open, with an opaque error, per candidate", async () => {
+    const w = await buildWorld();
+    await w.t.run(async (ctx) => {
+      for (let i = 0; i < MAX_OPEN_REQUESTS; i++) await ctx.db.insert("candidateRequests", { candidateId: w.ids.candidate, type: "review", detail: `Request number ${i}`, status: "open", createdAt: i });
+    });
+    expect(await outcome(as(w, "candidate").mutation(api.candidate.requests.create, { type: "review", detail: "One more request, please." }))).toBe("request_limit");
+    expect((await w.t.run((ctx) => ctx.db.query("candidateRequests").collect())).length).toBe(MAX_OPEN_REQUESTS);
+    expect(await outcome(as(w, "candidate2").mutation(api.candidate.requests.create, { type: "review", detail: "My first request here." }))).toBe("ok");
   });
 });
 
