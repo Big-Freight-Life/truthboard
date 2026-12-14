@@ -64,6 +64,7 @@ import type * as identity_session from "../identity/session.js";
 import type * as identity_standInAdapter from "../identity/standInAdapter.js";
 import type * as identity_verifiedEmail from "../identity/verifiedEmail.js";
 import type * as identity_webhooks from "../identity/webhooks.js";
+import type * as instance_settings from "../instance/settings.js";
 import type * as schemaCompose from "../schemaCompose.js";
 
 import type {
@@ -129,6 +130,7 @@ declare const fullApi: ApiFromModules<{
   "identity/standInAdapter": typeof identity_standInAdapter;
   "identity/verifiedEmail": typeof identity_verifiedEmail;
   "identity/webhooks": typeof identity_webhooks;
+  "instance/settings": typeof instance_settings;
   schemaCompose: typeof schemaCompose;
 }>;
 

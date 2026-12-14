@@ -147,6 +147,11 @@ export type AuthzRequest =
   | { op: "self.account" }
   /** (Z2) The public status page: open incidents (IN1). Read-only, anyone, signed in or not. */
   | { op: "public.status" }
+  /**
+   * (IN1) Who this Truthboard is run for: the instance name and, on a single-company instance, the name and domain of
+   * its approved company (shown on sign-in, For employers and the landing page). Read-only, anyone, signed in or not.
+   */
+  | { op: "public.instance" }
   /** (Z2) Published policy versions (RC1). Read-only, anyone, signed in or not. */
   | { op: "public.policyVersions" }
   /**
@@ -219,6 +224,10 @@ export const OPERATOR_FIELD_KINDS = Object.freeze({
   ageDays: "number",
   assigneeId: "id",
   companyId: "id",
+  // IN1: the instance company mode, why single mode is unavailable, and how many companies the instance holds.
+  mode: "enum",
+  blocked: "enum",
+  companyCount: "number",
 } as const);
 export type OperatorField = keyof typeof OPERATOR_FIELD_KINDS;
 export type OperatorEnumField = { [F in OperatorField]: (typeof OPERATOR_FIELD_KINDS)[F] extends "enum" ? F : never }[OperatorField];
@@ -245,7 +254,13 @@ const values = (...list: string[]) => Object.freeze(list);
  */
 export const OPERATOR_ENUMS: Readonly<Record<OperatorOperation, Readonly<Partial<Record<OperatorEnumField, readonly string[]>>>>> = Object.freeze({
   // IN1, WS1
-  "instance.settings": Object.freeze({ kind: values("incident", "subprocessor_notice", "maintenance"), status: values("open", "monitoring", "resolved", "scheduled", "sent") }),
+  "instance.settings": Object.freeze({
+    kind: values("incident", "subprocessor_notice", "maintenance"),
+    status: values("open", "monitoring", "resolved", "scheduled", "sent"),
+    mode: values("single", "multiple"),
+    // IN1: why the instance can't be switched to single company now (`null` when it can).
+    blocked: values("too_many_companies", "company_suspended", "company_rejected"),
+  }),
   // AG1, JM1
   "operator.aiConfig": Object.freeze({ kind: values("job_description", "criteria", "evidence_gathering", "judgment"), status: values("draft", "live", "archived") }),
   // SP1 (the private-information topic goes to Reports instead)

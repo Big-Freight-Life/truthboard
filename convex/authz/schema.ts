@@ -206,10 +206,28 @@ export const authzTables = {
     jobRequestApproverId: v.optional(v.id("users")),
   }).index("by_company", ["companyId"]),
 
-  // Z1 stub (IN1 extends with instance name and company): one row at most. No row means `multiple` (operator review).
+  // Z1, IN1: one row at most. No row (or more than one) means `multiple`: an operator reviews every company, until the
+  // operator chooses. Written only by convex/authz/instance.ts.
   instanceSettings: defineTable({
     mode: v.union(v.literal("single"), v.literal("multiple")),
+    // IN1: what the operator calls this Truthboard (public, like the site's own name). Unset: "this Truthboard".
+    instanceName: v.optional(v.string()),
+    // IN1: on a single-company instance, the company it is run for, set when that company is approved. Kept when the
+    // instance switches to multiple, and cleared or replaced only by the next switch to single.
+    companyId: v.optional(v.id("companies")),
+    updatedAt: v.optional(v.number()),
   }),
+
+  // IN1: incidents the operator posts to the public status page (prototype fulfil.js). Operator-written, public text.
+  incidents: defineTable({
+    title: v.string(),
+    part: v.union(v.literal("web_app"), v.literal("sign_in"), v.literal("evidence_processing"), v.literal("ai_ratings"), v.literal("email")),
+    state: v.union(v.literal("investigating"), v.literal("identified"), v.literal("resolved")),
+    detail: v.optional(v.string()),
+    postedAt: v.number(),
+    postedBy: v.id("users"),
+    resolvedAt: v.optional(v.number()),
+  }).index("by_posted", ["postedAt"]),
 
   // Stub: S6 replaces with the counsel-signed EligibilityDecision. No row means denied.
   eligibilityDecisions: defineTable({
