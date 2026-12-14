@@ -33,10 +33,12 @@ export const queue = mutation({
   args: { status: v.optional(status) },
   handler: async (ctx, { status: wanted }) => {
     const actor = await operatorOnly(ctx, { op: "operator.companyQueue" });
-    const companies = await ctx.db.query("companies").collect();
+    // (SC1) Through an index: one status by `by_status`, the whole queue by creation time (oldest first either way).
+    const companies = wanted === undefined
+      ? await ctx.db.query("companies").withIndex("by_creation_time").collect()
+      : await ctx.db.query("companies").withIndex("by_status", (q) => q.eq("status", wanted)).collect();
     await appendAudit(ctx, { actorId: actor.userId, action: "company.queue.read", targetKind: "queue", targetId: wanted ?? "all" });
     return companies
-      .filter((company) => wanted === undefined || company.status === wanted)
       .map((company) => ({
         id: company._id,
         name: company.name,

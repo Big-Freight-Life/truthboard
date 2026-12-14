@@ -50,6 +50,9 @@ jobs:
       - run: npm run e2e
         env:
           TRUTHBOARD_LOCAL_ONLY: "1"
+      # SC1: every registered migration runs twice against the seeded local deployment (dry run, run, run, dry run).
+      - name: migrations twice
+        run: bash scripts/ci/migrations-twice.sh
       - name: stop local convex
         if: always()
         run: bash scripts/ci/local-convex.sh stop

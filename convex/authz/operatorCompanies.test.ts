@@ -53,6 +53,21 @@ describe("queue and view (operator reads are audited)", () => {
     expect(list.map((r) => r.status)).toEqual(["unreviewed"]);
   });
 
+  it("(SC1) reads the queue through an index, oldest first: one status only, or every company", async () => {
+    const w = await buildWorld();
+    const first = await newCompany(w, "unreviewed");
+    const middle = await newCompany(w, "suspended");
+    const last = await newCompany(w, "unreviewed");
+    const all = await as(w, "operator").mutation(api.authz.operatorCompanies.queue, {});
+    const everyId = await w.t.run(async (ctx) => (await ctx.db.query("companies").collect()).map((c) => c._id));
+    expect(all.map((r) => r.id)).toEqual(everyId);
+    expect(all.map((r) => r.id).slice(-3)).toEqual([first, middle, last]);
+    const unreviewed = await as(w, "operator").mutation(api.authz.operatorCompanies.queue, { status: "unreviewed" });
+    expect(unreviewed.map((r) => r.id)).toEqual([first, last]);
+    const suspended = await as(w, "operator").mutation(api.authz.operatorCompanies.queue, { status: "suspended" });
+    expect(suspended.map((r) => r.id)).toEqual([middle]);
+  });
+
   it("view returns company, job and membership-role metadata with no people and no candidate data", async () => {
     const w = await buildWorld();
     await w.t.run((ctx) => ctx.db.insert("memberships", { companyId: w.ids.company, userId: w.ids.outsider, role: "admin", status: "removed" }));

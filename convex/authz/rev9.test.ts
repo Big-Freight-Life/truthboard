@@ -231,6 +231,30 @@ describe("(Z2) operator operations", () => {
     expect(await outcomeOf(async () => "open" as unknown as OperatorPayload<{ status: string }>)).toEqual({ rule: "not_operator_payload" });
   });
 
+  it("operatorRead checks and returns one snapshot of a list, so a Proxy cannot swap an item after the check", async () => {
+    const w = await buildRolesWorld();
+    const row = { _id: w.ids.job as string, status: "open", evidence: "def main(): ..." };
+    const result = await w.t.withIdentity(who("operator")).run(async (ctx) => {
+      let reads = 0;
+      const out = await operatorRead(ctx, { op: "operator.support" }, async (capability) => {
+        const good = [operatorFields(capability, row, ["_id", "status"])];
+        // Returns the made payload while it is read the first time, then the raw row with its evidence.
+        const swapping = new Proxy(good, {
+          get(target, key, receiver) {
+            if (key === "0") return reads++ === 0 ? target[0] : row;
+            return Reflect.get(target, key, receiver) as unknown;
+          },
+        });
+        return swapping as unknown as OperatorResult<Record<string, unknown>>;
+      });
+      return { out, frozen: Object.isFrozen(out), first: (out as readonly unknown[])[0], again: (out as readonly unknown[])[0] };
+    });
+    expect(result.frozen).toBe(true);
+    expect(result.first).toEqual({ _id: w.ids.job, status: "open" });
+    expect(result.again).toEqual({ _id: w.ids.job, status: "open" });
+    expect(result.out).toEqual([{ _id: w.ids.job, status: "open" }]);
+  });
+
   it("a payload cannot be changed after operatorFields made it", async () => {
     const w = await buildRolesWorld();
     const capability = (await capabilityOf(w, "operator", { op: "operator.support" })) as Capability<OperatorOperation>;

@@ -21,12 +21,14 @@ export const Z2_TABLES = Object.freeze([
   'userPrefs', // WS1
 ]);
 
-const PROTECTED = new Set([
+export const PROTECTED = new Set([
   'companies', 'memberships', 'jobs', 'candidateSettings', 'blocks', 'revealGrants', 'eligibilityDecisions', 'auditLog', 'accessLog',
   // Z1 (rev 8): employer workflow tables. Some land with later slices; they are registered now so no slice can create
   // or read them outside convex/authz.
   'jobAccess', 'shares', 'comments', 'interviewRounds', 'interviewFeedback', 'jobRequests', 'companySettings', 'revealOks',
   'inviteLinks', 'inviteTallies', 'reportTimes', 'instanceSettings',
+  // SC1: the migration record. Only convex/authz/migrations.ts writes it.
+  'migrations',
   // Z2 (rev 9): every table the rev 9 slices add for protected data. They land with their slices; registering them
   // now means each slice reads and writes them only through convex/authz and the operations Z2 adds.
   ...Z2_TABLES,
@@ -43,9 +45,9 @@ const OPERATOR_OP_HOMES = new Set(['convex/authz/contract.ts', 'convex/authz/ind
 export const OPERATOR_PAYLOAD_NAMES = Object.freeze(['OperatorPayload', 'OperatorResult', 'pickOperatorFields']);
 const OPERATOR_PAYLOAD_HOMES = new Set(['convex/authz/contract.ts', 'convex/authz/guards.ts']);
 // Tables owned by the candidate domain (convex/candidate): reachable only from there and from convex/authz.
-const CANDIDATE_OWNED = new Set(['sources', 'excerpts', 'receipts', 'uploadTickets']);
+export const CANDIDATE_OWNED = new Set(['sources', 'excerpts', 'receipts', 'uploadTickets']);
 // Tables owned by the identity adapter (convex/identity, ID1): reachable only from there and from convex/authz.
-const IDENTITY_OWNED = new Set(['identities', 'webhookEvents']);
+export const IDENTITY_OWNED = new Set(['identities', 'webhookEvents']);
 const CANDIDATE_VALIDATOR_TABLES = new Set([...CANDIDATE_OWNED, 'users', '_storage']);
 const PUBLIC_BUILDERS = new Set(['query', 'mutation', 'action']);
 const BY_ID_METHODS = new Set(['get', 'patch', 'replace', 'delete']);
@@ -147,7 +149,8 @@ export function findViolations(sources) {
           report('rev 9 operator operation named outside operatorRead');
         }
       }
-      if (ts.isIdentifier(node) && OPERATOR_PAYLOAD_NAMES.includes(node.text) && !OPERATOR_PAYLOAD_HOMES.has(normalized)) {
+      // Identifiers, and string literals too: `g["pickOperatorFields"]`, `import { "OperatorPayload" as X }`.
+      if ((ts.isIdentifier(node) || isLiteral(node)) && OPERATOR_PAYLOAD_NAMES.includes(node.text) && !OPERATOR_PAYLOAD_HOMES.has(normalized)) {
         report('operator payload type or picker named outside the contract and the guards');
       }
       // File storage: only the candidate domain and authz may touch it, and nobody may mint a URL for a stored file until
@@ -173,7 +176,7 @@ export function findViolations(sources) {
       if (inCandidate && ts.isCallExpression(node) && isPublicBuilderCall(node, builderNames) && !callsRequireCandidate(node)) {
         report('public candidate function does not call requireCandidate');
       }
-      if (inCandidate && normalized !== CANDIDATE_VALIDATION_FILE && isNonNullValidationWrite(node)) {
+      if (inCandidate && normalized !== CANDIDATE_VALIDATION_FILE && isNonNullValidationWrite(node, normalized === CANDIDATE_SCHEMA_FILE)) {
         report('receipt validation record written outside convex/candidate/validation.ts');
       }
       if (isLogs && ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && LOG_MUTATIONS.has(node.expression.name.text)) {
@@ -214,6 +217,7 @@ function isStorageMetadataRead(dbAccess) {
   return ts.isCallExpression(call) && call.expression === get && call.arguments.length === 2 && isLiteral(call.arguments[0]) && call.arguments[0].text === '_storage';
 }
 
+const CANDIDATE_SCHEMA_FILE = 'convex/candidate/schema.ts';
 const CANDIDATE_VALIDATION_FILE = 'convex/candidate/validation.ts';
 
 /**
@@ -242,7 +246,7 @@ function isPublicBuilderCall(call, { names, namespaces }) {
 }
 
 /** `validation: <anything but null>` or a shorthand `validation` in an object literal: a write of the trust record. */
-function isNonNullValidationWrite(node) {
+function isNonNullValidationWrite(node, inSchemaFile) {
   if (ts.isShorthandPropertyAssignment(node)) return node.name.text === 'validation';
   if (!ts.isPropertyAssignment(node)) return false;
   const name = ts.isIdentifier(node.name) || ts.isStringLiteral(node.name) ? node.name.text : null;
@@ -251,7 +255,11 @@ function isNonNullValidationWrite(node) {
   const init = node.initializer;
   const isNull = init.kind === ts.SyntaxKind.NullKeyword;
   const isCopyOfExisting = ts.isPropertyAccessExpression(init) && init.name.text === 'validation';
-  return !isNull && !isCopyOfExisting;
+  // In the candidate schema file only, a field definition (`validation: v.union(...)`) describes the column; a
+  // validator is never a stored record. Elsewhere a call on something named `v` could still build a record.
+  const isValidatorDefinition = inSchemaFile && ts.isCallExpression(init) && ts.isPropertyAccessExpression(init.expression) &&
+    ts.isIdentifier(init.expression.expression) && init.expression.expression.text === 'v';
+  return !isNull && !isCopyOfExisting && !isValidatorDefinition;
 }
 
 /** A real call to requireCandidate(...) anywhere inside the function definition; comments and strings do not count. */
@@ -309,4 +317,47 @@ export function findBadModuleNames(paths) {
     if (!SAFE_COMPONENT.test(stem) || directories.some((dir) => !SAFE_COMPONENT.test(dir))) bad.push(file);
   }
   return bad;
+}
+
+/**
+ * (SC1) Every database query in convex/ reads through an index: a `.query(...)` call on the database handle must be
+ * followed directly by `.withIndex(...)` or `.withSearchIndex(...)`, so no read is a full-table scan by accident.
+ * Generated code and test files that never reach a server module are not checked. An index without a range may still
+ * read every row (the log chain check does on purpose); the index makes the read deliberate and reviewable.
+ */
+export function findUnindexedQueries(sources) {
+  const found = [];
+  for (const { file, text } of sources) {
+    const normalized = file.replaceAll('\\', '/');
+    const source = parse(normalized, text);
+    if (exempt(normalized, source)) continue;
+    const visit = (node) => {
+      if (isDbQueryCall(node)) {
+        const next = node.parent;
+        const indexed = ts.isPropertyAccessExpression(next) && next.expression === node &&
+          (next.name.text === 'withIndex' || next.name.text === 'withSearchIndex') &&
+          ts.isCallExpression(next.parent) && next.parent.expression === next;
+        if (!indexed) {
+          const { line } = source.getLineAndCharacterOfPosition(node.getStart(source));
+          found.push({ file: normalized, line: line + 1 });
+        }
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(source);
+  }
+  return found;
+}
+
+/** `<x>.db.query(...)`, `db.query(...)`, or `<x>["db"].query(...)`: any query on something named `db`. */
+function isDbQueryCall(node) {
+  if (!ts.isCallExpression(node)) return false;
+  const callee = node.expression;
+  const method = ts.isPropertyAccessExpression(callee) ? callee.name.text
+    : ts.isElementAccessExpression(callee) && isLiteral(callee.argumentExpression) ? callee.argumentExpression.text : null;
+  if (method !== 'query') return false;
+  const target = callee.expression;
+  return (ts.isIdentifier(target) && target.text === 'db') ||
+    (ts.isPropertyAccessExpression(target) && target.name.text === 'db') ||
+    (ts.isElementAccessExpression(target) && isLiteral(target.argumentExpression) && target.argumentExpression.text === 'db');
 }
