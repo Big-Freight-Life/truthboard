@@ -35,7 +35,7 @@ export const queue = mutation({
     const actor = await operatorOnly(ctx, { op: "operator.companyQueue" });
     // (SC1) Through an index: one status by `by_status`, the whole queue by creation time (oldest first either way).
     const companies = wanted === undefined
-      ? await ctx.db.query("companies").withIndex("by_creation_time").collect()
+      ? await ctx.db.query("companies").withIndex("by_creation_time").collect() // full-read: the operator asked for the whole review queue
       : await ctx.db.query("companies").withIndex("by_status", (q) => q.eq("status", wanted)).collect();
     await appendAudit(ctx, { actorId: actor.userId, action: "company.queue.read", targetKind: "queue", targetId: wanted ?? "all" });
     return companies

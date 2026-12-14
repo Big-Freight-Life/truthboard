@@ -91,8 +91,8 @@ export async function verifyChain(ctx: QueryCtx | MutationCtx, table: "auditLog"
   let expectedPrev = GENESIS_HASH;
   let expectedSeq = 1;
   const rows = table === "auditLog"
-    ? await ctx.db.query("auditLog").withIndex("by_seq").collect()
-    : await ctx.db.query("accessLog").withIndex("by_seq").collect();
+    ? await ctx.db.query("auditLog").withIndex("by_seq").collect() // full-read: the chain check recomputes every entry's hash
+    : await ctx.db.query("accessLog").withIndex("by_seq").collect(); // full-read: the chain check recomputes every entry's hash
   for (const row of rows) {
     if (row.seq !== expectedSeq || row.prevHash !== expectedPrev) return { ok: false, brokenAtSeq: row.seq };
     const recomputed = "action" in row

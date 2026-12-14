@@ -197,7 +197,7 @@ export const runAll = internalAction({
 export const status = internalQuery({
   args: {},
   handler: async (ctx) => {
-    const rows = await ctx.db.query("migrations").withIndex("by_creation_time").collect();
+    const rows = await ctx.db.query("migrations").withIndex("by_creation_time").collect(); // full-read: status lists every migration record
     return rows.map(({ migrationId, dryRun, status, batches, changed, started, finished }) => ({ migrationId, dryRun, status, batches, changed, started, finished }));
   },
 });
