@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { convexFiles, findBadModuleNames, findViolations, REV9_OPERATOR_OPS, Z2_TABLES } from '../import-boundary.mjs';
+import { convexFiles, findBadModuleNames, findViolations, OPERATOR_PAYLOAD_NAMES, REV9_OPERATOR_OPS, Z2_TABLES } from '../import-boundary.mjs';
 
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 
@@ -322,5 +322,21 @@ test('(Z2) a rev 9 operator operation is named only as the op of an operatorRead
     for (const file of ['convex/authz/contract.ts', 'convex/authz/index.ts', 'convex/authz/guards.ts']) {
       assert.equal(has(file, `export const ops = ["${op}"];`), false, `${file} home ${op}`);
     }
+  }
+});
+
+test('(Z2) the operator payload types and the picker are named only in the contract and the guards', () => {
+  const rule = 'operator payload type or picker named outside the contract and the guards';
+  const has = (file, text) => findViolations([{ file, text }]).some((v) => v.rule === rule);
+  assert.deepEqual([...OPERATOR_PAYLOAD_NAMES], ['OperatorPayload', 'OperatorResult', 'pickOperatorFields']);
+  for (const file of ['convex/authz/support.ts', 'convex/authz/index.ts', 'convex/operator/support.ts']) {
+    assert.ok(has(file, 'import type { OperatorPayload } from "./contract"; export const f = (row) => row as OperatorPayload<typeof row>;'), `${file} cast`);
+    assert.ok(has(file, 'import type { OperatorResult } from "./contract"; export const f = async (): Promise<OperatorResult<{ a: 1 }>> => null;'), `${file} result`);
+    assert.ok(has(file, 'import { pickOperatorFields } from "./guards"; export const f = (c, row) => pickOperatorFields(myTables, c, row, ["x"]);'), `${file} picker`);
+    assert.ok(has(file, 'import * as contract from "./contract"; export type P = contract.OperatorPayload<{ a: 1 }>;'), `${file} namespace`);
+    assert.equal(has(file, 'import { operatorFields, operatorRead } from "./guards"; export const f = (ctx) => operatorRead(ctx, { op: "operator.support" }, async (c) => operatorFields(c, row, ["status"]));'), false, `${file} normal reader`);
+  }
+  for (const file of ['convex/authz/contract.ts', 'convex/authz/guards.ts']) {
+    assert.equal(has(file, 'export type OperatorPayload<T> = T; export type OperatorResult<T> = T; export function pickOperatorFields() {}'), false, `${file} home`);
   }
 });

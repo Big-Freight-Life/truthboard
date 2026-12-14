@@ -14,6 +14,7 @@ import {
   type JobPublishCapability,
   type OperatorOperation,
   type OperatorPayload,
+  type OperatorResult,
   type RequestFor,
   type SelfOperation,
 } from "./contract";
@@ -200,6 +201,45 @@ describe("(Z2) operator operations", () => {
       void operatorRead(ctx, { op: "employer.companySettings", companyId: w.ids.company }, async () => null);
     };
     void typeOnly;
+  });
+
+  it("operatorRead refuses at runtime any payload operatorFields did not make: a cast, a spread, a picker result", async () => {
+    const w = await buildRolesWorld();
+    const row = { _id: w.ids.job as string, status: "open", evidence: "def main(): ...", requestText: "Please look again" };
+    // The rule operatorRead refused with, or "resolved" (with the result) if it returned.
+    const outcomeOf = (reader: (capability: Capability<"operator.support">) => Promise<OperatorResult<Record<string, unknown>>>) =>
+      w.t.withIdentity(who("operator")).run(async (ctx) => {
+        try {
+          return { resolved: await operatorRead(ctx, { op: "operator.support" }, reader) };
+        } catch (error) {
+          return { rule: error instanceof Refusal ? error.rule : String(error) };
+        }
+      });
+    const made = (capability: Capability<"operator.support">) => operatorFields(capability, row, ["_id", "status"]);
+    // A cast passes the types (they cannot see it) but not operatorRead.
+    expect(await outcomeOf(async () => row as unknown as OperatorPayload<typeof row>)).toEqual({ rule: "not_operator_payload" });
+    // A spread copies the brand onto a new object that carries anything.
+    expect(await outcomeOf(async (capability) => ({ ...made(capability), evidence: row.evidence }))).toEqual({ rule: "not_operator_payload" });
+    expect(await outcomeOf(async (capability) => ({ ...made(capability) }))).toEqual({ rule: "not_operator_payload" });
+    // The test-only picker checks the same rules but never registers what it makes.
+    expect(await outcomeOf(async (capability) => pickOperatorFields({ fields: OPERATOR_FIELDS, kinds: OPERATOR_FIELD_KINDS, enums: OPERATOR_ENUMS, never: OPERATOR_NEVER }, capability, row, ["status"]))).toEqual({ rule: "not_operator_payload" });
+    // Every item of a list is checked, not only the first.
+    expect(await outcomeOf(async (capability) => [made(capability), row as unknown as OperatorPayload<typeof row>])).toEqual({ rule: "not_operator_payload" });
+    expect(await outcomeOf(async (capability) => [made(capability), made(capability)])).toEqual({ resolved: [{ _id: w.ids.job, status: "open" }, { _id: w.ids.job, status: "open" }] });
+    expect(await outcomeOf(async () => [])).toEqual({ resolved: [] });
+    expect(await outcomeOf(async () => null)).toEqual({ resolved: null });
+    expect(await outcomeOf(async () => "open" as unknown as OperatorPayload<{ status: string }>)).toEqual({ rule: "not_operator_payload" });
+  });
+
+  it("a payload cannot be changed after operatorFields made it", async () => {
+    const w = await buildRolesWorld();
+    const capability = (await capabilityOf(w, "operator", { op: "operator.support" })) as Capability<OperatorOperation>;
+    const payload = operatorFields(capability, { status: "open" }, ["status"]);
+    expect(Object.isFrozen(payload)).toBe(true);
+    expect(() => {
+      (payload as Record<string, unknown>).evidence = "def main(): ...";
+    }).toThrow(TypeError);
+    expect(payload).toEqual({ status: "open" });
   });
 
   it("the allow-lists never name candidate content, and cannot be changed at runtime", () => {

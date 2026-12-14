@@ -36,6 +36,10 @@ const LOGS = new Set(['auditLog', 'accessLog']);
 // `operatorRead(ctx, { op: ... }, read)` call, whose reader must return branded operator payloads.
 export const REV9_OPERATOR_OPS = Object.freeze(['instance.settings', 'operator.aiConfig', 'operator.support', 'operator.reports', 'operator.dataRequests', 'operator.policies']);
 const OPERATOR_OP_HOMES = new Set(['convex/authz/contract.ts', 'convex/authz/index.ts', 'convex/authz/guards.ts']);
+// (Z2) The operator payload types and the test-only picker: named only where they are defined, so no reader can cast a
+// row to a payload or build one from its own tables. operatorRead also refuses such a payload at runtime.
+export const OPERATOR_PAYLOAD_NAMES = Object.freeze(['OperatorPayload', 'OperatorResult', 'pickOperatorFields']);
+const OPERATOR_PAYLOAD_HOMES = new Set(['convex/authz/contract.ts', 'convex/authz/guards.ts']);
 // Tables owned by the candidate domain (convex/candidate): reachable only from there and from convex/authz.
 const CANDIDATE_OWNED = new Set(['sources', 'excerpts', 'receipts']);
 // Tables owned by the identity adapter (convex/identity, ID1): reachable only from there and from convex/authz.
@@ -140,6 +144,9 @@ export function findViolations(sources) {
         if (REV9_OPERATOR_OPS.includes(node.text) && !OPERATOR_OP_HOMES.has(normalized) && !isOperatorReadOp(node)) {
           report('rev 9 operator operation named outside operatorRead');
         }
+      }
+      if (ts.isIdentifier(node) && OPERATOR_PAYLOAD_NAMES.includes(node.text) && !OPERATOR_PAYLOAD_HOMES.has(normalized)) {
+        report('operator payload type or picker named outside the contract and the guards');
       }
       // File storage: only the candidate domain and authz may touch it, and nobody may mint a URL for a stored file until
       // the authorized serving path (grant plus per-file approval, isolated origin) exists. Both rules cover aliasing.

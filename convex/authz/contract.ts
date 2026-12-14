@@ -188,8 +188,9 @@ export type OperatorOperation = "instance.settings" | "operator.aiConfig" | "ope
 export type SelfOperation = Extract<Operation, `self.${string}`>;
 
 /**
- * (Z2) What each field an operator payload may carry holds. `id`: a database id (letters and digits only, 16 to 40 of
- * them, so no sentence fits). `number`: a date, age or count. `enum`: only a value on its operation's list in
+ * (Z2) What each field an operator payload may carry holds. `id`: a database id shape, 16 to 40 letters and digits.
+ * That refuses any text with a space or punctuation, so no sentence fits, but a single name-like token of that length
+ * still would: the shape is a backstop, not proof the value is an id. `number`: a date, age or count. `enum`: only a value on its operation's list in
  * `OPERATOR_ENUMS`, never free text. Strings are allowed nowhere else.
  */
 export const OPERATOR_FIELD_KINDS = Object.freeze({
@@ -260,7 +261,9 @@ export const OPERATOR_ENUMS: Readonly<Record<OperatorOperation, Readonly<Partial
 declare const operatorPayloadBrand: unique symbol;
 /**
  * (Z2) An operator payload: made only by `operatorFields`, so a row read from a table never type-checks as one.
- * `operatorRead` (`convex/authz/guards.ts`) takes a reader that must return these.
+ * `operatorRead` (`convex/authz/guards.ts`) takes a reader that must return these. The brand is a type only, so a cast
+ * or a spread could fake it: `operatorRead` therefore also checks at runtime that every payload it returns is one
+ * `operatorFields` made (and froze), and the import boundary refuses this name outside the contract and the guards.
  */
 export type OperatorPayload<T> = Readonly<T> & { readonly [operatorPayloadBrand]: true };
 /** What an operator reader returns: one payload, a list of them, or nothing (a writer). */

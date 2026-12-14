@@ -510,7 +510,7 @@ MC = [
     ("convex/authz/guards.ts", 'const allowed = own(enums, field) ? enums[field]! : [];', 'const allowed = Object.values(enums).flat();'),
     ("convex/authz/guards.ts", '      } else {\n        return refuse("wrong_kind");\n      }', '      }'),
     ("convex/authz/guards.ts", '    picked[field] = value;\n', ''),
-    ("convex/authz/guards.ts", '  if (!decision.allowed) throw new ConvexError(FORBIDDEN);\n  return read(', '  return read('),
+    ("convex/authz/guards.ts", '  if (!decision.allowed) throw new ConvexError(FORBIDDEN);\n  return checkOperatorResult(', '  return checkOperatorResult('),
     ("convex/authz/guards.ts", '  if (!op.startsWith("self.")) return refuse("not_self");\n', ''),
     ("convex/authz/guards.ts", 'if (!userId || userId !== capability.actor.userId) return refuse("not_own_user");', 'if (!userId) return refuse("not_own_user");'),
     ("convex/authz/guards.ts", 'return rows.filter((row) => row.userId === userId);', 'return [...rows];'),
@@ -522,6 +522,12 @@ MC = [
     ("convex/authz/contract.ts", 'export const OPERATOR_FIELD_KINDS = Object.freeze({', 'export const OPERATOR_FIELD_KINDS = ({'),
     ("convex/authz/contract.ts", 'routedTo: values("employer", "operator"),', 'routedTo: values("employer", "operator", "Please look again at my Python evidence"),'),
     ("convex/authz/contract.ts", 'area: Object.freeze(["agent", "judgment"] as const)', 'area: Object.freeze(["agent", "judgment", "both"] as const)'),
+    # (Z2) operator payloads are checked at runtime, not only by type
+    ("convex/authz/guards.ts", '  MADE_BY_OPERATOR_FIELDS.add(payload);\n', ''),
+    ("convex/authz/guards.ts", 'return checkOperatorResult(await read(decision.capability));', 'return read(decision.capability);'),
+    ("convex/authz/guards.ts", 'if (typeof item !== "object" || item === null || !MADE_BY_OPERATOR_FIELDS.has(item)) return refuse("not_operator_payload");', 'if (typeof item !== "object" || item === null) return refuse("not_operator_payload");'),
+    ("convex/authz/guards.ts", 'const items: readonly unknown[] = Array.isArray(result) ? result : [result];', 'const items: readonly unknown[] = Array.isArray(result) ? result.slice(0, 1) : [result];'),
+    ("convex/authz/guards.ts", 'return Object.freeze(picked) as OperatorPayload<Pick<T, K>>;', 'return picked as OperatorPayload<Pick<T, K>>;'),
     # (Z2) request enums, closed jobs for candidate requests
     ("convex/authz/index.ts", '  if (!requestFieldsValid(request)) return deny("invalid_request");\n', ''),
     ("convex/authz/index.ts", 'const closed = await jobOpenForCandidates(ctx, job, request.op === "employer.candidateRequest");', 'const closed = await jobOpenForCandidates(ctx, job, true);'),

@@ -35,7 +35,8 @@ export type RefusalRule =
   | "not_enum_value"
   | "not_self"
   | "not_own_user"
-  | "no_company";
+  | "no_company"
+  | "not_operator_payload";
 
 export class Refusal extends ConvexError<typeof FORBIDDEN> {
   constructor(readonly rule: RefusalRule) {
@@ -81,9 +82,18 @@ export type OperatorTables = {
   never: readonly string[];
 };
 const CONTRACT_TABLES: OperatorTables = { fields: OPERATOR_FIELDS, kinds: OPERATOR_FIELD_KINDS, enums: OPERATOR_ENUMS, never: OPERATOR_NEVER };
+// A database id's shape: 16 to 40 letters and digits. It refuses any text with a space or punctuation (so no sentence),
+// not every name-like token: a backstop behind the allow-lists, not proof the value is an id.
 const DATABASE_ID = /^[0-9A-Za-z]{16,40}$/;
+// Every payload `operatorFields` made, frozen. `operatorRead` returns only these: the type brand alone can be faked
+// with a cast, and a spread copies it onto a new object that carries anything.
+const MADE_BY_OPERATOR_FIELDS = new WeakSet<object>();
 
-/** `operatorFields` against the given tables. Use `operatorFields`; this exists for the guard's own tests. */
+/**
+ * `operatorFields` against the given tables, for the guard's own tests. Its result is frozen but never registered, so
+ * `operatorRead` refuses it: only `operatorFields`, with the contract's tables, makes a payload a reader may return.
+ * The import boundary refuses this name outside the guards.
+ */
 export function pickOperatorFields<T extends Record<string, unknown>, K extends keyof T & string>(
   tables: OperatorTables,
   capability: Capability<OperatorOperation>,
@@ -115,7 +125,7 @@ export function pickOperatorFields<T extends Record<string, unknown>, K extends 
     }
     picked[field] = value;
   }
-  return picked as OperatorPayload<Pick<T, K>>;
+  return Object.freeze(picked) as OperatorPayload<Pick<T, K>>;
 }
 
 /**
@@ -130,13 +140,26 @@ export function operatorFields<T extends Record<string, unknown>, K extends keyo
   row: T,
   fields: readonly K[],
 ): OperatorPayload<Pick<T, K>> {
-  return pickOperatorFields(CONTRACT_TABLES, capability, row, fields);
+  const payload = pickOperatorFields(CONTRACT_TABLES, capability, row, fields);
+  MADE_BY_OPERATOR_FIELDS.add(payload);
+  return payload;
+}
+
+/** A reader's result is `null`, or payloads `operatorFields` made, one or a list: anything else is refused. */
+function checkOperatorResult<T>(result: OperatorResult<T>): OperatorResult<T> {
+  if (result === null) return null;
+  const items: readonly unknown[] = Array.isArray(result) ? result : [result];
+  for (const item of items) {
+    if (typeof item !== "object" || item === null || !MADE_BY_OPERATOR_FIELDS.has(item)) return refuse("not_operator_payload");
+  }
+  return result;
 }
 
 /**
  * Every rev 9 operator reader and writer: authorizes the request in the same transaction and runs `read` with the
- * capability. `read` must return operator payloads (or `null`): a row read from a table does not type-check, and the
- * import boundary refuses a rev 9 operator operation named anywhere but here.
+ * capability. `read` must return operator payloads (or `null`): a row read from a table does not type-check, and at
+ * runtime every returned payload (each item of a list) must be one `operatorFields` made, so a cast or a spread is
+ * refused. The import boundary refuses a rev 9 operator operation named anywhere but here.
  */
 export async function operatorRead<R extends RequestFor<OperatorOperation>, T>(
   ctx: QueryCtx,
@@ -145,7 +168,7 @@ export async function operatorRead<R extends RequestFor<OperatorOperation>, T>(
 ): Promise<OperatorResult<T>> {
   const decision = await authorize(ctx, request);
   if (!decision.allowed) throw new ConvexError(FORBIDDEN);
-  return read(decision.capability);
+  return checkOperatorResult(await read(decision.capability));
 }
 
 /** Only the caller's own rows, for a `self.*` capability (whose user id came from the session). */
