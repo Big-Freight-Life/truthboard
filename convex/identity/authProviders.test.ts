@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { buildAuthConfig, providerForIssuer, STAND_IN_APPLICATION_ID, STAND_IN_ISSUER } from "./authProviders";
+import { buildAuthConfig, providerForIssuer, realIssuerConfigured, STAND_IN_APPLICATION_ID, STAND_IN_ISSUER } from "./authProviders";
 
 const DEV_CLERK = "https://example-app-12.clerk.accounts.dev";
 const PROD_CLERK = "https://clerk.truthboard.example";
@@ -62,5 +62,19 @@ describe("providerForIssuer: which provider issued a token Convex already verifi
       expect(providerForIssuer(issuer, { ...env, CLERK_JWT_ISSUER_DOMAIN: DEV_CLERK }), issuer).toBeNull();
       expect(providerForIssuer(issuer, { CLERK_JWT_ISSUER_DOMAIN: PROD_CLERK }), issuer).toBeNull();
     }
+  });
+});
+
+describe("realIssuerConfigured", () => {
+  test("is true for any configured real issuer, development or production", () => {
+    expect(realIssuerConfigured({ CLERK_JWT_ISSUER_DOMAIN: DEV_CLERK })).toBe(true);
+    expect(realIssuerConfigured({ CLERK_JWT_ISSUER_DOMAIN: PROD_CLERK })).toBe(true);
+  });
+
+  test("is false when none is configured, or only the stand-in issuer is", () => {
+    expect(realIssuerConfigured({})).toBe(false);
+    expect(realIssuerConfigured({ CLERK_JWT_ISSUER_DOMAIN: "" })).toBe(false);
+    expect(realIssuerConfigured({ CLERK_JWT_ISSUER_DOMAIN: STAND_IN_ISSUER })).toBe(false);
+    expect(realIssuerConfigured({ CLERK_JWT_ISSUER_DOMAIN: `${STAND_IN_ISSUER}/` })).toBe(false);
   });
 });
