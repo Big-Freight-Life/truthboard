@@ -13,7 +13,8 @@ export CONVEX_AGENT_MODE=anonymous
 run_all() { npx convex run authz/migrations:runAll "{\"dryRun\": $1}"; }
 
 # Non-vacuous: opt this local deployment into the TEST-ONLY smoke migration (convex/authz/migrationSmoke.ts; registered
-# only with this flag on a loopback deployment with no real issuer), and give it rows to change: companies with no name key.
+# only with this flag on a loopback deployment with no real issuer), and give it rows to change: companies with no
+# creation time (`createdAt`, optional since J1; every company has a required name key).
 npx convex env set TRUTHBOARD_MIGRATION_SMOKE 1 >/dev/null
 # Re-runnable on the same deployment: forget the smoke migration's records and delete the smoke companies first, so
 # this run imports them afresh (never twice) and the first run changes them again.
@@ -22,7 +23,8 @@ dir="$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/migration-smoke.XXXXXX")"; tra
 rows="$dir/companies.jsonl"
 # The names and website match SMOKE_COMPANY_NAMES and SMOKE_WEBSITE in convex/authz/migrationSmoke.ts.
 for name in "Smoke One" "Smoke Two" "Smoke Three"; do
-  printf '{"name":"%s","website":"https://smoke.example","domainVerified":false,"status":"unreviewed","revealQuota":0}\n' "$name"
+  key="$(printf '%s' "$name" | tr '[:upper:]' '[:lower:]')"
+  printf '{"name":"%s","nameKey":"%s","website":"https://smoke.example","domainVerified":false,"status":"unreviewed","revealQuota":0}\n' "$name" "$key"
 done >"$rows"
 npx convex import --table companies --append -y "$rows" >/dev/null
 

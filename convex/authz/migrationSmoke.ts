@@ -9,20 +9,21 @@ type Env = Record<string, string | undefined>;
 /**
  * (SC1 follow-up) A TEST-ONLY migration, so the CI run-twice step runs something real. It is registered only on a
  * deployment that opts in with TRUTHBOARD_MIGRATION_SMOKE=1, is local (loopback cloud URL) and has no real issuer
- * (`registry` in migrations.ts); the production registry never includes it. It backfills `companies.nameKey` where
- * missing, which C4 asks every company writer to set: idempotent, because a row with a key is left alone.
+ * (`registry` in migrations.ts); the production registry never includes it. It backfills `companies.createdAt` (J1,
+ * optional) from the row's creation time where missing: idempotent, because a row with a value is left alone. (It
+ * backfilled `nameKey` until J1 made that field required.)
  */
 export const SMOKE_MIGRATION: Migration = {
-  id: "9999-12-31-99-ci-smoke-company-name-keys",
-  description: "TEST ONLY: set the missing name key of each company (CI run-twice smoke migration).",
+  id: "9999-12-31-99-ci-smoke-company-created-at",
+  description: "TEST ONLY: set the missing creation time of each company (CI run-twice smoke migration).",
   batchSize: 2,
   async batch({ db }, { cursor, batchSize, dryRun }) {
     const page = await db.query("companies").withIndex("by_creation_time").paginate({ cursor, numItems: batchSize });
     let changed = 0;
     for (const company of page.page) {
-      if (company.nameKey !== undefined) continue;
+      if (company.createdAt !== undefined) continue;
       changed += 1;
-      if (!dryRun) await db.patch(company._id, { nameKey: companyNameKey(company.name) });
+      if (!dryRun) await db.patch(company._id, { createdAt: company._creationTime });
     }
     return { cursor: page.continueCursor, done: page.isDone, changed };
   },
@@ -38,19 +39,17 @@ export const SMOKE_COMPANY_NAMES = ["Smoke One", "Smoke Two", "Smoke Three"] as 
 export const SMOKE_WEBSITE = "https://smoke.example";
 
 /**
- * Deletes the smoke companies (by name and smoke website, keyed or not yet keyed), so the script can import them
- * afresh on a deployment it already ran on. Touches no other company. Returns how many it deleted.
+ * Deletes the smoke companies (by name key, name and smoke website; every company has a name key since J1), so the
+ * script can import them afresh on a deployment it already ran on. Touches no other company. Returns how many it deleted.
  */
 export async function deleteSmokeCompanies(db: DatabaseWriter): Promise<number> {
   let deleted = 0;
   for (const name of SMOKE_COMPANY_NAMES) {
-    for (const nameKey of [companyNameKey(name), undefined]) {
-      const rows = await db.query("companies").withIndex("by_name_key", (q) => q.eq("nameKey", nameKey)).take(1000);
-      for (const company of rows) {
-        if (company.name !== name || company.website !== SMOKE_WEBSITE) continue;
-        await db.delete(company._id);
-        deleted += 1;
-      }
+    const rows = await db.query("companies").withIndex("by_name_key", (q) => q.eq("nameKey", companyNameKey(name))).take(1000);
+    for (const company of rows) {
+      if (company.name !== name || company.website !== SMOKE_WEBSITE) continue;
+      await db.delete(company._id);
+      deleted += 1;
     }
   }
   return deleted;

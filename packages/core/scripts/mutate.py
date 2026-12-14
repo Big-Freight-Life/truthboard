@@ -635,16 +635,15 @@ MC = [
     ('convex/authz/migrationSmoke.ts', 'return env.TRUTHBOARD_MIGRATION_SMOKE === "1" && isLoopbackUrl(env.CONVEX_CLOUD_URL) && !realIssuerConfigured(env);', 'return env.TRUTHBOARD_MIGRATION_SMOKE === "1" && !realIssuerConfigured(env);'),
     ('convex/authz/migrationSmoke.ts', 'return env.TRUTHBOARD_MIGRATION_SMOKE === "1" && isLoopbackUrl(env.CONVEX_CLOUD_URL) && !realIssuerConfigured(env);', 'return env.TRUTHBOARD_MIGRATION_SMOKE === "1" && isLoopbackUrl(env.CONVEX_CLOUD_URL);'),
     ('convex/authz/migrationSmoke.ts', 'return env.TRUTHBOARD_MIGRATION_SMOKE === "1" && isLoopbackUrl', 'return Boolean(env.TRUTHBOARD_MIGRATION_SMOKE) && isLoopbackUrl'),
-    ('convex/authz/migrationSmoke.ts', '      if (company.nameKey !== undefined) continue;\n', ''),
+    ('convex/authz/migrationSmoke.ts', '      if (company.createdAt !== undefined) continue;\n', ''),
     # (RL1 review) resetSmoke: gated, only the smoke records and the smoke companies, keyed or not.
     ('convex/authz/migrations.ts', '    if (!smokeMigrationEnabled(process.env)) throw new ConvexError("migration_smoke_disabled");\n    // At most two', '    // At most two'),
     ('convex/authz/migrations.ts', '    for (const row of rows) await ctx.db.delete(row._id);\n', ''),
     ('convex/authz/migrations.ts', 'companies: await deleteSmokeCompanies(ctx.db) };', 'companies: 0 };'),
-    ('convex/authz/migrationSmoke.ts', 'for (const nameKey of [companyNameKey(name), undefined]) {', 'for (const nameKey of [companyNameKey(name)]) {'),
-    ('convex/authz/migrationSmoke.ts', 'for (const nameKey of [companyNameKey(name), undefined]) {', 'for (const nameKey of [undefined]) {'),
+    ('convex/authz/migrationSmoke.ts', 'q.eq("nameKey", companyNameKey(name))).take(1000);', 'q.eq("nameKey", name)).take(1000);'),
     ('convex/authz/migrationSmoke.ts', 'if (company.name !== name || company.website !== SMOKE_WEBSITE) continue;', 'if (company.website !== SMOKE_WEBSITE) continue;'),
     ('convex/authz/migrationSmoke.ts', 'if (company.name !== name || company.website !== SMOKE_WEBSITE) continue;', 'if (company.name !== name) continue;'),
-    ('convex/authz/migrationSmoke.ts', '        await db.delete(company._id);\n', ''),
+    ('convex/authz/migrationSmoke.ts', '      await db.delete(company._id);\n', ''),
     # (RL1) token bucket: limit checks, key, refill, cap, refusal, message; concurrency smoke gate.
     ('convex/authz/rateLimit.ts', 'const ok = RATE_LIMIT_USE.test(use) &&\n', 'const ok =\n'),
     ('convex/authz/rateLimit.ts', 'Number.isInteger(limit.capacity) && limit.capacity >= 1', 'limit.capacity >= 1'),
@@ -762,7 +761,7 @@ MC = [
     ("convex/authz/operatorCompanies.ts", ', statusBeforeSuspension: undefined });', ' });'),
     ("convex/authz/operatorCompanies.ts", '    await revokeActiveGrants(ctx, companyId);\n    await ctx.db.patch(companyId, { status: company.statusBeforeSuspension', '    await ctx.db.patch(companyId, { status: company.statusBeforeSuspension'),
     ("convex/authz/operatorCompanies.ts", 'revealQuota: quota + 0', 'revealQuota: quota'),
-    ("convex/authz/operatorCompanies.ts", '    await revokeActiveGrants(ctx, companyId);\n    await appendAudit(ctx, { actorId: actor.userId, action: "company.suspend"', '    await appendAudit(ctx, { actorId: actor.userId, action: "company.suspend"'),
+    ("convex/authz/operatorCompanies.ts", '    await revokeActiveGrants(ctx, companyId);\n    await companyNote(ctx, companyId, "Suspended"', '    await companyNote(ctx, companyId, "Suspended"'),
     ("convex/authz/candidate.ts", 'if (!decision.allowed) throw new ConvexError(FORBIDDEN);', ""),
     # identity adapter (ID1): token to claims, the stand-in guard, webhook verification and idempotency, identity links
     ("convex/identity/resolveSession.ts", 'const provider = providerForIssuer(identity.issuer, process.env);', 'const provider = providerForIssuer(identity.issuer, process.env) ?? "stand-in";'),
