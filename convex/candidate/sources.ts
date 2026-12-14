@@ -20,7 +20,8 @@ export const applyIngestion = internalMutation({
       await ctx.db.patch(args.sourceId, { status, failureMessage: args.message ?? "This page could not be read. Try another public HTTPS page." });
       return status;
     }
-    // An unchanged page keeps its excerpts and any receipts built on them.
+    // An unchanged page keeps its excerpts and any receipts built on them, and is not proposed on again: the proposer
+    // runs only for a new snapshot, so refreshing an unchanged page cannot trigger repeat generation calls.
     if (source.snapshotHash === args.snapshotHash) {
       await ctx.db.patch(args.sourceId, { status: "ingested", failureMessage: undefined });
       return "ingested";
@@ -46,6 +47,7 @@ export const applyIngestion = internalMutation({
       await ctx.db.insert("excerpts", { candidateId: args.candidateId, sourceId: args.sourceId, text, location: `p${i + 1}`, snapshotHash: args.snapshotHash, dateCandidates: [], effectiveDate: null, createdAt: Date.now() });
     }
     await ctx.db.patch(args.sourceId, { status: "ingested", failureMessage: undefined, snapshotHash: args.snapshotHash });
+    await ctx.scheduler.runAfter(0, internal.candidate.propose.proposeForSource, { candidateId: args.candidateId, sourceId: args.sourceId });
     return "ingested";
   },
 });

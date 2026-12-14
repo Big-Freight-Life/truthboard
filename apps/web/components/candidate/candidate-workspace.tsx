@@ -9,12 +9,20 @@ import { uploadToConvex } from '../../lib/candidate/upload-transport';
 
 type Source = { _id: Id<'sources'>; kind: string; status: string; url?: string; originalName?: string; failureMessage?: string };
 type Excerpt = { _id: Id<'excerpts'>; sourceId: Id<'sources'>; text: string; location: string };
-type Receipt = { _id: Id<'receipts'>; sourceId: Id<'sources'>; excerptIds: Id<'excerpts'>[]; version: number; state: string; claim: string; viewHash: string; validation: unknown };
+type Receipt = { _id: Id<'receipts'>; sourceId: Id<'sources'>; excerptIds: Id<'excerpts'>[]; version: number; state: string; claim: string; viewHash: string; validation: unknown; check?: { version: number; status: string } };
 type Preview = { receiptId: Id<'receipts'>; state: string; version: number; claim: string; viewHash: string; current: boolean; validated: boolean; excerpts: { id: Id<'excerpts'>; location: string; text: string }[] };
 type Capacity = { approvedCount: number; limit: number; ok: boolean; reason?: string };
 type Tab = 'library' | 'preview' | 'scores';
 const statusLabel: Record<string, string> = { approved: 'Shared', suggested: 'Needs your review', blocked: 'Needs channel link', pending: 'Reading link', rejected: 'Archived', withdrawn: 'Withdrawn', invalidated: 'No longer current' };
 const sourceLabel = (source?: Source) => source?.kind === 'document' ? source.originalName || 'Uploaded document' : source?.kind === 'video-link' ? 'Video link' : source?.kind === 'github' || source?.kind === 'gitlab' ? 'Code repository' : 'Public link';
+// Why a suggested receipt is not validated yet. Each outcome is the server's, recorded for this exact version.
+const checkLabel: Record<string, string> = {
+  checking: 'Checking this evidence…',
+  unavailable: 'We couldn’t check this evidence right now.',
+  masking_refused: 'We couldn’t send this evidence for checking: it mentions a web address, email or name we keep private. Edit the claim or excerpts, or check again.',
+  unsupported: 'The excerpts don’t clearly support this claim. Edit the claim to match what they show.',
+};
+const canCheckAgain = (status?: string) => status === 'unavailable' || status === 'masking_refused';
 const sourceStatus: Record<string, string> = { pending: 'Pending', ingested: 'Ingested', failed: 'Failed', unreadable: 'Unreadable', stale: 'Out of date', removed: 'Removed' };
 
 export function CandidateWorkspace() {
@@ -31,6 +39,7 @@ export function CandidateWorkspace() {
   const reject = useMutation(api.candidate.receipts.reject);
   const withdraw = useMutation(api.candidate.receipts.withdraw);
   const revise = useMutation(api.candidate.receipts.revise);
+  const checkAgain = useMutation(api.candidate.receipts.checkAgain);
   const [tab, setTab] = useState<Tab>('library');
   const [filter, setFilter] = useState<'all' | 'suggested' | 'approved'>('all');
   const [adding, setAdding] = useState(false);
@@ -122,11 +131,13 @@ export function CandidateWorkspace() {
         {tab !== 'scores' && tab === 'preview' && (selectedReceipt ? preview ? <article className="candidate-card" aria-label="Recruiter preview"><div className="candidate-card-head"><div className="candidate-card-title"><h2>{preview.claim}</h2><p className="candidate-meta">Version {preview.version}</p></div><span className={`candidate-badge ${preview.state}`}>{statusLabel[preview.state] ?? preview.state}</span></div>{preview.excerpts.map((excerpt) => <blockquote className="candidate-quote" key={excerpt.id}><span>{excerpt.text}</span><small>{excerpt.location}</small></blockquote>)}{!preview.current && <p role="alert">This receipt changed. Review the updated preview before approving.</p>}{preview.current && preview.state === 'suggested' && !preview.validated && <p className="candidate-meta">This evidence is awaiting server validation. You can approve it once the check has passed.</p>}<div className="candidate-actions">{preview.state === 'suggested' && <button className="candidate-btn primary" disabled={busy || !preview.current || !preview.validated || capacity?.ok === false} title={!preview.current ? 'This receipt changed.' : !preview.validated ? 'This evidence is awaiting server validation.' : capacity?.ok === false ? 'Approval capacity reached.' : undefined} onClick={() => void run(() => approve({ receiptId: preview.receiptId, viewHash: preview.viewHash }), 'Evidence approved and shared.')}>Approve and share</button>}</div></article> : <p role="status">Loading exact preview…</p> : <div className="candidate-first"><h2>Choose evidence to preview</h2><p>Open a receipt in your evidence library to see the exact recruiter view.</p></div>)}
         {tab !== 'scores' && tab !== 'preview' && (shownReceipts.length ? <div className="candidate-stack">{shownReceipts.map((receipt) => {
           const source = bySource.get(receipt.sourceId);
+          const check = receipt.state === 'suggested' && !receipt.validation && receipt.check?.version === receipt.version ? receipt.check.status : undefined;
           return <article className="candidate-card" data-state={receipt.state} key={receipt._id}>
             <div className="candidate-card-head"><span className={`candidate-source-icon ${source?.kind ?? ''}`} aria-hidden="true">{source?.kind === 'video-link' ? '▶' : source?.kind === 'document' ? '▤' : source?.kind === 'github' || source?.kind === 'gitlab' ? '⌘' : '↗'}</span><div className="candidate-card-title"><h2>{receipt.claim}</h2><p className="candidate-meta">{sourceLabel(source)} · Version {receipt.version}</p></div><span className={`candidate-badge ${receipt.state}`}>{statusLabel[receipt.state] ?? 'Evidence status'}</span></div>
             {(receipt.excerptIds ?? []).map((id) => { const excerpt = byExcerpt.get(id); return excerpt && <blockquote className="candidate-quote" key={id}>{excerpt.text}<small>{excerpt.location}</small></blockquote>; })}
+            {check && checkLabel[check] && <p className="candidate-meta" data-check={check}>{checkLabel[check]}</p>}
             <div className="candidate-actions"><button className="candidate-btn quiet" type="button" onClick={() => openPreview(receipt)}>Preview exact view</button>
-              {receipt.state === 'suggested' && <><button className="candidate-btn primary" disabled={busy || !receipt.validation || capacity?.ok === false} title={!receipt.validation ? 'This evidence is awaiting server validation.' : capacity?.ok === false ? 'Approval capacity reached.' : undefined} onClick={() => openPreview(receipt)}>Review and approve</button><button className="candidate-btn quiet" disabled={busy} onClick={() => void run(() => reject({ receiptId: receipt._id }), 'Evidence archived.')}>Archive</button><button className="candidate-btn" disabled={busy || !receipt.excerptIds.length} onClick={() => openEdit(receipt)}>Edit</button></>}
+              {receipt.state === 'suggested' && <><button className="candidate-btn primary" disabled={busy || !receipt.validation || capacity?.ok === false} title={!receipt.validation ? 'This evidence is awaiting server validation.' : capacity?.ok === false ? 'Approval capacity reached.' : undefined} onClick={() => openPreview(receipt)}>Review and approve</button><button className="candidate-btn quiet" disabled={busy} onClick={() => void run(() => reject({ receiptId: receipt._id }), 'Evidence archived.')}>Archive</button><button className="candidate-btn" disabled={busy || !receipt.excerptIds.length} onClick={() => openEdit(receipt)}>Edit</button>{canCheckAgain(check) && <button className="candidate-btn quiet" disabled={busy} onClick={() => void run(() => checkAgain({ receiptId: receipt._id }), 'Checking this evidence again.')}>Check again</button>}</>}
               {receipt.state === 'approved' && <><button className="candidate-btn" disabled={busy} onClick={() => openEdit(receipt)}>Edit</button><button className="candidate-btn" disabled={busy} onClick={() => void run(() => withdraw({ receiptId: receipt._id }), 'Evidence withdrawn.')}>Withdraw</button></>}
             </div>
           </article>;

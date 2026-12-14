@@ -20,6 +20,7 @@ const base: ReceiptRecord = {
   viewHash: "v1",
   inputsHash: "i1",
   validation: null,
+  excerptCount: 1,
 };
 const validationFor = (r: ReceiptRecord) => ({
   receiptId: r.id,
@@ -69,6 +70,14 @@ describe("approve", () => {
       const forged = { ...r, validation: validationFor(r) };
       expect(() => approve(forged, confirm(forged)), String(version)).toThrow(/invalid receipt version/);
     }
+  });
+  it("refuses a validated receipt that cites no excerpts, or whose excerpt count is missing or not a positive integer", () => {
+    for (const excerptCount of [0, -1, 1.5, NaN, 2 ** 53, undefined]) {
+      const r = validated({ ...base, excerptCount });
+      expect(() => approve(r, confirm(r)), String(excerptCount)).toThrow(/cites no excerpts/);
+    }
+    const one = validated({ ...base, excerptCount: 1 });
+    expect(approve(one, confirm(one)).state).toBe("approved");
   });
   it("refuses MCP and system channels", () => {
     const r = validated(base);
@@ -125,6 +134,13 @@ describe("reviseReceipt", () => {
     const edited = reviseReceipt(approved, { claim: "Built Y", viewHash: "v2", inputsHash: "i3" });
     expect(edited).toMatchObject({ version: 2, state: "suggested", validation: null, claim: "Built Y", viewHash: "v2", inputsHash: "i3" });
     expect(isScorable(edited)).toBe(false);
+  });
+  it("carries a new excerpt count into the new version and refuses a change that cites no excerpts", () => {
+    expect(reviseReceipt(approved, { claim: "Built Y", viewHash: "v2", inputsHash: "i3", excerptCount: 3 }).excerptCount).toBe(3);
+    expect(reviseReceipt(approved, { claim: "Built Y", viewHash: "v2", inputsHash: "i3" }).excerptCount).toBe(1);
+    for (const excerptCount of [0, -2, 0.5]) {
+      expect(() => reviseReceipt(approved, { claim: "Built Y", viewHash: "v2", inputsHash: "i3", excerptCount }), String(excerptCount)).toThrow(/at least one excerpt/);
+    }
   });
   it("refuses to revise past the safe-integer version limit instead of reusing a version", () => {
     const top = { ...base, version: Number.MAX_SAFE_INTEGER };

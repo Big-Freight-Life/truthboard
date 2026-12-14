@@ -28,6 +28,8 @@ export interface ReceiptRecord {
   /** Hash of the supporting inputs: excerpt ids, snapshot hashes, evidence dates, support mode. */
   inputsHash: string;
   validation: ReceiptValidation | null;
+  /** How many excerpts the receipt cites. Approval requires at least one: a claim with no evidence is never shared. */
+  excerptCount?: number;
 }
 
 export type ApprovalChannel = "ui" | "mcp" | "system";
@@ -51,6 +53,10 @@ function validationMatches(r: ReceiptRecord, v: ReceiptValidation): boolean {
     v.claimHash === claimHash(r.claim) &&
     v.inputsHash === r.inputsHash
   );
+}
+
+function hasExcerpts(count: number | undefined): boolean {
+  return typeof count === "number" && Number.isSafeInteger(count) && count >= 1;
 }
 
 function requireState(r: ReceiptRecord, allowed: ReceiptState[], action: string): void {
@@ -81,6 +87,7 @@ export function approve(r: ReceiptRecord, c: ApprovalConfirmation): ReceiptRecor
     throw new Error("confirmation is bound to a different receipt version");
   }
   if (c.viewHash !== r.viewHash) throw new Error("confirmation does not match the current redacted view");
+  if (!hasExcerpts(r.excerptCount)) throw new Error("receipt cites no excerpts");
   if (r.validation === null || !validationMatches(r, r.validation)) {
     throw new Error("receipt has not passed citation validation");
   }
@@ -106,6 +113,8 @@ export interface ReceiptChange {
   claim: string;
   viewHash: string;
   inputsHash: string;
+  /** The new version's excerpt count; when given it must be at least one. */
+  excerptCount?: number;
 }
 
 /**
@@ -117,16 +126,18 @@ export function reviseReceipt(r: ReceiptRecord, change: ReceiptChange): ReceiptR
   for (const field of [change.claim, change.viewHash, change.inputsHash]) {
     if (typeof field !== "string") throw new Error("a receipt change needs a claim, viewHash and inputsHash string");
   }
+  if (change.excerptCount !== undefined && !hasExcerpts(change.excerptCount)) throw new Error("a receipt must cite at least one excerpt");
   if (change.claim === r.claim && change.viewHash === r.viewHash && change.inputsHash === r.inputsHash) {
     throw new Error("no change");
   }
-  // Assign the three changeable fields explicitly: extra properties on `change` (an id, a state, a validation)
+  // Assign the changeable fields explicitly: extra properties on `change` (an id, a state, a validation)
   // must never overwrite the receipt's identity or skip the reset to an unvalidated, suggested new version.
   return {
     ...r,
     claim: change.claim,
     viewHash: change.viewHash,
     inputsHash: change.inputsHash,
+    ...(change.excerptCount !== undefined ? { excerptCount: change.excerptCount } : {}),
     version: nextVersion(r.version, "receipt version"),
     state: "suggested",
     validation: null,
