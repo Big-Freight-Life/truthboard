@@ -1,4 +1,5 @@
 import { convexTest } from "convex-test";
+import { ConvexError } from "convex/values";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { internal } from "../_generated/api";
 import crons from "../crons";
@@ -184,10 +185,12 @@ describe("(JOB1) the runner", () => {
     expect(await tick(t, "rate-limit.sweep")).toMatchObject({ ran: true });
     expect((await buckets(t)).length).toBe(5);
     // Down for four hours: the 01:00 to 04:00 runs never happen. The 05:10 run deletes everything full by then.
+    // (An older run at 23:00 the day before: the gap counts from the latest run, not the oldest.)
+    await t.run((ctx) => ctx.db.insert("scheduledRuns", { job: "rate-limit.sweep", key: "2026-12-31T23:00:00.000Z", slotAt: T0 - HOUR, ranAt: T0 - HOUR, status: "done", attempts: 1, finishedAt: T0 - HOUR, steps: 1, changed: 0, more: false, missed: 0, error: null }));
     clock.at(T0 + 5 * HOUR + 10 * 60_000);
     expect(await tick(t, "rate-limit.sweep")).toMatchObject({ ran: true });
     expect(await buckets(t)).toEqual([]);
-    const latest = (await runs(t)).at(-1)!;
+    const latest = (await runs(t)).find((r) => r.slotAt === T0 + 5 * HOUR)!;
     expect(latest).toMatchObject({ key: "2027-01-01T05:00:00.000Z", missed: 4, changed: 5 });
     expect((await audit(t)).at(-1)!.reason).toContain("missed 4");
   });
@@ -252,6 +255,69 @@ describe("(JOB1) the runner", () => {
     }
   });
 
+  it("while a reclaimed run is in progress, the old runner's steps and finish are refused", async () => {
+    const t = world();
+    const company = await addCompany(t);
+    const done = withJob("test.count", countingJob(() => company));
+    try {
+      const first = (await t.mutation(internal.authz.jobs.claim, { job: "test.count" }))!;
+      clock.at(T0 + LEASE_MS);
+      const second = (await t.mutation(internal.authz.jobs.claim, { job: "test.count" }))!;
+      expect(second).toMatchObject({ runId: first.runId, attempt: 2 });
+      for (const call of [
+        t.mutation(internal.authz.jobs.step, { runId: first.runId, attempt: 1 }),
+        t.mutation(internal.authz.jobs.finish, { runId: first.runId, attempt: 1 }),
+      ]) expect(await outcome(call)).toBe("job_run_superseded");
+      await t.mutation(internal.authz.jobs.fail, { runId: first.runId, attempt: 1, error: "late" });
+      expect((await runs(t))[0]).toMatchObject({ status: "running", attempts: 2, error: null });
+      await t.mutation(internal.authz.jobs.step, { runId: second.runId, attempt: 2 });
+      await t.mutation(internal.authz.jobs.finish, { runId: second.runId, attempt: 2 });
+      expect(await acts(t, company)).toBe(1);
+    } finally {
+      done();
+    }
+  });
+
+  it("a done run takes no more steps and is never finished twice", async () => {
+    const t = world();
+    const company = await addCompany(t);
+    const done = withJob("test.count", countingJob(() => company));
+    try {
+      const { runId, attempt } = (await t.mutation(internal.authz.jobs.claim, { job: "test.count" }))!;
+      await t.mutation(internal.authz.jobs.step, { runId, attempt });
+      await t.mutation(internal.authz.jobs.finish, { runId, attempt });
+      for (const call of [t.mutation(internal.authz.jobs.step, { runId, attempt }), t.mutation(internal.authz.jobs.finish, { runId, attempt })]) {
+        expect(await outcome(call)).toBe("job_run_superseded");
+      }
+      expect(await acts(t, company)).toBe(1);
+      expect((await audit(t)).length).toBe(1);
+    } finally {
+      done();
+    }
+  });
+
+  it("every step acts as of the run's claim time, however late it runs", async () => {
+    const t = world();
+    const seen: number[] = [];
+    const done = withJob("test.asof", {
+      status: "active", description: "TEST", everyMs: HOUR, maxSteps: 3,
+      step: async (_ctx, { asOf }) => {
+        seen.push(asOf);
+        return { changed: 0, more: seen.length < 2 };
+      },
+    });
+    try {
+      const { runId, attempt } = (await t.mutation(internal.authz.jobs.claim, { job: "test.asof" }))!;
+      clock.at(T0 + 10 * 60_000);
+      await t.mutation(internal.authz.jobs.step, { runId, attempt });
+      clock.at(T0 + 20 * 60_000);
+      await t.mutation(internal.authz.jobs.step, { runId, attempt });
+      expect(seen).toEqual([T0, T0]);
+    } finally {
+      done();
+    }
+  });
+
   it("refuses a step result that is not whole counts", async () => {
     const t = world();
     for (const result of [{ changed: -1, more: false }, { changed: 1.5, more: false }, { changed: 1, more: "no" }, null]) {
@@ -267,15 +333,27 @@ describe("(JOB1) the runner", () => {
 
   it("an error code in the record and audit entry is a short code, never the error's text", async () => {
     const t = world();
-    const done = withJob("test.secret", {
-      status: "active", description: "TEST", everyMs: HOUR, maxSteps: 1,
-      step: async () => {
-        throw new Error("candidate jane@example.com not found");
-      },
-    });
+    for (const error of [new Error("candidate jane@example.com not found"), new ConvexError("candidate jane@example.com"), new ConvexError("Jane"), new ConvexError({ name: "jane" })]) {
+      const done = withJob("test.secret", {
+        status: "active", description: "TEST", everyMs: HOUR, maxSteps: 1,
+        step: async () => {
+          throw error;
+        },
+      });
+      try {
+        await outcome(tick(t, "test.secret"));
+      } finally {
+        done();
+      }
+      expect((await runs(t)).at(-1)!.error).toBe("error");
+      clock.at(Date.now() + HOUR);
+    }
+    expect(JSON.stringify(await runs(t)) + JSON.stringify(await audit(t))).not.toMatch(/jane/i);
+    // A ConvexError's own code is kept.
+    const done = withJob("test.coded", { status: "active", description: "TEST", everyMs: HOUR, maxSteps: 1, step: async () => { throw new ConvexError("target_missing"); } });
     try {
-      await outcome(tick(t, "test.secret"));
-      expect(JSON.stringify(await runs(t)) + JSON.stringify(await audit(t))).not.toContain("jane");
+      expect(await outcome(tick(t, "test.coded"))).toBe("target_missing");
+      expect((await runs(t)).at(-1)!.error).toBe("target_missing");
     } finally {
       done();
     }
@@ -292,14 +370,16 @@ describe("(JOB1) a blocked job refuses to run", () => {
     expect(await audit(t)).toEqual([]);
     expect(await t.run(async (ctx) => ({ companies: await ctx.db.query("companies").collect(), users: await ctx.db.query("users").collect() }))).toEqual(before);
     // Catch-up runs every active job and skips the blocked one.
-    const caught = await t.action(internal.authz.jobs.catchUp, {});
+    const caught = await t.action(internal.authz.jobs.catchUp, {}).catch((error: unknown) => error);
+    expect(Array.isArray(caught), String(caught)).toBe(true);
+    if (!Array.isArray(caught)) return;
     expect(caught.map((c) => c.job)).not.toContain("archive.purge");
     expect(caught).toContainEqual({ job: "rate-limit.sweep", ran: true });
   });
 
   it("an unknown job is refused", async () => {
     const t = world();
-    expect(await outcome(tick(t, "nothing.here"))).toBe("job_unknown");
+    for (const name of ["nothing.here", "toString", "constructor", "__proto__"]) expect(await outcome(tick(t, name)), name).toBe("job_unknown");
     expect(await runs(t)).toEqual([]);
   });
 });
