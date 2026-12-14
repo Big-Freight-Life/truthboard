@@ -595,6 +595,8 @@ MC = [
     ('convex/authz/operatorCompanies.ts', 'const companies = wanted === undefined\n', 'const companies = wanted !== undefined\n'),
     ('convex/authz/instance.ts', '.withIndex("by_creation_time").take(2);', '.withIndex("by_creation_time").take(1);'),
     ('convex/schemaCompose.ts', 'if (Object.prototype.hasOwnProperty.call(tables, name)) throw', 'if (false) throw'),
+    ('convex/authz/e2eSeed.ts', 'q.eq("nameKey", companyNameKey(SEED_COMPANY))', 'q.eq("nameKey", SEED_COMPANY)'),
+    ('convex/authz/e2eSeed.ts', 'const existing = sameKey.find((c) => c.name === SEED_COMPANY);', 'const existing = undefined;'),
     # (Z2) request enums, closed jobs for candidate requests
     ("convex/authz/index.ts", '  if (!requestFieldsValid(request)) return deny("invalid_request");\n', ''),
     ("convex/authz/index.ts", 'const closed = await jobOpenForCandidates(ctx, job, request.op === "employer.candidateRequest");', 'const closed = await jobOpenForCandidates(ctx, job, true);'),
