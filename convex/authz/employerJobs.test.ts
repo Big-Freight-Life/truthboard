@@ -280,11 +280,11 @@ describe("closing and reopening", () => {
   describe("with many reveals", () => {
     beforeEach(() => vi.useFakeTimers());
     afterEach(() => vi.useRealTimers());
-    it("ends the first page inside the close itself, and the rest in scheduled steps", async () => {
+    it("ends the first page inside the close itself, and the rest in scheduled steps, one page each", async () => {
       const w = await buildJobsWorld();
       const id = await create(w);
       await ok(publish(w, id));
-      const total = CLOSE_PAGE + 5;
+      const total = 2 * CLOSE_PAGE + 5;
       await w.t.run(async (ctx) => {
         for (let i = 0; i < total; i++) {
           const c = await insertUser(ctx, `c${i}`, "candidate");
@@ -293,7 +293,7 @@ describe("closing and reopening", () => {
       });
       await ok(close(w, id));
       const active = () => w.t.run(async (ctx) => (await ctx.db.query("revealGrants").withIndex("by_job", (q) => q.eq("jobId", id).eq("status", "active")).collect()).length);
-      expect(await active()).toBe(5);
+      expect(await active()).toBe(CLOSE_PAGE + 5);
       await w.t.finishAllScheduledFunctions(vi.runAllTimers);
       expect(await active()).toBe(0);
     });
