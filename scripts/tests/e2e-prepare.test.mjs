@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { dotenvValue, localDeploymentOrRefusal } from '../e2e-prepare.mjs';
+import { childEnv, dotenvValue, localDeploymentOrRefusal, OVERRIDING_VARIABLES } from '../e2e-prepare.mjs';
 
 const script = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../e2e-prepare.mjs');
 const none = { envLocal: undefined, env: undefined };
@@ -40,6 +40,28 @@ describe('e2e-prepare target check', () => {
   it('reads dotenv values with export, quotes and trailing comments', () => {
     assert.equal(dotenvValue('export CONVEX_DEPLOYMENT="local:a" # note\n', 'CONVEX_DEPLOYMENT'), 'local:a');
     assert.equal(dotenvValue('OTHER_CONVEX_DEPLOYMENT=dev:x\n', 'CONVEX_DEPLOYMENT'), undefined);
+  });
+
+  it('takes the last assignment of a repeated variable, as dotenv (and so the Convex CLI) does', () => {
+    assert.equal(dotenvValue('CONVEX_DEPLOYMENT=local:a\nCONVEX_DEPLOYMENT=dev:cloud-1\n', 'CONVEX_DEPLOYMENT'), 'dev:cloud-1');
+    // A cloud deployment hidden below a local one is refused, in either file.
+    assert.equal(localDeploymentOrRefusal({}, { envLocal: 'CONVEX_DEPLOYMENT=local:a\nCONVEX_DEPLOYMENT=dev:cloud-1\n' }).ok, false);
+    assert.equal(localDeploymentOrRefusal({}, { env: 'CONVEX_DEPLOYMENT=anonymous:a\nexport CONVEX_DEPLOYMENT=prod:cloud-1\n' }).ok, false);
+    assert.deepEqual(localDeploymentOrRefusal({}, { envLocal: 'CONVEX_DEPLOYMENT=dev:cloud-1\nCONVEX_DEPLOYMENT=local:a\n' }), { ok: true, deployment: 'local:a' });
+    // A deploy key set by a later line is refused even after an empty one.
+    for (const name of OVERRIDING_VARIABLES) {
+      assert.equal(localDeploymentOrRefusal({ CONVEX_DEPLOYMENT: 'local:a' }, { envLocal: `${name}=\n${name}=x\n` }).ok, false, name);
+    }
+  });
+
+  it('runs each Convex call with the checked deployment pinned and every override blanked', () => {
+    const env = { PATH: '/bin', CONVEX_DEPLOYMENT: 'anonymous:other', CONVEX_DEPLOY_KEY: 'prod:secret', CONVEX_SELF_HOSTED_URL: 'https://x.example' };
+    const child = childEnv(env, 'local:a');
+    assert.equal(child.CONVEX_DEPLOYMENT, 'local:a');
+    assert.equal(child.PATH, '/bin');
+    // Set to "" (not deleted): dotenv never overwrites a variable that is already set, so .env files cannot supply one.
+    for (const name of OVERRIDING_VARIABLES) assert.equal(child[name], '', name);
+    assert.equal(env.CONVEX_DEPLOY_KEY, 'prod:secret');   // the caller's environment is not changed
   });
 
   it('the script exits non-zero before any Convex call when the target is a cloud deployment', () => {
