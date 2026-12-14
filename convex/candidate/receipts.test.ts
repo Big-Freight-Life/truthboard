@@ -4,6 +4,8 @@ import { api } from "../_generated/api";
 import type { Id } from "../_generated/dataModel";
 import { buildWorld, who } from "../authz/world.test-helper";
 import { inputsHashFor, viewHashFor } from "./hashes";
+import { MAX_CLAIM_LENGTH } from "./receiptLimits";
+import { CHECK_AGAIN_COOLDOWN_MS } from "./receipts";
 
 type World = Awaited<ReturnType<typeof buildWorld>>;
 const as = (w: World, name: string) => w.t.withIdentity(who(name));
@@ -51,6 +53,7 @@ describe("every public candidate function is guarded", () => {
         withdraw: () => c.mutation(ref.withdraw, { receiptId: mine.receiptId }),
         invalidate: () => c.mutation(ref.invalidate, { receiptId: mine.receiptId }),
         revise: () => c.mutation(ref.revise, { receiptId: mine.receiptId, claim: "x", excerptIds: [mine.excerptId] }),
+        checkAgain: () => c.mutation(ref.checkAgain, { receiptId: mine.receiptId }),
         sources: () => c.query(api.candidate.sources.list, {}),
         workDate: () => c.query(api.candidate.sources.resolveWorkDate, { candidates: [], now: 0 }),
         excerpts: () => c.query(api.candidate.excerpts.list, {}),
@@ -77,6 +80,7 @@ describe("cross-candidate isolation", () => {
     expect(await outcome(intruder.mutation(ref.withdraw, { receiptId: mine.receiptId }))).toBe("not_found");
     expect(await outcome(intruder.mutation(ref.invalidate, { receiptId: mine.receiptId }))).toBe("not_found");
     expect(await outcome(intruder.mutation(ref.revise, { receiptId: pending.receiptId, claim: "stolen", excerptIds: [pending.excerptId] }))).toBe("not_found");
+    expect(await outcome(intruder.mutation(ref.checkAgain, { receiptId: pending.receiptId }))).toBe("not_found");
     expect(JSON.stringify(await rows(w))).toBe(before);
   });
 
@@ -319,5 +323,110 @@ describe("preview and capacity counts", () => {
     await makeReceipt(w, w.ids.candidate, { state: "withdrawn" });
     await makeReceipt(w, w.ids.otherCandidate, { state: "approved" });
     expect(await as(w, "candidate").query(api.candidate.receipts.checkApprovalCapacity, {})).toMatchObject({ ok: true, approvedCount: 3, limit: 12 });
+  });
+});
+
+describe("revise keeps a real, checkable receipt", () => {
+  /** Extra excerpts on the receipt's own source. */
+  const moreExcerpts = (w: World, owner: Id<"users">, sourceId: Id<"sources">, n: number) => w.t.run(async (ctx) => {
+    const ids: Id<"excerpts">[] = [];
+    for (let i = 0; i < n; i++) ids.push(await ctx.db.insert("excerpts", { candidateId: owner, sourceId, text: `more ${i}`, location: `m${i}`, snapshotHash: `m${i}`, dateCandidates: [], effectiveDate: null, createdAt: 1 }));
+    return ids;
+  });
+
+  it("refuses no excerpts, too many, or repeated ones, and a blank or over-long claim, changing nothing", async () => {
+    const w = await buildWorld();
+    const r = await makeReceipt(w, w.ids.candidate);
+    const extra = await moreExcerpts(w, w.ids.candidate, r.sourceId, 5);
+    const before = JSON.stringify(await rows(w));
+    const revise = (claim: string, excerptIds: Id<"excerpts">[]) => outcome(as(w, "candidate").mutation(api.candidate.receipts.revise, { receiptId: r.receiptId, claim, excerptIds }));
+    expect(await revise("a claim with no evidence", [])).toBe("invalid_excerpts");
+    expect(await revise("too many", [r.excerptId, ...extra])).toBe("invalid_excerpts");
+    expect(await revise("repeated", [r.excerptId, r.excerptId])).toBe("invalid_excerpts");
+    expect(await revise("   \n\t ", [r.excerptId])).toBe("invalid_claim");
+    expect(await revise("\u200b", [r.excerptId])).toBe("invalid_claim");
+    expect(await revise("\u200b".repeat(MAX_CLAIM_LENGTH), [r.excerptId])).toBe("invalid_claim");
+    expect(await revise(" \u200b \u2060\ufeff\u00ad\u034f\ufe0f ", [r.excerptId])).toBe("invalid_claim");
+    expect(await revise("x".repeat(501), [r.excerptId])).toBe("invalid_claim");
+    expect(await revise("🚀".repeat(501), [r.excerptId])).toBe("invalid_claim");
+    expect(JSON.stringify(await rows(w))).toBe(before);
+  });
+
+  it("accepts the limits exactly, counting the claim in code points, and stores the trimmed claim", async () => {
+    const w = await buildWorld();
+    const r = await makeReceipt(w, w.ids.candidate);
+    const extra = await moreExcerpts(w, w.ids.candidate, r.sourceId, 4);
+    const c = as(w, "candidate");
+    expect(await outcome(c.mutation(api.candidate.receipts.revise, { receiptId: r.receiptId, claim: `  ${"🚀".repeat(500)}  `, excerptIds: [r.excerptId, ...extra] }))).toBe("ok");
+    expect(await row(w, r.receiptId)).toMatchObject({ claim: "🚀".repeat(500), version: 2, excerptIds: [r.excerptId, ...extra] });
+    // Invisible characters around visible text do not make a claim blank.
+    expect(await outcome(c.mutation(api.candidate.receipts.revise, { receiptId: r.receiptId, claim: "\u200bShipped a fix", excerptIds: [r.excerptId] }))).toBe("ok");
+    expect(await row(w, r.receiptId)).toMatchObject({ claim: "\u200bShipped a fix", version: 3 });
+  });
+
+  it("approval refuses a receipt that cites no excerpts, even with a validation forged to match", async () => {
+    const w = await buildWorld();
+    const r = await makeReceipt(w, w.ids.candidate);
+    const empty = await w.t.run(async (ctx) => {
+      const doc = (await ctx.db.get(r.receiptId))!;
+      const viewHash = await viewHashFor(doc.claim, []);
+      const inputsHash = await inputsHashFor([]);
+      await ctx.db.patch(r.receiptId, { excerptIds: [], viewHash, inputsHash, validation: { receiptId: r.receiptId, receiptVersion: 1, claimHash: claimHash(doc.claim), inputsHash } });
+      return { viewHash };
+    });
+    expect(await outcome(as(w, "candidate").mutation(api.candidate.receipts.approve, { receiptId: r.receiptId, viewHash: empty.viewHash }))).toMatch(/cites no excerpts/);
+    expect((await row(w, r.receiptId))?.state).toBe("suggested");
+  });
+});
+
+describe("checkAgain", () => {
+  const minuteAgo = () => Date.now() - CHECK_AGAIN_COOLDOWN_MS - 1;
+  const setCheck = (w: World, id: Id<"receipts">, check: { status: "checking" | "unavailable" | "unsupported" | "masking_refused"; at: number; version?: number }) =>
+    w.t.run((ctx) => ctx.db.patch(id, { check: { version: 1, ...check } }));
+  const checkAgain = (w: World, id: Id<"receipts">) => outcome(as(w, "candidate").mutation(api.candidate.receipts.checkAgain, { receiptId: id }));
+  const scheduledChecks = (w: World) => w.t.run(async (ctx) => (await ctx.db.system.query("_scheduled_functions").collect()).filter((job) => job.name.includes("validateReceipt")).length);
+
+  it("re-runs the check after unavailable or masking_refused once the cooldown has passed, and marks it checking", async () => {
+    for (const status of ["unavailable", "masking_refused"] as const) {
+      const w = await buildWorld();
+      const r = await makeReceipt(w, w.ids.candidate, { validated: false });
+      await setCheck(w, r.receiptId, { status, at: minuteAgo() });
+      expect(await checkAgain(w, r.receiptId), status).toBe("ok");
+      expect((await row(w, r.receiptId))?.check).toMatchObject({ version: 1, status: "checking" });
+      expect(await scheduledChecks(w)).toBe(1);
+      expect(await checkAgain(w, r.receiptId), `${status} again at once`).toBe("check_too_soon");
+      expect(await scheduledChecks(w)).toBe(1);
+    }
+  });
+
+  it("refuses within the cooldown, after unsupported, and for validated, approved or other-version outcomes", async () => {
+    const w = await buildWorld();
+    const recent = await makeReceipt(w, w.ids.candidate, { validated: false });
+    await setCheck(w, recent.receiptId, { status: "unavailable", at: Date.now() });
+    expect(await checkAgain(w, recent.receiptId)).toBe("check_too_soon");
+    const unsupported = await makeReceipt(w, w.ids.candidate, { validated: false });
+    await setCheck(w, unsupported.receiptId, { status: "unsupported", at: minuteAgo() });
+    expect(await checkAgain(w, unsupported.receiptId)).toBe("invalid_state");
+    const validated = await makeReceipt(w, w.ids.candidate);
+    expect(await checkAgain(w, validated.receiptId)).toBe("invalid_state");
+    const approved = await makeReceipt(w, w.ids.candidate, { state: "approved", validated: false });
+    expect(await checkAgain(w, approved.receiptId)).toBe("invalid_state");
+    const empty = await makeReceipt(w, w.ids.candidate, { validated: false });
+    await w.t.run((ctx) => ctx.db.patch(empty.receiptId, { excerptIds: [], updatedAt: minuteAgo() }));
+    expect(await checkAgain(w, empty.receiptId)).toBe("invalid_state");
+    // An unsupported result recorded for an older version does not block checking the current one.
+    const older = await makeReceipt(w, w.ids.candidate, { validated: false });
+    await w.t.run((ctx) => ctx.db.patch(older.receiptId, { version: 2, check: { version: 1, status: "unsupported", at: minuteAgo() }, updatedAt: minuteAgo() }));
+    expect(await checkAgain(w, older.receiptId)).toBe("ok");
+    expect(await scheduledChecks(w)).toBe(1);
+  });
+
+  it("restarts a check that never reported, but only after the cooldown", async () => {
+    const w = await buildWorld();
+    const r = await makeReceipt(w, w.ids.candidate, { validated: false });
+    await w.t.run((ctx) => ctx.db.patch(r.receiptId, { updatedAt: Date.now() }));
+    expect(await checkAgain(w, r.receiptId)).toBe("check_too_soon");
+    await w.t.run((ctx) => ctx.db.patch(r.receiptId, { updatedAt: minuteAgo() }));
+    expect(await checkAgain(w, r.receiptId)).toBe("ok");
   });
 });

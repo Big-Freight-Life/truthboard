@@ -180,6 +180,8 @@ export default defineSchema({
     viewHash: v.string(),
     inputsHash: v.string(),
     validation: v.union(v.null(), v.object({ receiptId: v.string(), receiptVersion: v.number(), claimHash: v.string(), inputsHash: v.string() })),
+    // The latest support check that did not validate this version, so the candidate sees why (validated is `validation`).
+    check: v.optional(v.object({ version: v.number(), status: v.union(v.literal("checking"), v.literal("unavailable"), v.literal("unsupported"), v.literal("masking_refused")), at: v.number() })),
     assessment: v.optional(v.any()),
     createdAt: v.number(),
     updatedAt: v.number(),

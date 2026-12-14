@@ -37,11 +37,58 @@ function mintToken(subject: string, privateJwk: string): string {
 }
 
 const cookieAttributes = "Path=/; HttpOnly; SameSite=Strict";
+const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
+// A path on this site only: no scheme, no "//", no query, no encoded or backslash tricks.
+const LOCAL_PATH = /^\/[A-Za-z0-9_-]+(?:\/[A-Za-z0-9_-]+)*\/?$|^\/$/;
+
+// Subject and path are already validated (SUBJECT, LOCAL_PATH), so they hold no markup. No scripts: CSP stays strict.
+function confirmPage(subject: string, href: string): Response {
+  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Local test sign-in</title></head><body style="font:14px/20px system-ui,sans-serif;margin:48px auto;max-width:420px;padding:0 16px"><h1 style="font-size:20px;line-height:26px;margin:0 0 8px">Local test sign-in</h1><p style="margin:0 0 16px;color:#3A4452">Continue as the local test account <strong>${subject}</strong>?</p><a href="${href}" style="display:inline-block;padding:6px 12px;border-radius:4px;background:#0F3B31;color:#fff;text-decoration:none;font-weight:600">Continue as ${subject}</a></body></html>`;
+  return new Response(html, { status: 200, headers: { ...noStore, "Content-Type": "text/html; charset=utf-8" } });
+}
+
+/**
+ * Local development convenience: GET /api/test-session?as=<subject>&to=/candidate signs in as that stand-in subject and
+ * redirects. It goes through the same minted token and cookie as the POST, so Convex still decides what the subject may see.
+ * It exists only on a local dev server (stand-in enabled, TRUTHBOARD_LOCAL_ONLY=1, loopback host) and, like the rest of this
+ * module, is dropped from production builds.
+ *
+ * The loopback check reads the Host header, which any client that can reach the port can set, so it is not a network
+ * boundary. Bind the dev server to 127.0.0.1 (apps/web/README.md) so only this machine can reach it.
+ */
+function quickSignIn(request: Request, env: Env): Response {
+  const url = new URL(request.url);
+  if (env.TRUTHBOARD_LOCAL_ONLY !== "1" || !LOOPBACK_HOSTS.has(url.hostname)) return notFound();
+  const subject = url.searchParams.get("as");
+  const to = url.searchParams.get("to") ?? "/candidate";
+  if (subject === null || !SUBJECT.test(subject)) return json({ error: "bad_subject" }, 400);
+  if (!LOCAL_PATH.test(to)) return json({ error: "bad_destination" }, 400);
+  // A link on another site must not be able to sign this browser in. A typed URL or a same-origin navigation signs in
+  // directly. A top-level navigation from another site (a link in chat, email or another local app) gets a one-click
+  // confirm page instead: no cookie is set until the person clicks, and that click is a same-origin request.
+  const site = request.headers.get("sec-fetch-site");
+  // Fetch metadata is required. Every current browser sends it to a loopback origin, so a request without it is not a
+  // browser navigation (a script, curl, a proxy that strips it) and cannot be told apart from a forged one: refuse it.
+  if (site === null) return json({ error: "fetch_metadata_required" }, 403);
+  if (site !== "same-origin" && site !== "none") {
+    const topLevel = request.headers.get("sec-fetch-mode") === "navigate" && request.headers.get("sec-fetch-dest") === "document";
+    if (!topLevel) return json({ error: "cross_site" }, 403);
+    return confirmPage(subject, `${url.pathname}?${new URLSearchParams({ as: subject, to }).toString()}`);
+  }
+  const privateJwk = env.TRUTHBOARD_STAND_IN_PRIVATE_JWK;
+  if (!privateJwk) return json({ error: "stand_in_key_missing" }, 500);
+  const token = mintToken(subject, privateJwk);
+  return new Response(null, {
+    status: 303,
+    headers: { ...noStore, Location: to, "Set-Cookie": `${STAND_IN_COOKIE}=${token}; ${cookieAttributes}; Max-Age=${TOKEN_LIFETIME_SECONDS}` },
+  });
+}
 
 export async function handleStandIn(request: Request, env: Env): Promise<Response> {
   if (!isStandInEnabled(env)) return notFound();
 
   if (request.method === "GET") {
+    if (new URL(request.url).searchParams.has("as")) return quickSignIn(request, env);
     const match = new RegExp(`(?:^|;\\s*)${STAND_IN_COOKIE}=([^;]+)`).exec(request.headers.get("cookie") ?? "");
     return json({ token: match?.[1] ?? null });
   }
