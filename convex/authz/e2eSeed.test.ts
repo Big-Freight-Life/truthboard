@@ -126,4 +126,14 @@ describe("e2e seed: C4 account state", () => {
     await me(t).mutation(api.candidate.blocks.blockCompany, { companyId: log[0]!.companyId! });
     expect((await me(t).query(api.candidate.activity.accessLog, {}))[0]!.blocked).toBe(true);
   });
+
+  it("(SC1) seeding `activity` again finds the seeded company through its name key instead of adding another", async () => {
+    const t = convexTest(schema, modules);
+    await run(t, "activity");
+    await run(t, "activity");
+    const companies = await t.run((ctx) => ctx.db.query("companies").withIndex("by_creation_time").collect());
+    expect(companies.map((c) => [c.name, c.nameKey])).toEqual([["Northwind Analytics", expect.any(String)]]);
+    const log = await me(t).query(api.candidate.activity.accessLog, {});
+    expect(new Set(log.map((entry) => entry.companyId)).size).toBe(1);
+  });
 });

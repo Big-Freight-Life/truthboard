@@ -7,7 +7,8 @@ import type { InstanceMode } from "./contract";
  * Only an explicit, single `single` row makes it a single-company instance. IN1 adds the operator setting.
  */
 export async function instanceMode(ctx: QueryCtx): Promise<InstanceMode> {
-  const rows = await ctx.db.query("instanceSettings").take(2);
+  // Through the creation-time index: at most two rows are read, enough to tell one row from several.
+  const rows = await ctx.db.query("instanceSettings").withIndex("by_creation_time").take(2);
   return rows.length === 1 && rows[0]!.mode === "single" ? "single" : "multiple";
 }
 

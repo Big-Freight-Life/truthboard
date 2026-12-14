@@ -34,7 +34,9 @@ export const authzTables = {
     statusBeforeSuspension: v.optional(
       v.union(v.literal("unreviewed"), v.literal("approved"), v.literal("rejected"), v.literal("needs-info")),
     ),
-  }).index("by_name_key", ["nameKey"]),
+  })
+    .index("by_name_key", ["nameKey"])
+    .index("by_status", ["status"]), // (SC1) the operator review queue for one status
 
   memberships: defineTable({
     companyId: v.id("companies"),
