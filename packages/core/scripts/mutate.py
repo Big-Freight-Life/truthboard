@@ -449,12 +449,26 @@ M = [
     ("job", "&& !gone.has(l.key)", ""),
     ("job", ".slice(0, 6);\n  return { fromDescription", ".slice(0, 20);\n  return { fromDescription"),
     # J2 review: bare "age" in an EEO statement is a suggestion; structured pay only; rules read visible text; scale to fit
-    ("job", "ageWords(text).every((w) => BARE_AGE.test(w))", "ageWords(text).some((w) => BARE_AGE.test(w))"),
+    ("job", '].every((m) => equalOpportunityAge(visible, m[0], m.index));', '].some((m) => equalOpportunityAge(visible, m[0], m.index));'),
     ("job", 'rows.push({ id: "person-age", required: false,', 'rows.push({ id: "person-age", required: true,'),
     ("job", "  const visible = ruleText(text);\n  for (const [re, what, category] of PERSON_RULES) {\n    const m = visible.match(re);\n    if (m) return", "  const visible = String(text);\n  for (const [re, what, category] of PERSON_RULES) {\n    const m = visible.match(re);\n    if (m) return"),
     ("job", "  const hasPayRange = c.payMin !== null && c.payMax !== null && c.payMin > 0 && c.payMax >= c.payMin;", "  const hasPayRange = /\\$[\\d,]+/.test(c.description) || (c.payMin !== null && c.payMax !== null && c.payMin > 0 && c.payMax >= c.payMin);"),
     ("job", "    for (const k of order) if (left-- > 0) out[idx[k]!]! += 1;\n", ""),
     ("job", "  const ownTarget = Math.round(", "  const ownTarget = Math.floor(1 + "),
+    # J2 re-review: a bare age word is exempt only inside an equal-opportunity statement, with no number or limit nearby
+    ("job", "  if (!BARE_AGE.test(word)) return false;\n", ""),
+    ("job", "  if (!EQUAL_OPPORTUNITY.test(before) && !ALL_OR_ANY.test(before)) return false;\n", ""),
+    ("job", "  if (!EQUAL_OPPORTUNITY.test(before) && !ALL_OR_ANY.test(before)) return false;", "  if (!EQUAL_OPPORTUNITY.test(before)) return false;"),
+    ("job", r"(?:[\p{L}'’/-]+,?\s+){0,10}$/iu;", r"(?:[\p{L}'’/-]+,?\s+){0,30}$/iu;"),
+    ("job", "  const before = text.slice(sentence, index);", "  const before = text.slice(0, index);"),
+    ("job", "  if (words(before).slice(-AGE_WINDOW).some((w) => /\\d/.test(w))) return false;\n", ""),
+    ("job", "  return !words(text.slice(index + word.length)).slice(0, AGE_WINDOW).some((w) => AGE_LIMIT_WORD.test(w));", "  return true;"),
+    ("job", r"/\d|^[+\-–—]|[+\-–—]$|^(?:under|", r"/\d|^(?:under|"),
+    ("job", r"|^(?:under|over|between|to|plus|through|thru|range|limits?|requirements?|minimum|maximum|min|max|old|older|younger)$/i;", r"/i;"),
+    ("job", r"/\b(age[sd]?(?:\W+\w+){0,6}?\W+(?:under|over)\s+\d+|", r"/\b("),
+    ("job", r"|(?:under|over)\s+\d+(?:\W+\w+){0,6}?\W+age[sd]?|", r"|"),
+    ("job", r"|(?:under|over)\s+\d+\s*(?:years?|yrs)(?!\s+(?:of\s+)?(?:experience|exp|in|at|on|with|working)\b)|", r"|"),
+    ("job", r"(?:years?|yrs)(?!\s+(?:of\s+)?(?:experience|exp|in|at|on|with|working)\b)|", r"(?:years?|yrs)|"),
 ]
 
 CONVEX_ROOT = pathlib.Path(__file__).resolve().parents[3]

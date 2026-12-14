@@ -391,6 +391,75 @@ describe("the clarity check", () => {
     expect(required(withOwn([own("Age-appropriate energy", "Someone of the right age.", 10)], [25, 25, 20, 20]))).toContain("req-person-4");
   });
 
+  describe("age wording is exempt only inside an equal-opportunity statement, and only without numbers (re-review of J2)", () => {
+    const blocks = (sentence: string) => required(content({ description: `${LONG_DESC} ${sentence}` })).includes("age");
+    const exempt = (sentence: string) => {
+      const c = content({ description: `${LONG_DESC} ${sentence}` });
+      return !required(c).includes("age") && jobFindings(c).some((f) => f.id === "person-age" && !f.required);
+    };
+
+    it("blocks an age preference written with an age word", () => {
+      for (const s of ["Candidates aged 25-35 preferred.", "Age 21 to 30 only.", "Ages 20-30.", "Ideal age: under 30.", "We hire regardless of age. Must be under 30."]) {
+        expect(blocks(s), s).toBe(true);
+      }
+    });
+
+    it("blocks age limits and ranges near an age word, even inside an equal-opportunity statement", () => {
+      for (const s of [
+        "We hire regardless of race, age 18 to 30, or disability.",
+        "We hire without regard to race, religion or age 40 and over.",
+        "Open to people of all ages 21+.",
+        "The age range for this role is fixed.",
+        "There is an age limit.",
+        "Age requirement applies.",
+        "Applicants must be of age 18.",
+        "Applicants between the ages of 20 and 30.",
+        "Applicants under the age of 30.",
+        "We hire regardless of age. All applicants must be under 30.",
+        "Applicants should be 25-35 years, whatever their age.",
+        "Must be under 30 years.",
+        "Only 18+ regardless of age.",
+        "Must be under 30. We hire regardless of age.",
+        "Open to people of all ages over twenty.",
+        "People of all ages — twenties preferred.",
+      ]) {
+        expect(blocks(s), s).toBe(true);
+      }
+    });
+
+    it("blocks a bare age word outside an equal-opportunity statement (when in doubt, must-fix)", () => {
+      for (const s of ["Age matters for this role.", "We consider age.", "Aged applicants welcome.", "Tell us your age.", "We hire regardless of experience. Age is considered."]) {
+        expect(blocks(s), s).toBe(true);
+      }
+    });
+
+    it("lets each form of equal-opportunity statement name age", () => {
+      for (const s of [
+        "We hire regardless of race, religion, age or disability.",
+        "We hire without regard to race, color, religion, sex, national origin, age, disability or veteran status.",
+        "Applicants are considered irrespective of age or disability.",
+        "Everyone is welcome no matter their age or background.",
+        "People of all ages are welcome.",
+        "We welcome applicants of any age.",
+        // A number in an earlier sentence is not part of the statement.
+        "Starting pay is $90,000. People of all ages are welcome.",
+      ]) {
+        expect(exempt(s), s).toBe(true);
+      }
+    });
+
+    it("doesn't stretch a statement past its trait list or its sentence", () => {
+      expect(blocks("We hire regardless of where you live, how you work, what you studied, which tools you prefer or your age.")).toBe(true);
+      expect(blocks("We pay fairly regardless of location; age is a factor.")).toBe(true);
+    });
+
+    it("leaves experience in years alone", () => {
+      for (const s of ["You have over 5 years of experience in support.", "Over 3 years in a support role helps.", "We answer in under 2 hours."]) {
+        expect(blocks(s), s).toBe(false);
+      }
+    });
+  });
+
   it("requires a full pay range in every location, Texas included", () => {
     const desc = LONG_DESC.replace(" The pay range is $90,000 to $120,000 a year.", "");
     for (const location of ["TX", "CO", "NYC"]) {

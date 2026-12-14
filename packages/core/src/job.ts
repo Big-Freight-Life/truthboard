@@ -140,7 +140,9 @@ export type PersonCategory = "age" | "fit" | "personality" | "personal" | "appea
  * for protected traits.
  */
 export const PERSON_RULES: readonly (readonly [RegExp, string, PersonCategory])[] = Object.freeze([
-  Object.freeze([/\b(young\w*|youthful|energetic|digital natives?|recent (?:college )?grad\w*|\d+\s*years? old|mature|millennials?|gen[- ]?z|ages?|aged)\b/i, "age", "age"] as const),
+  // Age. Before the single words: "under/over N" within six words of an age word (either way, even across a full
+  // stop), and "under/over N years" unless it goes on to say experience ("over 5 years in support" is not an age).
+  Object.freeze([/\b(age[sd]?(?:\W+\w+){0,6}?\W+(?:under|over)\s+\d+|(?:under|over)\s+\d+(?:\W+\w+){0,6}?\W+age[sd]?|(?:under|over)\s+\d+\s*(?:years?|yrs)(?!\s+(?:of\s+)?(?:experience|exp|in|at|on|with|working)\b)|young\w*|youthful|energetic|digital natives?|recent (?:college )?grad\w*|\d+\s*years? old|mature|millennials?|gen[- ]?z|ages?|aged)\b/i, "age", "age"] as const),
   Object.freeze([/\b(culture[- ]?(?:fit|add)|fits? (?:in )?(?:with )?(?:our|the) (?:culture|team)|fit in)\b/i, "whether someone fits in", "fit"] as const),
   Object.freeze([/\b(personalit\w*|attitude|passionate|passion|charism\w*|outgoing|introvert\w*|extrovert\w*|likeab\w*|(?<!-)friendly|bubbly|rock ?stars?|ninjas?|self-starters?|hungry|hustle\w*|go-getters?|team players?|people person|vibes?)\b/i, "personality", "personality"] as const),
   Object.freeze([/\b(native (?:english )?speakers?|gender|male|female|men|women|married|single parent|pregnan\w*|maternity|religio\w*|christian|muslim|church|nationality|citizens? only|race(?!\s+conditions?)|racial|ethnic\w*|able-bodied|physically fit|healthy|childless|no kids|family status)\b/i, "a personal characteristic", "personal"] as const),
@@ -380,13 +382,39 @@ export interface Finding {
 }
 
 const PROTOTYPE_AGE = /\b(young and energetic|digital native|young)\b/i;
-/** "age" or "aged" on its own names the trait (as an equal-opportunity statement does) without preferring an age. */
+/** "age" or "aged" on its own names the trait without saying which age. */
 const BARE_AGE = /^(?:ages?|aged)$/i;
+/** An equal-opportunity statement up to the age word: a lead, then at most 10 words of trait list (letters only). */
+const EQUAL_OPPORTUNITY = /\b(?:regardless of|without regard to|irrespective of|no matter)\s+(?:[\p{L}'’/-]+,?\s+){0,10}$/iu;
+/** "people of all ages", "applicants of any age". */
+const ALL_OR_ANY = /\b(?:all|any)\s+$/i;
+/** How many words either side of the age word are checked for a number or a limit. */
+const AGE_WINDOW = 4;
+/** A word that turns an age into a preference: a number, a dash or plus (ranges, "21+"), or a limit word. */
+const AGE_LIMIT_WORD = /\d|^[+\-–—]|[+\-–—]$|^(?:under|over|between|to|plus|through|thru|range|limits?|requirements?|minimum|maximum|min|max|old|older|younger)$/i;
+const words = (text: string): string[] => text.match(/[^\s.,;:!?()]+/gu) ?? [];
 
-/** Every age word in the text, as the rules read it. */
-function ageWords(text: string): string[] {
+/**
+ * Whether an age word is only part of an equal-opportunity statement: a bare "age" or "ages" inside "regardless of /
+ * without regard to / irrespective of / no matter" and a short trait list, or after "all" or "any"; with no number
+ * among the four words before it (in its sentence) and no number, range or limit word among the four after it (even
+ * past a full stop). So "aged 25", "ages 20-30", "age limit", "age under 30" and "age of 18" never are. Anything
+ * else (when in doubt) is a preference and a must-fix (re-review of J2).
+ */
+function equalOpportunityAge(text: string, word: string, index: number): boolean {
+  if (!BARE_AGE.test(word)) return false;
+  const sentence = text.slice(0, index).search(/[^.;!?\n]*$/);
+  const before = text.slice(sentence, index);
+  if (!EQUAL_OPPORTUNITY.test(before) && !ALL_OR_ANY.test(before)) return false;
+  if (words(before).slice(-AGE_WINDOW).some((w) => /\d/.test(w))) return false;
+  return !words(text.slice(index + word.length)).slice(0, AGE_WINDOW).some((w) => AGE_LIMIT_WORD.test(w));
+}
+
+/** Whether every age match in the text is only part of an equal-opportunity statement. */
+function onlyEqualOpportunityAge(text: string): boolean {
+  const visible = ruleText(text);
   const rule = PERSON_RULES.find(([, , category]) => category === "age")![0];
-  return [...ruleText(text).matchAll(new RegExp(rule.source, "gi"))].map((m) => m[0]);
+  return [...visible.matchAll(new RegExp(rule.source, "gi"))].every((m) => equalOpportunityAge(visible, m[0], m.index));
 }
 const HYPE = /\b(rockstar|ninja|guru)\b/i;
 const PROOF = /\b(video|repo|walkthrough|write-up|portfolio)\b/i;
@@ -394,9 +422,9 @@ const PROOF_TEXT = "Show us a video, repo or write-up of AI used in real support
 
 /**
  * The description's findings. Age and appearance wording in the title or description is a must-fix; other wording
- * about the person (fit, personality, personal characteristics), and "age" or "aged" on its own, is a suggestion,
- * because an equal-opportunity statement names protected traits without preferring one (owner decision 2026-12-14;
- * review of J2). A pay range is required in every location (owner decision 2026-12-14), as are 40 words. The range is
+ * about the person (fit, personality, personal characteristics), and "age" inside an equal-opportunity statement (see
+ * `equalOpportunityAge`), is a suggestion, because such a statement names protected traits without preferring one
+ * (owner decision 2026-12-14; review and re-review of J2). A pay range is required in every location (owner decision 2026-12-14), as are 40 words. The range is
  * the structured minimum and maximum candidates are shown: a range written only in the description doesn't count
  * ("$0 to $0" would), unlike the prototype.
  */
@@ -404,7 +432,7 @@ function descriptionFindings(c: JobContent): Finding[] {
   const rows: Finding[] = [];
   const text = `${c.title}\n${c.description}`;
   for (const hit of personHits(text)) {
-    if (hit.category === "age" && ageWords(text).every((w) => BARE_AGE.test(w))) {
+    if (hit.category === "age" && onlyEqualOpportunityAge(text)) {
       rows.push({ id: "person-age", required: false, title: "Describe the work, not the person", text: `“${hit.word}” is about age, not the work. If it isn’t part of an equal-opportunity statement, say what the work should show instead.` });
     } else if (hit.category === "age") {
       const proto = c.description.match(PROTOTYPE_AGE);
