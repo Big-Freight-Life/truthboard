@@ -1,6 +1,29 @@
 import { describe, expect, expectTypeOf, test } from "vitest";
 import { INVITABLE_ROLES } from "../identity/adapter";
-import { COMPANY_ROLES, DENY_REASONS, FORBIDDEN, type Authorize, type Capability, type CompanyRole, type Decision, type InstanceMode, type MembershipRole, type Operation, type RequestFor } from "./contract";
+import type { Id } from "../_generated/dataModel";
+import {
+  COMPANY_ROLES,
+  DENY_REASONS,
+  FORBIDDEN,
+  type Actor,
+  type Authorize,
+  type Capability,
+  type CapabilityWith,
+  type CompanyRole,
+  type Decision,
+  type FeedbackGiveCapability,
+  type HumanRatingGiveCapability,
+  type InstanceMode,
+  type JobDraftCapability,
+  type JobPublishCapability,
+  type JobRequestDecideCapability,
+  type JobRequestReadCapability,
+  type JobRequestWriteCapability,
+  type MembershipRole,
+  type Operation,
+  type PublicOperation,
+  type RequestFor,
+} from "./contract";
 
 describe("authz contract (types)", () => {
   test("operations are exactly the complete list", () => {
@@ -22,6 +45,24 @@ describe("authz contract (types)", () => {
       | "operator.companyMetadata"
       | "operator.companyQueue"
       | "operator.manageCompany"
+      // Z2
+      | "instance.settings"
+      | "operator.aiConfig"
+      | "operator.support"
+      | "operator.reports"
+      | "operator.dataRequests"
+      | "operator.policies"
+      | "employer.candidateRequest"
+      | "employer.humanRating"
+      | "employer.companyDataRequests"
+      | "employer.writingStyle"
+      | "employer.branding"
+      | "employer.email"
+      | "self.notifications"
+      | "self.policyAcceptance"
+      | "self.account"
+      | "public.status"
+      | "public.policyVersions"
     >();
   });
 
@@ -32,7 +73,53 @@ describe("authz contract (types)", () => {
   });
 
   test("operators have no candidate-data operation", () => {
-    expectTypeOf<Extract<Operation, `operator.${string}`>>().toEqualTypeOf<"operator.companyMetadata" | "operator.companyQueue" | "operator.manageCompany">();
+    expectTypeOf<Extract<Operation, `operator.${string}`>>().toEqualTypeOf<
+      "operator.companyMetadata" | "operator.companyQueue" | "operator.manageCompany" | "operator.aiConfig" | "operator.support" | "operator.reports" | "operator.dataRequests" | "operator.policies"
+    >();
+    // (Z2) No operator, instance, self or public request can name a candidate or a job, and a self request cannot
+    // name whose rows it wants.
+    type Unscoped = RequestFor<Extract<Operation, `operator.${string}` | `self.${string}` | `public.${string}` | "instance.settings">>;
+    expectTypeOf<Extract<Unscoped, { candidateId: unknown }>>().toBeNever();
+    expectTypeOf<Extract<Unscoped, { jobId: unknown }>>().toBeNever();
+    expectTypeOf<Extract<Unscoped, { userId: unknown }>>().toBeNever();
+  });
+
+  test("(Z2) a capability is typed by the access it was authorized for", () => {
+    type Publish = { op: "employer.jobs"; companyId: Id<"companies">; access: "publish" };
+    expectTypeOf<Capability<"employer.jobs", Publish>["access"]>().toEqualTypeOf<"publish">();
+    expectTypeOf<Decision<"employer.jobs", Publish>>().toEqualTypeOf<{ allowed: true; capability: JobPublishCapability } | { allowed: false; reason: (typeof DENY_REASONS)[number] }>();
+    expectTypeOf<JobPublishCapability>().toMatchTypeOf<Capability<"employer.jobs">>();
+    const publishOnly = (capability: JobPublishCapability) => capability.access;
+    const decideOnly = (capability: JobRequestDecideCapability) => capability.access;
+    const giveOnly = (capability: FeedbackGiveCapability) => capability.access;
+    const rateOnly = (capability: HumanRatingGiveCapability) => capability.access;
+    const typed = <C,>() => undefined as unknown as C;
+    // Type checks only: never called.
+    const typeOnly = () => {
+      // @ts-expect-error a draft capability is not a publish capability
+      publishOnly(typed<JobDraftCapability>());
+      // @ts-expect-error nor is a capability for either access
+      publishOnly(typed<Capability<"employer.jobs">>());
+      // @ts-expect-error another operation's capability never fits
+      publishOnly(typed<Capability<"employer.companySettings">>());
+      // @ts-expect-error a read of job requests is not a decision
+      decideOnly(typed<JobRequestReadCapability>());
+      // @ts-expect-error a hiring manager's write is not a decision either
+      decideOnly(typed<JobRequestWriteCapability>());
+      // @ts-expect-error reading feedback does not let anyone give it
+      giveOnly(typed<CapabilityWith<"employer.interviewFeedback", { access: "read" }>>());
+      // @ts-expect-error reading human ratings does not let anyone rate
+      rateOnly(typed<CapabilityWith<"employer.humanRating", { access: "read" }>>());
+    };
+    void typeOnly;
+  });
+
+  test("(Z2) public capabilities carry no actor; every other capability carries the verified caller", () => {
+    expectTypeOf<PublicOperation>().toEqualTypeOf<"public.status" | "public.policyVersions">();
+    expectTypeOf<Capability<"public.status">["actor"]>().toEqualTypeOf<null>();
+    expectTypeOf<Capability<"self.account">["actor"]>().toEqualTypeOf<Actor>();
+    expectTypeOf<Capability<"operator.support">["actor"]>().toEqualTypeOf<Actor>();
+    expectTypeOf<Capability["actor"]>().toEqualTypeOf<Actor | null>();
   });
 
   test("a decision carries a capability for the same operation, or a reason", () => {

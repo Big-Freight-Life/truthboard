@@ -2,12 +2,34 @@ import { readdir } from 'node:fs/promises';
 import path from 'node:path';
 import ts from 'typescript';
 
+/** (Z2) The rev 9 tables, by the slice that adds them. Exported for the boundary test. */
+export const Z2_TABLES = Object.freeze([
+  'incidents', 'subprocessorNotices', // IN1
+  'policyVersions', 'policyAcceptances', 'gpcSignals', // RC1
+  'ratingStates', 'aiPause', // CP1
+  'questionSets', 'evaluationCases', 'judgmentConfig', // JM1
+  'assistants', 'assistantVersions', 'assistantDrafts', 'agentSources', 'agentLimits', 'trendSources', 'assistantRuns', // AG1
+  'notifications', 'notificationPrefs', 'companyMutes', 'companyEmail', 'companyBranding', // NT1
+  'candidateRequests', // RQ1
+  'dataRequests', 'companyDataQuestions', // DR1
+  'supportTickets', // SP1
+  'reports', 'excerptHolds', 'counterNotices', 'accountSuspensions', // RP1
+  'securityPolicies', 'securityLog', 'companyExports', 'companyClosures', // AC1
+  'humanRatings', // HR1
+  'ownRequirementReviews', 'requirementLibrary', // OR1
+  'writingStyles', // AG2 (company writing style)
+  'userPrefs', // WS1
+]);
+
 const PROTECTED = new Set([
   'companies', 'memberships', 'jobs', 'candidateSettings', 'blocks', 'revealGrants', 'eligibilityDecisions', 'auditLog', 'accessLog',
   // Z1 (rev 8): employer workflow tables. Some land with later slices; they are registered now so no slice can create
   // or read them outside convex/authz.
   'jobAccess', 'shares', 'comments', 'interviewRounds', 'interviewFeedback', 'jobRequests', 'companySettings', 'revealOks',
   'inviteLinks', 'inviteTallies', 'reportTimes', 'instanceSettings',
+  // Z2 (rev 9): every table the rev 9 slices add for protected data. They land with their slices; registering them
+  // now means each slice reads and writes them only through convex/authz and the operations Z2 adds.
+  ...Z2_TABLES,
 ]);
 const LOGS = new Set(['auditLog', 'accessLog']);
 // Tables owned by the candidate domain (convex/candidate): reachable only from there and from convex/authz.

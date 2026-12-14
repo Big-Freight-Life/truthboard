@@ -36,7 +36,28 @@ const ASKED = {
   "operator.companyMetadata": ["companyId"],
   "operator.companyQueue": [],
   "operator.manageCompany": ["companyId"],
+  // Z2
+  "instance.settings": [],
+  "operator.aiConfig": ["area"],
+  "operator.support": [],
+  "operator.reports": [],
+  "operator.dataRequests": [],
+  "operator.policies": [],
+  "employer.candidateRequest": ["jobId", "candidateId"],
+  "employer.humanRating": ["jobId", "candidateId", "access"],
+  "employer.companyDataRequests": ["companyId"],
+  "employer.writingStyle": ["companyId"],
+  "employer.branding": ["companyId"],
+  "employer.email": ["companyId"],
+  "self.notifications": [],
+  "self.policyAcceptance": [],
+  "self.account": [],
+  "public.status": [],
+  "public.policyVersions": [],
 } as const satisfies { [Op in Operation]: readonly Exclude<keyof RequestFor<Op>, "op">[] };
+
+/** (Z2) Every operation `authorize` knows, for tests that must cover each one (rights.test.ts). */
+export const OPERATIONS = Object.freeze(Object.keys(ASKED) as Operation[]);
 
 const allow = <R extends AuthzRequest>(
   request: R,
@@ -51,7 +72,7 @@ const allow = <R extends AuthzRequest>(
 ) => {
   const asked: Record<string, unknown> = {};
   for (const field of ASKED[request.op] as readonly string[]) asked[field] = (request as Record<string, unknown>)[field];
-  return { allowed: true as const, capability: { ...asked, ...derived, op: request.op, actor } as unknown as Capability<R["op"]> };
+  return { allowed: true as const, capability: { ...asked, ...derived, op: request.op, actor } as unknown as Capability<R["op"], R> };
 };
 
 /**
@@ -208,6 +229,7 @@ export const authorize: Authorize = async (ctx, request) => {
       if (reviewOnly && via !== "review") return deny("role_cannot_review");
       if (request.op === "employer.sharedCandidate" && via !== "share") return deny("role_cannot_review");
 
+      // Intended: this also closes interview feedback (give and read), comments and shares when the job closes.
       const closed = await jobOpenForCandidates(ctx, job);
       if (closed) return deny(closed);
       if (via === "share" && !(await assignedToJob(ctx, request.jobId, actor.userId))) return deny("not_assigned_to_job");

@@ -224,7 +224,7 @@ describe("candidate.self and operator.companyMetadata", () => {
     const w = await buildWorld();
     const decision = await ask(w, "candidate", { op: "candidate.self" });
     expect(decision.allowed).toBe(true);
-    if (decision.allowed) expect(decision.capability.actor.userId).toBe(w.ids.candidate);
+    if (decision.allowed) expect(decision.capability.actor?.userId).toBe(w.ids.candidate);
   });
   it("still works while the candidate is hidden, blocked, ineligible, and every company is suspended", async () => {
     const w = await buildWorld();
