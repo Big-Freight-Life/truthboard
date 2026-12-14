@@ -54,6 +54,12 @@ async function create(w: World, name = "sam", profile = PROFILE) {
   const { companyId } = await as(w, name).mutation(api.employer.company.create, profile);
   return companyId;
 }
+/** Runs a step that must succeed, failing the test with an assertion (not a thrown error) if it is refused. */
+async function ok<T>(promise: Promise<T>): Promise<T> {
+  const result = await promise.then((value) => ({ value }), (e) => ({ refused: String(e.data ?? e.message) }));
+  expect(result).not.toHaveProperty("refused");
+  return (result as { value: T }).value;
+}
 /** Mark the domain verified the way the internal step does after a successful egress check. */
 async function verify(w: World, companyId: Id<"companies">, name = "sam") {
   const target = await as(w, name).mutation(internal.authz.companies.beginDomainCheck, { companyId, now: 0 });
@@ -410,7 +416,7 @@ describe("domain claims: uniqueness among verified companies only (review fix 1)
     const squatterToken = (await company(w, squatter)).verifyToken!;
     await as(w, "pat").mutation(internal.authz.companies.beginDomainCheck, { companyId: squatter, now: 1_000 });
     const unrelated = await w.t.run((ctx) => ctx.db.insert("companies", { name: "Elsewhere", nameKey: "elsewhere", website: "", domain: "elsewhere.example", domainVerified: false, status: "unreviewed", revealQuota: 5, verifyToken: "tbv_x" }));
-    const owner = await create(w, "sam");
+    const owner = await ok(create(w, "sam"));
     await verify(w, owner);
     expect(await company(w, owner)).toMatchObject({ domain: "northwind.example", domainVerified: true });
     const released = await company(w, squatter);
@@ -462,7 +468,7 @@ describe("renaming after approval (review fix 4)", () => {
     const id = await create(w);
     await as(w, "sam").mutation(api.employer.company.updateProfile, { companyId: id, ...PROFILE, city: "Dallas" });
     const longName = "🦊".repeat(80);
-    await as(w, "sam").mutation(api.employer.company.updateProfile, { companyId: id, ...PROFILE, name: longName });
+    await ok(as(w, "sam").mutation(api.employer.company.updateProfile, { companyId: id, ...PROFILE, name: longName }));
     const audit = (await w.t.run((ctx) => ctx.db.query("auditLog").collect())).map((a) => [a.action, a.reason ?? null]);
     expect(audit).toEqual([
       ["company.create", null],
@@ -476,7 +482,7 @@ describe("renaming after approval (review fix 4)", () => {
   it("writes a control character in a name to the audit log as a space, so the rename is not refused", async () => {
     const w = await buildCompanyWorld();
     const id = await create(w);
-    await as(w, "sam").mutation(api.employer.company.updateProfile, { companyId: id, ...PROFILE, name: "North\twind" });
+    await ok(as(w, "sam").mutation(api.employer.company.updateProfile, { companyId: id, ...PROFILE, name: "North\twind" }));
     const audit = (await w.t.run((ctx) => ctx.db.query("auditLog").collect())).filter((a) => a.action === "company.rename.to");
     expect(audit.map((a) => a.reason)).toEqual(["North wind"]);
   });
@@ -552,7 +558,7 @@ describe("invitation expiry, inviter and jobs at accept time (review fix 3)", ()
     const admin = await as(w, "sam").query(api.employer.company.home, {});
     if (admin.state !== "admin") throw new Error("expected admin");
     expect(admin.team.invitations).toEqual([]);
-    const again = await invite(w, id, { email: "lee@northwind.example", role: "recruiter" });
+    const again = await ok(invite(w, id, { email: "lee@northwind.example", role: "recruiter" }));
     expect((await w.t.run((ctx) => ctx.db.get(invitationId)))!.status).toBe("expired");
     await as(w, "lee").mutation(api.employer.company.acceptInvitation, { invitationId: again.invitationId });
     expect(await memberships(w)).toBe(2);
