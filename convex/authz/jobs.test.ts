@@ -8,7 +8,7 @@ import { modules } from "../test.setup";
 import * as jobs from "./jobs";
 import { readFileSync } from "node:fs";
 import { REAL_ISSUER_ENV } from "../identity/authProviders";
-import { checkJobs, ERROR_CODE, JOBS, LEASE_MS, MAX_REASON, MAX_STEPS, registerTestJob, registry, type ActiveJob, type Job } from "./jobs";
+import { checkJobs, clip, ERROR_CODE, JOBS, LEASE_MS, MAX_REASON, MAX_STEPS, registerTestJob, registry, type ActiveJob, type Job } from "./jobs";
 import { jobSmokeEnabled, SMOKE_JOB, SMOKE_JOB_NAME, SMOKE_STEPS } from "./jobsSmoke";
 import { takeTokens } from "./rateLimit";
 
@@ -96,6 +96,12 @@ describe("(JOB1) the job table", () => {
     expect(Object.keys(registry({}))).toContain("test.inside");
     done();
     expect(Object.keys(registry({})).sort()).toEqual(["archive.purge", "rate-limit.sweep"]);
+  });
+
+  it("an audit reason is clipped to the audit field limit, and kept whole when it fits", () => {
+    expect(clip("x".repeat(MAX_REASON))).toBe("x".repeat(MAX_REASON));
+    expect(clip("x".repeat(MAX_REASON + 40))).toBe("x".repeat(MAX_REASON));
+    expect(clip("short")).toBe("short");
   });
 
   it("the runner's numbers are as documented", () => {
@@ -419,6 +425,22 @@ describe("(JOB1) the runner", () => {
       expect(entry[0]!.reason!.length).toBeLessThanOrEqual(MAX_REASON);
     } finally {
       long();
+    }
+    // The longest failure reason the runner can write (largest counts, a 32-character code) fits whole, unclipped.
+    const big = withJob("test.big", {
+      status: "active", description: "TEST", everyMs: HOUR, maxSteps: 2,
+      step: async (_ctx, { steps }) => {
+        if (steps > 0) throw new ConvexError("a" + "b".repeat(31));
+        return { changed: Number.MAX_VALUE, more: true };
+      },
+    });
+    try {
+      expect(await outcome(tick(t, "test.big"))).toBe("a" + "b".repeat(31));
+      const [entry] = (await audit(t)).filter((e) => e.targetId === "test.big");
+      expect(entry!.reason).toBe(`slot ${new Date(Math.floor(Date.now() / HOUR) * HOUR).toISOString()}; attempt 1; steps 1; changed ${Number.MAX_VALUE}; error a${"b".repeat(31)}`);
+      expect(entry!.reason!.length).toBeLessThanOrEqual(MAX_REASON);
+    } finally {
+      big();
     }
     // A ConvexError's own code is kept.
     const done = withJob("test.coded", { status: "active", description: "TEST", everyMs: HOUR, maxSteps: 1, step: async () => { throw new ConvexError("target_missing"); } });

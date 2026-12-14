@@ -165,9 +165,13 @@ function summary(run: Doc<"scheduledRuns">): string {
   return `slot ${run.key}; attempt ${run.attempts}; steps ${run.steps}; changed ${run.changed}`;
 }
 
-/** An audit reason never over appendAudit's limit, so recording a run can never fail on its own length. */
+/**
+ * An audit reason never over appendAudit's limit, so recording a run can never fail on its own length. With error
+ * codes capped at 32 characters no reason reaches it today (a test pins the longest); this keeps that true if the
+ * summary grows.
+ */
 export const MAX_REASON = 128;
-function clip(reason: string): string {
+export function clip(reason: string): string {
   return reason.length <= MAX_REASON ? reason : reason.slice(0, MAX_REASON);
 }
 

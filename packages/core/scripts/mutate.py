@@ -701,10 +701,11 @@ MC = [
     ('convex/authz/jobs.ts', 'return { changed: deleted, more };', 'return { changed: deleted, more: false };'),
     ('convex/authz/jobs.ts', '    blockedOn: "S6",\n', '    blockedOn: "S6-done",\n'),
     # (JOB1 review) error-code cap, reason clip, carry-over on reclaim, frozen table, test hook, smoke gate.
+    # Not listed, equivalent: dropping clip() in fail (no failure reason reaches 128; a test pins the longest), and the
+    # registry's spread order (registerTestJob refuses a real job's name, and the smoke name is not in JOBS).
     ('convex/authz/jobs.ts', 'export const ERROR_CODE = /^[a-z][a-z0-9_]{0,31}$/;', 'export const ERROR_CODE = /^[a-z][a-z0-9_]{0,63}$/;'),
     ('convex/authz/jobs.ts', 'return reason.length <= MAX_REASON ? reason : reason.slice(0, MAX_REASON);', 'return reason;'),
     ('convex/authz/jobs.ts', 'return reason.length <= MAX_REASON ? reason : reason.slice(0, MAX_REASON);', 'return reason.length <= MAX_REASON ? reason : reason.slice(0, MAX_REASON + 1);'),
-    ('convex/authz/jobs.ts', 'reason: clip(`${summary(run)}; error ${code}`)', 'reason: `${summary(run)}; error ${code}`'),
     ('convex/authz/jobs.ts', 'export const MAX_REASON = 128;', 'export const MAX_REASON = 129;'),
     ('convex/authz/jobs.ts', 'export const LEASE_MS = 30 * 60_000;', 'export const LEASE_MS = 31 * 60_000;'),
     ('convex/authz/jobs.ts', 'export const MAX_STEPS = 100;', 'export const MAX_STEPS = 101;'),
@@ -717,7 +718,6 @@ MC = [
     ('convex/authz/jobs.ts', '  if (Object.prototype.hasOwnProperty.call(JOBS, name)) throw new ConvexError("job_test_hook_refused");\n', ''),
     ('convex/authz/jobs.ts', '    delete testJobs[name];\n', ''),
     ('convex/authz/jobs.ts', '...(jobSmokeEnabled(env) ? { [SMOKE_JOB_NAME]: SMOKE_JOB } : {}), ...JOBS }', '...{ [SMOKE_JOB_NAME]: SMOKE_JOB }, ...JOBS }'),
-    ('convex/authz/jobs.ts', 'return { ...testJobs, ...(jobSmokeEnabled(env)', 'return { ...JOBS, ...testJobs, ...(jobSmokeEnabled(env)'),
     ('convex/authz/jobsSmoke.ts', 'return env.TRUTHBOARD_JOB_SMOKE === "1" && isLoopbackUrl(env.CONVEX_CLOUD_URL) && !realIssuerConfigured(env);', 'return isLoopbackUrl(env.CONVEX_CLOUD_URL) && !realIssuerConfigured(env);'),
     ('convex/authz/jobsSmoke.ts', 'return env.TRUTHBOARD_JOB_SMOKE === "1" && isLoopbackUrl(env.CONVEX_CLOUD_URL) && !realIssuerConfigured(env);', 'return env.TRUTHBOARD_JOB_SMOKE === "1" && !realIssuerConfigured(env);'),
     ('convex/authz/jobsSmoke.ts', 'return env.TRUTHBOARD_JOB_SMOKE === "1" && isLoopbackUrl(env.CONVEX_CLOUD_URL) && !realIssuerConfigured(env);', 'return env.TRUTHBOARD_JOB_SMOKE === "1" && isLoopbackUrl(env.CONVEX_CLOUD_URL);'),
