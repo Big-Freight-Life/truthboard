@@ -30,6 +30,8 @@ const PROTECTED = new Set([
   // Z2 (rev 9): every table the rev 9 slices add for protected data. They land with their slices; registering them
   // now means each slice reads and writes them only through convex/authz and the operations Z2 adds.
   ...Z2_TABLES,
+  // C4: the candidate's identity fields, consent history and name blocks.
+  'candidateProfiles', 'consentHistory', 'nameBlocks',
 ]);
 const LOGS = new Set(['auditLog', 'accessLog']);
 // (Z2) Rev 9 operator operations: named only in the contract, authorize and the guards, or as the `op` of an
@@ -41,7 +43,7 @@ const OPERATOR_OP_HOMES = new Set(['convex/authz/contract.ts', 'convex/authz/ind
 export const OPERATOR_PAYLOAD_NAMES = Object.freeze(['OperatorPayload', 'OperatorResult', 'pickOperatorFields']);
 const OPERATOR_PAYLOAD_HOMES = new Set(['convex/authz/contract.ts', 'convex/authz/guards.ts']);
 // Tables owned by the candidate domain (convex/candidate): reachable only from there and from convex/authz.
-const CANDIDATE_OWNED = new Set(['sources', 'excerpts', 'receipts']);
+const CANDIDATE_OWNED = new Set(['sources', 'excerpts', 'receipts', 'uploadTickets']);
 // Tables owned by the identity adapter (convex/identity, ID1): reachable only from there and from convex/authz.
 const IDENTITY_OWNED = new Set(['identities', 'webhookEvents']);
 const CANDIDATE_VALIDATOR_TABLES = new Set([...CANDIDATE_OWNED, 'users', '_storage']);

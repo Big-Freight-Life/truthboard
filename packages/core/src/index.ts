@@ -9,3 +9,5 @@ export * from "./eligibility";
 export * from "./evidence-set";
 export * from "./evidence-summary";
 export * from "./sha256";
+export * from "./consent";
+export * from "./account";

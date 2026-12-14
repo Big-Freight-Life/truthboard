@@ -179,6 +179,8 @@ export const DENY_REASONS = [
   "not_named_approver",
   // Z2
   "invalid_request",
+  // C4: the candidate's consent is not the current version with every point on, or publication rights are not attested.
+  "consent_not_in_force",
 ] as const;
 export type DenyReason = (typeof DENY_REASONS)[number];
 

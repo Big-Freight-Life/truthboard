@@ -1,3 +1,4 @@
+import { CONSENT_VERSION } from "@truthboard/core";
 import { convexTest } from "convex-test";
 import type { Id } from "../_generated/dataModel";
 import type { MutationCtx } from "../_generated/server";
@@ -17,7 +18,10 @@ export async function insertUser(ctx: MutationCtx, name: string, role: "candidat
   return userId;
 }
 
-/** A small world: one approved, verified company with a published job; a recruiter member; a visible, eligible candidate. */
+/** The current consent with every point on: what an onboarded candidate has accepted (C4). */
+export const CONSENT_IN_FORCE = { version: CONSENT_VERSION, acceptedAt: 1, points: { age: true, score: true, reveal: true, human: true } };
+
+/** A small world: one approved, verified company with a published job; a recruiter member; a visible, onboarded (consent in force, rights attested), eligible candidate. */
 export async function buildWorld() {
   const t = convexTest(schema, modules);
   const ids = await t.run(async (ctx) => {
@@ -36,7 +40,7 @@ export async function buildWorld() {
     const job = await ctx.db.insert("jobs", { companyId: company, status: "published" });
     const otherJob = await ctx.db.insert("jobs", { companyId: otherCompany, status: "published" });
     for (const c of [candidate, otherCandidate]) {
-      await ctx.db.insert("candidateSettings", { userId: c, visible: true, deleted: false });
+      await ctx.db.insert("candidateSettings", { userId: c, visible: true, deleted: false, consent: CONSENT_IN_FORCE, rightsAttestedAt: 1 });
       await ctx.db.insert("eligibilityDecisions", { candidateId: c, jobId: job, outcome: "allow", version: "test-1" });
     }
     return { recruiter, viewer, outsider, candidate, otherCandidate, operator, company, otherCompany, job, otherJob };

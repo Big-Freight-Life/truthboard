@@ -1,4 +1,4 @@
-import { claimHash } from "@truthboard/core";
+import { CONSENT_POINTS, CONSENT_VERSION, claimHash } from "@truthboard/core";
 import { v } from "convex/values";
 import type { Id } from "../_generated/dataModel";
 import type { MutationCtx } from "../_generated/server";
@@ -6,6 +6,7 @@ import { internalMutation } from "../_generated/server";
 import { inputsHashFor, viewHashFor } from "../candidate/hashes";
 import { assertStandInAllowed, realIssuerConfigured, STAND_IN_ISSUER } from "../identity/authProviders";
 import { findLink } from "../identity/resolveSession";
+import { appendAccess } from "./logs";
 
 /**
  * Test fixtures for the end-to-end suite only: an internal mutation (no browser can call it; only the Convex CLI with
@@ -43,8 +44,41 @@ async function seededUser(ctx: MutationCtx, subject: string): Promise<Id<"users"
   return userId;
 }
 
+/**
+ * C4 account state, reset on every seed: blocks, requests, notification choices and consent history removed. An
+ * onboarded candidate gets a profile, the current consent with every point on and rights attested; a new one (the
+ * `new` scenario) has none of them, so the app sends them to onboarding.
+ */
+async function resetAccount(ctx: MutationCtx, userId: Id<"users">, onboarded: boolean) {
+  for (const table of ["blocks", "consentHistory", "notificationPrefs", "candidateRequests"] as const) {
+    for (const row of await ctx.db.query(table).withIndex("by_candidate", (q) => q.eq("candidateId", userId)).collect()) await ctx.db.delete(row._id);
+  }
+  for (const row of await ctx.db.query("nameBlocks").withIndex("by_candidate_key", (q) => q.eq("candidateId", userId)).collect()) await ctx.db.delete(row._id);
+  for (const row of await ctx.db.query("candidateProfiles").withIndex("by_user", (q) => q.eq("userId", userId)).collect()) await ctx.db.delete(row._id);
+  const settings = await ctx.db.query("candidateSettings").withIndex("by_user", (q) => q.eq("userId", userId)).first();
+  const now = Date.now();
+  const account = onboarded
+    ? { consent: { version: CONSENT_VERSION, acceptedAt: now, points: Object.fromEntries(CONSENT_POINTS.map((p) => [p, true])) as Record<(typeof CONSENT_POINTS)[number], boolean> }, rightsAttestedAt: now }
+    : { consent: undefined, rightsAttestedAt: undefined };
+  if (settings) await ctx.db.patch(settings._id, { visible: true, deleted: false, ...account });
+  else await ctx.db.insert("candidateSettings", { userId, visible: true, deleted: false, ...account });
+  if (onboarded) {
+    await ctx.db.insert("candidateProfiles", { userId, name: "Sam Rivera", linkedinUrl: "https://www.linkedin.com/in/sam-rivera", bio: "Builds evaluation tooling.", updatedAt: now });
+  }
+}
+
+const SEED_COMPANY = "Northwind Analytics";
+
+/** An access-log entry from a seeded company, so the activity page has a company to show and block. */
+async function seedAccess(ctx: MutationCtx, candidateId: Id<"users">) {
+  const existing = (await ctx.db.query("companies").collect()).find((c) => c.name === SEED_COMPANY);
+  const companyId = existing?._id ?? (await ctx.db.insert("companies", { name: SEED_COMPANY, website: "https://northwind.example", domainVerified: true, status: "approved", revealQuota: 5 }));
+  const actorId = await ctx.db.insert("users", { role: "recruiter", createdAt: Date.now() });
+  await appendAccess(ctx, { candidateId, actorId, companyId, kind: "evidence-read" });
+}
+
 export const seedCandidate = internalMutation({
-  args: { subject: v.string(), scenario: v.union(v.literal("default"), v.literal("full"), v.literal("empty")) },
+  args: { subject: v.string(), scenario: v.union(v.literal("default"), v.literal("full"), v.literal("empty"), v.literal("new"), v.literal("activity")) },
   handler: async (ctx, { subject, scenario }) => {
     if (process.env.TRUTHBOARD_E2E_SEED !== "1") throw new Error("e2e seeding is not enabled on this deployment");
     // Fail closed: only a local deployment (loopback cloud URL) with no real issuer, where the stand-in is allowed.
@@ -52,14 +86,13 @@ export const seedCandidate = internalMutation({
     assertStandInAllowed(process.env);
     if (!isLoopbackUrl(process.env.CONVEX_CLOUD_URL)) throw new Error("refusing to seed a non-local deployment");
     const userId = await seededUser(ctx, subject);
-    if (!(await ctx.db.query("candidateSettings").withIndex("by_user", (q) => q.eq("userId", userId)).first())) {
-      await ctx.db.insert("candidateSettings", { userId, visible: true, deleted: false });
-    }
+    await resetAccount(ctx, userId, scenario !== "new");
     // Start clean every time so each test begins from a known state.
     for (const table of ["receipts", "excerpts", "sources"] as const) {
       for (const row of await ctx.db.query(table).withIndex("by_candidate", (q) => q.eq("candidateId", userId)).collect()) await ctx.db.delete(row._id);
     }
-    if (scenario === "empty") return { userId, receipts: 0 };
+    if (scenario === "activity") await seedAccess(ctx, userId);
+    if (scenario === "empty" || scenario === "new" || scenario === "activity") return { userId, receipts: 0 };
     const now = Date.now();
     const sourceId = await ctx.db.insert("sources", { candidateId: userId, kind: "link", status: "ingested", url: "https://example.test/portfolio", snapshotHash: "seed-snapshot", createdAt: now });
     const excerptIds: Id<"excerpts">[] = [];

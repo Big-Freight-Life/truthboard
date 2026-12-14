@@ -104,3 +104,11 @@ export async function verifyChain(ctx: QueryCtx | MutationCtx, table: "auditLog"
   }
   return { ok: true, length: rows.length };
 }
+
+/**
+ * (C4) One candidate's own access-log entries, newest first. Read-only; its only caller is the candidate's self-access
+ * reader (`candidateAccount.ts`), which passes the id from its `candidate.self` capability and drops `actorId`.
+ */
+export async function accessEntriesFor(ctx: QueryCtx | MutationCtx, candidateId: Id<"users">) {
+  return ctx.db.query("accessLog").withIndex("by_candidate", (q) => q.eq("candidateId", candidateId)).order("desc").collect();
+}

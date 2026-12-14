@@ -3,7 +3,15 @@ import { requireCandidate } from "./candidate";
 import { buildWorld, who } from "./world.test-helper";
 
 type World = Awaited<ReturnType<typeof buildWorld>>;
-const run = (w: World, name: string | null) => (name ? w.t.withIdentity(who(name)) : w.t).run((ctx) => requireCandidate(ctx));
+const run = (w: World, name: string | null) =>
+  (name ? w.t.withIdentity(who(name)) : w.t).run(async (ctx) => {
+    const { candidateId, capability } = await requireCandidate(ctx);
+    // The capability is the candidate's own `candidate.self`, scoped to the same id.
+    expect(capability.op).toBe("candidate.self");
+    expect(capability.actor.userId).toBe(candidateId);
+    expect(capability.candidateId).toBe(candidateId);
+    return { candidateId };
+  });
 const outcome = (promise: Promise<unknown>) => promise.then(() => "ok", (e) => String(e.data ?? e.message));
 
 describe("requireCandidate", () => {

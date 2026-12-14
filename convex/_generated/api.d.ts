@@ -9,6 +9,7 @@
  */
 
 import type * as authz_candidate from "../authz/candidate.js";
+import type * as authz_candidateAccount from "../authz/candidateAccount.js";
 import type * as authz_contract from "../authz/contract.js";
 import type * as authz_e2eSeed from "../authz/e2eSeed.js";
 import type * as authz_guards from "../authz/guards.js";
@@ -18,21 +19,27 @@ import type * as authz_logs from "../authz/logs.js";
 import type * as authz_operatorCompanies from "../authz/operatorCompanies.js";
 import type * as authz_operators from "../authz/operators.js";
 import type * as authz_rights from "../authz/rights.js";
+import type * as candidate_account from "../candidate/account.js";
+import type * as candidate_activity from "../candidate/activity.js";
+import type * as candidate_blocks from "../candidate/blocks.js";
 import type * as candidate_documentLimits from "../candidate/documentLimits.js";
 import type * as candidate_documentLogic from "../candidate/documentLogic.js";
 import type * as candidate_documents from "../candidate/documents.js";
 import type * as candidate_excerpts from "../candidate/excerpts.js";
+import type * as candidate_exportData from "../candidate/exportData.js";
 import type * as candidate_hashes from "../candidate/hashes.js";
 import type * as candidate_hiddenTerms from "../candidate/hiddenTerms.js";
 import type * as candidate_ingest from "../candidate/ingest.js";
 import type * as candidate_ingestLogic from "../candidate/ingestLogic.js";
 import type * as candidate_judgmentText from "../candidate/judgmentText.js";
 import type * as candidate_modelClients from "../candidate/modelClients.js";
+import type * as candidate_notifications from "../candidate/notifications.js";
 import type * as candidate_propose from "../candidate/propose.js";
 import type * as candidate_proposeData from "../candidate/proposeData.js";
 import type * as candidate_proposeLogic from "../candidate/proposeLogic.js";
 import type * as candidate_receiptLimits from "../candidate/receiptLimits.js";
 import type * as candidate_receipts from "../candidate/receipts.js";
+import type * as candidate_requests from "../candidate/requests.js";
 import type * as candidate_sourceLimits from "../candidate/sourceLimits.js";
 import type * as candidate_sources from "../candidate/sources.js";
 import type * as candidate_validation from "../candidate/validation.js";
@@ -52,6 +59,7 @@ import type {
 
 declare const fullApi: ApiFromModules<{
   "authz/candidate": typeof authz_candidate;
+  "authz/candidateAccount": typeof authz_candidateAccount;
   "authz/contract": typeof authz_contract;
   "authz/e2eSeed": typeof authz_e2eSeed;
   "authz/guards": typeof authz_guards;
@@ -61,21 +69,27 @@ declare const fullApi: ApiFromModules<{
   "authz/operatorCompanies": typeof authz_operatorCompanies;
   "authz/operators": typeof authz_operators;
   "authz/rights": typeof authz_rights;
+  "candidate/account": typeof candidate_account;
+  "candidate/activity": typeof candidate_activity;
+  "candidate/blocks": typeof candidate_blocks;
   "candidate/documentLimits": typeof candidate_documentLimits;
   "candidate/documentLogic": typeof candidate_documentLogic;
   "candidate/documents": typeof candidate_documents;
   "candidate/excerpts": typeof candidate_excerpts;
+  "candidate/exportData": typeof candidate_exportData;
   "candidate/hashes": typeof candidate_hashes;
   "candidate/hiddenTerms": typeof candidate_hiddenTerms;
   "candidate/ingest": typeof candidate_ingest;
   "candidate/ingestLogic": typeof candidate_ingestLogic;
   "candidate/judgmentText": typeof candidate_judgmentText;
   "candidate/modelClients": typeof candidate_modelClients;
+  "candidate/notifications": typeof candidate_notifications;
   "candidate/propose": typeof candidate_propose;
   "candidate/proposeData": typeof candidate_proposeData;
   "candidate/proposeLogic": typeof candidate_proposeLogic;
   "candidate/receiptLimits": typeof candidate_receiptLimits;
   "candidate/receipts": typeof candidate_receipts;
+  "candidate/requests": typeof candidate_requests;
   "candidate/sourceLimits": typeof candidate_sourceLimits;
   "candidate/sources": typeof candidate_sources;
   "candidate/validation": typeof candidate_validation;
