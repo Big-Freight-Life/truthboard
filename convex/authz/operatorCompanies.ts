@@ -4,6 +4,7 @@ import { mutation, type MutationCtx } from "../_generated/server";
 import { FORBIDDEN, type AuthzRequest } from "./contract";
 import { authorize } from "./index";
 import { appendAudit } from "./logs";
+import { companyApprovalRoute, instanceMode } from "./instance";
 
 /**
  * Operator company review, quota, suspension and reinstatement. Every function authorizes, changes state and
@@ -78,6 +79,8 @@ export const review = mutation({
   handler: async (ctx, { companyId, outcome, reason }) => {
     const actor = await operatorOnly(ctx, { op: "operator.manageCompany", companyId });
     const why = requireReason(reason);
+    // A single-company instance has no operator review queue (spec 14.1): its company is approved on domain verification.
+    if (companyApprovalRoute(await instanceMode(ctx)) !== "operator_review") throw new ConvexError("single_company_instance");
     const company = (await ctx.db.get(companyId))!;
     if (company.status !== "unreviewed" && company.status !== "needs-info") throw new ConvexError("invalid_transition");
     await ctx.db.patch(companyId, { status: outcome });

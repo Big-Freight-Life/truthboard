@@ -1,7 +1,8 @@
 import type { Id } from "../_generated/dataModel";
 import type { QueryCtx } from "../_generated/server";
 import { resolveSession } from "../identity/resolveSession";
-import type { Actor, Authorize, Capability, DenyReason, Operation } from "./contract";
+import type { Doc } from "../_generated/dataModel";
+import type { Actor, Authorize, Capability, CompanyRole, DenyReason, Operation } from "./contract";
 
 /**
  * Deny by default. Every branch below must reach an explicit `allow`; anything unexpected falls through
@@ -14,7 +15,14 @@ const deny = (reason: DenyReason) => ({ allowed: false as const, reason });
 const allow = <Op extends Operation>(
   op: Op,
   actor: Actor,
-  scope: { companyId?: Id<"companies">; jobId?: Id<"jobs">; candidateId?: Id<"users"> } = {},
+  scope: {
+    companyId?: Id<"companies">;
+    jobId?: Id<"jobs">;
+    candidateId?: Id<"users">;
+    companyRole?: CompanyRole;
+    via?: "review" | "share";
+    roundId?: Id<"interviewRounds">;
+  } = {},
 ) => ({ allowed: true as const, capability: { op, actor, ...scope } as unknown as Capability<Op> });
 
 /**
@@ -44,6 +52,84 @@ export async function candidateGate(
   return null;
 }
 
+/** Admins and Recruiters review a job's candidates (spec 6b). Hiring managers only see what was shared with them. */
+const canReview = (role: CompanyRole) => role === "admin" || role === "recruiter";
+
+/**
+ * The actor's membership of a company: active, and holding a company role. `viewer` (the dropped Reviewer role) is
+ * refused here, so it reaches no employer operation. The company comes from the job or the named company, and the
+ * membership from the verified actor: never from the request.
+ */
+async function activeMembership(ctx: QueryCtx, companyId: Id<"companies">, userId: Id<"users">): Promise<{ role: CompanyRole } | { deny: DenyReason }> {
+  const membership = await ctx.db
+    .query("memberships")
+    .withIndex("by_company_user", (q) => q.eq("companyId", companyId).eq("userId", userId))
+    .unique();
+  if (!membership) return { deny: "not_a_member" };
+  if (membership.status !== "active") return { deny: "membership_removed" };
+  if (membership.role === "viewer") return { deny: "role_cannot_review" };
+  return { role: membership.role };
+}
+
+/** An approved, domain-verified company and a published (open) job: the first-row conditions of spec 6.6. */
+async function jobOpenForCandidates(ctx: QueryCtx, job: Doc<"jobs">): Promise<DenyReason | null> {
+  const company = await ctx.db.get(job.companyId);
+  if (!company || company.status !== "approved") return "company_not_approved";
+  if (!company.domainVerified) return "company_domain_unverified";
+  if (job.status !== "published") return "job_not_open";
+  return null;
+}
+
+/** Hiring managers are job-scoped (spec 6b): an active assignment to this job. */
+async function assignedToJob(ctx: QueryCtx, jobId: Id<"jobs">, userId: Id<"users">): Promise<boolean> {
+  const rows = await ctx.db.query("jobAccess").withIndex("by_job_user", (q) => q.eq("jobId", jobId).eq("userId", userId)).collect();
+  return rows.some((row) => row.status === "active");
+}
+
+/**
+ * An active share of this candidate with this hiring manager for this job, made by someone who is still an active
+ * Admin or Recruiter of the job's company. If the sharer leaves or changes role, the share no longer opens anything.
+ */
+async function activeShare(
+  ctx: QueryCtx,
+  scope: { companyId: Id<"companies">; jobId: Id<"jobs">; candidateId: Id<"users">; managerId: Id<"users"> },
+): Promise<boolean> {
+  const rows = await ctx.db
+    .query("shares")
+    .withIndex("by_manager_job_candidate", (q) => q.eq("hiringManagerId", scope.managerId).eq("jobId", scope.jobId).eq("candidateId", scope.candidateId))
+    .collect();
+  for (const row of rows) {
+    if (row.status !== "active" || row.companyId !== scope.companyId) continue;
+    const sharer = await activeMembership(ctx, scope.companyId, row.sharedById);
+    if (!("deny" in sharer) && canReview(sharer.role)) return true;
+  }
+  return false;
+}
+
+/** Any active reveal grant on this job for this candidate, whoever revealed (interview feedback, spec 6f). */
+async function activeGrantOnJob(ctx: QueryCtx, companyId: Id<"companies">, jobId: Id<"jobs">, candidateId: Id<"users">): Promise<boolean> {
+  const grants = await ctx.db
+    .query("revealGrants")
+    .withIndex("by_job_candidate", (q) => q.eq("jobId", jobId).eq("candidateId", candidateId).eq("status", "active"))
+    .collect();
+  return grants.some((grant) => grant.companyId === companyId);
+}
+
+/**
+ * Job requests may be decided by any active Admin, unless company settings name an approver who is still an active
+ * Admin of this company: then only by that person (spec 6b, 6h).
+ */
+async function namedApproverOtherThan(ctx: QueryCtx, companyId: Id<"companies">, userId: Id<"users">): Promise<boolean> {
+  const settings = await ctx.db.query("companySettings").withIndex("by_company", (q) => q.eq("companyId", companyId)).collect();
+  for (const row of settings) {
+    const named = row.jobRequestApproverId;
+    if (!named || named === userId) continue;
+    const membership = await activeMembership(ctx, companyId, named);
+    if (!("deny" in membership) && membership.role === "admin") return true;
+  }
+  return false;
+}
+
 export const authorize: Authorize = async (ctx, request) => {
   const session = await resolveSession(ctx);
   if (session.state === "anonymous") return deny("not_authenticated");
@@ -66,39 +152,121 @@ export const authorize: Authorize = async (ctx, request) => {
 
     case "employer.maskedCandidates":
     case "employer.maskedCandidate":
-    case "employer.identity": {
+    case "employer.identity":
+    case "employer.share":
+    case "employer.sharedCandidate":
+    case "employer.comment":
+    case "employer.interviewFeedback": {
       if (actor.role !== "recruiter") return deny("wrong_role");
       const job = await ctx.db.get(request.jobId);
       if (!job) return deny("job_not_found");
       const companyId = job.companyId;
 
-      const membership = await ctx.db
-        .query("memberships")
-        .withIndex("by_company_user", (q) => q.eq("companyId", companyId).eq("userId", actor.userId))
-        .unique();
-      if (!membership) return deny("not_a_member");
-      if (membership.status !== "active") return deny("membership_removed");
-      if (membership.role === "viewer") return deny("role_cannot_review");
+      const membership = await activeMembership(ctx, companyId, actor.userId);
+      if ("deny" in membership) return deny(membership.deny);
+      // Which way this person may see candidates: Admins and Recruiters review; hiring managers see shares only.
+      const via = canReview(membership.role) ? "review" : "share";
+      const reviewOnly = request.op === "employer.maskedCandidates" || request.op === "employer.maskedCandidate" || request.op === "employer.identity" || request.op === "employer.share";
+      if (reviewOnly && via !== "review") return deny("role_cannot_review");
+      if (request.op === "employer.sharedCandidate" && via !== "share") return deny("role_cannot_review");
 
-      const company = await ctx.db.get(companyId);
-      if (!company || company.status !== "approved") return deny("company_not_approved");
-      if (!company.domainVerified) return deny("company_domain_unverified");
-      if (job.status !== "published") return deny("job_not_open");
+      const closed = await jobOpenForCandidates(ctx, job);
+      if (closed) return deny(closed);
+      if (via === "share" && !(await assignedToJob(ctx, request.jobId, actor.userId))) return deny("not_assigned_to_job");
 
       if (request.op === "employer.maskedCandidates") return allow(request.op, actor, { companyId, jobId: request.jobId });
 
       const gate = await candidateGate(ctx, { companyId, jobId: request.jobId, candidateId: request.candidateId });
       if (gate) return deny(gate);
-      const scope = { companyId, jobId: request.jobId, candidateId: request.candidateId };
-      if (request.op === "employer.maskedCandidate") return allow(request.op, actor, scope);
+      const scope = { companyId, jobId: request.jobId, candidateId: request.candidateId, via } as const;
+      if (via === "share" && !(await activeShare(ctx, { companyId, jobId: request.jobId, candidateId: request.candidateId, managerId: actor.userId }))) {
+        return deny("no_active_share");
+      }
 
-      const grants = await ctx.db
-        .query("revealGrants")
-        .withIndex("by_scope", (q) =>
-          q.eq("recruiterId", actor.userId).eq("companyId", companyId).eq("jobId", request.jobId).eq("candidateId", request.candidateId),
-        )
-        .collect();
-      return grants.some((grant) => grant.status === "active") ? allow(request.op, actor, scope) : deny("no_active_grant");
+      switch (request.op) {
+        case "employer.maskedCandidate":
+        case "employer.sharedCandidate":
+        case "employer.comment":
+          return allow(request.op, actor, scope);
+
+        case "employer.identity": {
+          const grants = await ctx.db
+            .query("revealGrants")
+            .withIndex("by_scope", (q) =>
+              q.eq("recruiterId", actor.userId).eq("companyId", companyId).eq("jobId", request.jobId).eq("candidateId", request.candidateId),
+            )
+            .collect();
+          return grants.some((grant) => grant.status === "active") ? allow(request.op, actor, scope) : deny("no_active_grant");
+        }
+
+        case "employer.share": {
+          // The target must be an active hiring manager of this company, assigned to this job.
+          const target = await activeMembership(ctx, companyId, request.hiringManagerId);
+          if ("deny" in target || target.role !== "hiring_manager") return deny("share_target_invalid");
+          if (!(await assignedToJob(ctx, request.jobId, request.hiringManagerId))) return deny("share_target_invalid");
+          return allow(request.op, actor, scope);
+        }
+
+        case "employer.interviewFeedback": {
+          const round = await ctx.db.get(request.roundId);
+          if (!round || round.jobId !== request.jobId || round.companyId !== companyId) return deny("round_not_found");
+          if (!(await activeGrantOnJob(ctx, companyId, request.jobId, request.candidateId))) return deny("no_active_grant");
+          // Giving feedback needs the round assignment; so does reading it for a hiring manager. Admins and
+          // Recruiters on the job may read every round's feedback.
+          const mustBeAssigned = request.access === "give" || via === "share";
+          if (mustBeAssigned && !round.interviewerIds.includes(actor.userId)) return deny("not_assigned_to_round");
+          return allow(request.op, actor, { ...scope, roundId: request.roundId });
+        }
+      }
+      return deny("wrong_role");
+    }
+
+    case "employer.jobRequest":
+    case "employer.companySettings":
+    case "employer.jobs":
+    case "employer.resultsSummary": {
+      // Employer metadata: no candidate data, so company approval is not required (a company is set up before it is
+      // approved). Membership and role are still checked on every call.
+      if (actor.role !== "recruiter") return deny("wrong_role");
+      const companyId = request.companyId;
+      const membership = await activeMembership(ctx, companyId, actor.userId);
+      if ("deny" in membership) return deny(membership.deny);
+      const role = membership.role;
+      const scope = { companyId, companyRole: role };
+      switch (request.op) {
+        case "employer.companySettings":
+        case "employer.resultsSummary":
+          return role === "admin" ? allow(request.op, actor, scope) : deny("role_cannot_review");
+        case "employer.jobs":
+          return canReview(role) ? allow(request.op, actor, scope) : deny("role_cannot_review");
+        case "employer.jobRequest":
+          if (request.access === "write") return role === "hiring_manager" ? allow(request.op, actor, scope) : deny("role_cannot_review");
+          if (request.access === "read") return role === "hiring_manager" || role === "admin" ? allow(request.op, actor, scope) : deny("role_cannot_review");
+          if (request.access === "decide") {
+            if (role !== "admin") return deny("role_cannot_review");
+            if (await namedApproverOtherThan(ctx, companyId, actor.userId)) return deny("not_named_approver");
+            return allow(request.op, actor, scope);
+          }
+          return deny("role_cannot_review");
+      }
+      return deny("wrong_role");
+    }
+
+    case "employer.results":
+    case "employer.inviteTallies": {
+      // Counts only (spec 6c, 6i), for a published or closed job: a draft has nothing to count.
+      if (actor.role !== "recruiter") return deny("wrong_role");
+      const job = await ctx.db.get(request.jobId);
+      if (!job) return deny("job_not_found");
+      const companyId = job.companyId;
+      const membership = await activeMembership(ctx, companyId, actor.userId);
+      if ("deny" in membership) return deny(membership.deny);
+      const role = membership.role;
+      const ownReferral = request.op === "employer.inviteTallies" && request.view === "ownReferral";
+      if (!canReview(role) && !(ownReferral && role === "hiring_manager")) return deny("role_cannot_review");
+      if (job.status !== "published" && job.status !== "closed") return deny("job_not_open");
+      if (!canReview(role) && !(await assignedToJob(ctx, request.jobId, actor.userId))) return deny("not_assigned_to_job");
+      return allow(request.op, actor, { companyId, jobId: request.jobId, companyRole: role });
     }
 
     default:

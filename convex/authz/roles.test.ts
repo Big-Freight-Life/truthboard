@@ -134,6 +134,13 @@ describe("employer.share", () => {
     await setMembership(w, w.ids.manager, { status: "removed" });
     expect(await ask(w, "recruiter", shareWith(w, w.ids.manager))).toEqual(denied("share_target_invalid"));
   });
+  it("refuses an Admin, Recruiter or viewer as the target even when assigned to the job", async () => {
+    const w = await buildRolesWorld();
+    await w.t.run(async (ctx) => {
+      for (const userId of [w.ids.recruiter, w.ids.admin, w.ids.viewer]) await ctx.db.insert("jobAccess", { companyId: w.ids.company, jobId: w.ids.job, userId, status: "active" });
+    });
+    for (const target of [w.ids.recruiter, w.ids.admin, w.ids.viewer]) expect(await ask(w, "recruiter", shareWith(w, target))).toEqual(denied("share_target_invalid"));
+  });
   it("refuses hiring managers and viewers as sharers", async () => {
     const w = await buildRolesWorld();
     await share(w);
