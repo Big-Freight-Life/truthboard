@@ -1,15 +1,19 @@
 import { claimHash } from "@truthboard/core";
 import { v } from "convex/values";
 import type { Id } from "../_generated/dataModel";
+import type { MutationCtx } from "../_generated/server";
 import { internalMutation } from "../_generated/server";
 import { inputsHashFor, viewHashFor } from "../candidate/hashes";
+import { assertStandInAllowed, realIssuerConfigured, STAND_IN_ISSUER } from "../identity/authProviders";
+import { findLink } from "../identity/resolveSession";
 
 /**
  * Test fixtures for the end-to-end suite only: an internal mutation (no browser can call it; only the Convex CLI with
  * admin rights can), and it refuses to run unless the deployment explicitly opts in with TRUTHBOARD_E2E_SEED=1 and is
- * not beside a production issuer. It stands in for the receipt proposer (T1) so the candidate UI can be exercised.
+ * not beside a real identity provider's issuer. It stands in for the receipt proposer (T1) so the candidate UI can be
+ * exercised. The seeded candidate is a stand-in identity like any other: found or created through its `identities` link
+ * (provider "stand-in" and the subject), exactly as the session resolves it.
  */
-const STAND_IN_ISSUER = "https://stand-in.truthboard.invalid";
 
 const TEXTS = [
   "Built a retrieval pipeline that cut answer latency from 4s to 1.2s.",
@@ -26,17 +30,28 @@ export function isLoopbackUrl(value: string | undefined): boolean {
   } catch { return false; }
 }
 
+/** The stand-in user for this subject: the one its identity link names, or a new candidate with a new link. */
+async function seededUser(ctx: MutationCtx, subject: string): Promise<Id<"users">> {
+  const link = await findLink(ctx, "stand-in", subject);
+  if (link) {
+    if (!(await ctx.db.get(link.userId))) throw new Error("the seeded identity has no user; reset the local deployment");
+    return link.userId;
+  }
+  const now = Date.now();
+  const userId = await ctx.db.insert("users", { role: "candidate", createdAt: now });
+  await ctx.db.insert("identities", { provider: "stand-in", subject, tokenIdentifier: `${STAND_IN_ISSUER}|${subject}`, userId, createdAt: now });
+  return userId;
+}
+
 export const seedCandidate = internalMutation({
   args: { subject: v.string(), scenario: v.union(v.literal("default"), v.literal("full"), v.literal("empty")) },
   handler: async (ctx, { subject, scenario }) => {
-    const issuer = process.env.CLERK_JWT_ISSUER_DOMAIN;
     if (process.env.TRUTHBOARD_E2E_SEED !== "1") throw new Error("e2e seeding is not enabled on this deployment");
-    // Fail closed: only a local deployment (loopback cloud URL) whose issuer is absent or the stand-in one may be seeded.
-    if (issuer && issuer !== STAND_IN_ISSUER) throw new Error("refusing to seed beside a real issuer");
+    // Fail closed: only a local deployment (loopback cloud URL) with no real issuer, where the stand-in is allowed.
+    if (realIssuerConfigured(process.env)) throw new Error("refusing to seed beside a real issuer");
+    assertStandInAllowed(process.env);
     if (!isLoopbackUrl(process.env.CONVEX_CLOUD_URL)) throw new Error("refusing to seed a non-local deployment");
-    const tokenIdentifier = `${STAND_IN_ISSUER}|${subject}`;
-    let user = await ctx.db.query("users").withIndex("by_token", (q) => q.eq("tokenIdentifier", tokenIdentifier)).unique();
-    const userId = user?._id ?? (await ctx.db.insert("users", { tokenIdentifier, role: "candidate", createdAt: Date.now() }));
+    const userId = await seededUser(ctx, subject);
     if (!(await ctx.db.query("candidateSettings").withIndex("by_user", (q) => q.eq("userId", userId)).first())) {
       await ctx.db.insert("candidateSettings", { userId, visible: true, deleted: false });
     }

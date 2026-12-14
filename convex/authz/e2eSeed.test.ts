@@ -1,5 +1,16 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { convexTest } from "convex-test";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { api, internal } from "../_generated/api";
+import { REAL_ISSUER_ENV as ISSUER_ENV, STAND_IN_ISSUER } from "../identity/authProviders";
+import schema from "../schema";
+import { modules } from "../test.setup";
 import { isLoopbackUrl } from "./e2eSeed";
+
+const seed = (t: ReturnType<typeof convexTest>, subject = "e2e-candidate") =>
+  t.mutation(internal.authz.e2eSeed.seedCandidate, { subject, scenario: "default" });
+const outcome = (p: Promise<unknown>) => p.then(() => "ok", (e: unknown) => String((e as Error).message));
+const counts = (t: ReturnType<typeof convexTest>) =>
+  t.run(async (ctx) => ({ users: (await ctx.db.query("users").collect()).length, links: (await ctx.db.query("identities").collect()).length }));
 
 describe("e2e seed guard", () => {
   afterEach(() => vi.unstubAllEnvs());
@@ -8,6 +19,70 @@ describe("e2e seed guard", () => {
     expect(isLoopbackUrl("http://localhost:3210")).toBe(true);
     for (const bad of [undefined, "", "garbage", "https://happy-animal-123.convex.cloud", "http://127.0.0.1.evil.example"]) {
       expect(isLoopbackUrl(bad), String(bad)).toBe(false);
+    }
+  });
+});
+
+describe("e2e seed: the seeded candidate is a stand-in identity like any other", () => {
+  beforeEach(() => {
+    vi.stubEnv("TRUTHBOARD_E2E_SEED", "1");
+    vi.stubEnv("CONVEX_CLOUD_URL", "http://127.0.0.1:3210");
+  });
+  afterEach(() => vi.unstubAllEnvs());
+
+  it("creates the user with a stand-in identity link that the session resolves to a candidate", async () => {
+    const t = convexTest(schema, modules);
+    const { userId } = await seed(t);
+    const links = await t.run((ctx) => ctx.db.query("identities").collect());
+    expect(links).toEqual([expect.objectContaining({ provider: "stand-in", subject: "e2e-candidate", tokenIdentifier: `${STAND_IN_ISSUER}|e2e-candidate`, userId })]);
+    const as = t.withIdentity({ subject: "e2e-candidate", issuer: STAND_IN_ISSUER });
+    expect(await as.query(api.identity.session.current, {})).toEqual({ state: "ready", role: "candidate", sessionType: "candidate-web" });
+  });
+
+  it("reuses the same user and link when seeded again", async () => {
+    const t = convexTest(schema, modules);
+    const first = await seed(t);
+    const second = await seed(t);
+    expect(second.userId).toBe(first.userId);
+    expect(await counts(t)).toEqual({ users: 1, links: 1 });
+  });
+
+  it("reuses a candidate who signed in and chose a role, instead of making a second user", async () => {
+    const t = convexTest(schema, modules);
+    await t.withIdentity({ subject: "e2e-candidate", issuer: STAND_IN_ISSUER }).mutation(api.identity.session.chooseRole, { role: "candidate" });
+    await seed(t);
+    expect(await counts(t)).toEqual({ users: 1, links: 1 });
+  });
+
+  it("refuses, writing nothing, when a link points at a missing user", async () => {
+    const t = convexTest(schema, modules);
+    await seed(t);
+    await t.run(async (ctx) => {
+      const user = await ctx.db.query("users").first();
+      if (user) await ctx.db.delete(user._id);
+    });
+    expect(await outcome(seed(t))).toMatch(/seeded identity has no user/);
+    expect(await counts(t)).toEqual({ users: 0, links: 1 });
+  });
+
+  it("keeps every gate: opt-in flag, no real issuer, stand-in allowed, loopback deployment", async () => {
+    const cases: Array<[string, () => void, RegExp]> = [
+      ["no opt-in", () => vi.stubEnv("TRUTHBOARD_E2E_SEED", ""), /not enabled/],
+      // Any configured issuer other than the stand-in's counts as real (development instances included; see
+      // realIssuerConfigured in convex/identity/authProviders.test.ts). The variable name comes from the identity layer.
+      ["real issuer", () => vi.stubEnv(ISSUER_ENV, "https://auth.truthboard.example"), /real issuer/],
+      ["another real issuer", () => vi.stubEnv(ISSUER_ENV, "https://example-app-12.accounts.example"), /real issuer/],
+      ["stand-in disabled", () => vi.stubEnv("TRUTHBOARD_STAND_IN_JWKS", ""), /stand-in/],
+      ["cloud deployment", () => vi.stubEnv("CONVEX_CLOUD_URL", "https://happy-animal-123.convex.cloud"), /non-local/],
+    ];
+    for (const [name, arrange, expected] of cases) {
+      vi.unstubAllEnvs();
+      vi.stubEnv("TRUTHBOARD_E2E_SEED", "1");
+      vi.stubEnv("CONVEX_CLOUD_URL", "http://127.0.0.1:3210");
+      arrange();
+      const t = convexTest(schema, modules);
+      expect(await outcome(seed(t)), name).toMatch(expected);
+      expect(await counts(t), name).toEqual({ users: 0, links: 0 });
     }
   });
 });

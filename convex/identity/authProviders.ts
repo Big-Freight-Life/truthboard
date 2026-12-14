@@ -37,6 +37,18 @@ export function assertStandInAllowed(env: Env): void {
   }
 }
 
+/** The environment variable that names the real identity provider's issuer. */
+export const REAL_ISSUER_ENV = "CLERK_JWT_ISSUER_DOMAIN";
+
+/**
+ * Whether a real identity provider's issuer is configured (development or production), for code outside this folder that
+ * must refuse to run beside one, such as the e2e fixture seed. The stand-in's own issuer does not count.
+ */
+export function realIssuerConfigured(env: Env): boolean {
+  const clerkIssuer = env[REAL_ISSUER_ENV] || undefined;
+  return clerkIssuer !== undefined && !sameIssuer(clerkIssuer, STAND_IN_ISSUER);
+}
+
 function isStandInAllowed(env: Env): boolean {
   try {
     assertStandInAllowed(env);
