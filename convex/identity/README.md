@@ -42,5 +42,6 @@ separate reviewer agent and Ray's sign-off.
 
 - Where the real provider's webhook deliveries land (a Convex HTTP action, or the dormant Next.js route forwarding to
   `receive`) is decided in F1. No public route reaches `receive` today.
-- Session expiry and "Sign out other sessions" (AC1) will be added to the adapter by AC1.
+- Session expiry and "Sign out other sessions" belong to AC1 (build plan), which adds them to this adapter with stand-ins
+  and contract tests.
 - Persistence for organizations and invitations, and invitation acceptance, arrive with J1.
