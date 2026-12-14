@@ -95,6 +95,14 @@ Operators: there is deliberately no candidate-data operation for them, and rev 9
   - CI runs every registered migration twice against the seeded local deployment (`scripts/ci/migrations-twice.sh`): dry run, run, run again (must be skipped), then a fresh dry run (must find nothing left to change). The production registry is empty, so the script opts the local deployment into a TEST-ONLY smoke migration (`migrationSmoke.ts`: registered only with `TRUTHBOARD_MIGRATION_SMOKE=1`, a loopback deployment URL and no real issuer) and imports companies for it to change; it fails if no migration ran or nothing changed.
 - Schema freeze still waits on S6.
 
+## Rate limits (RL1)
+
+- `rateLimit.ts` is the one rate-limit module: a token bucket per use and subject over the protected `rateBuckets` table (key, tokens, updated at). A use has a capacity (the burst) and a refill interval (one token per interval, continuously); a bucket starts full, and a refused take changes nothing.
+- The stored key is a SHA-256 hash of the use and the subject (a user id, an email, a token id), so the table holds no email, token or id. The module reads and writes only `rateBuckets` (a test checks its source), so a limit can never depend on who the subject is: no role, no candidate attribute.
+- To limit something, add its use to `RATE_LIMITS` (`area.action`, with its numbers and a test) and call `enforceRateLimit(ctx, use, subject)` in the same mutation as the action. A refused request throws `ConvexError({ code: "rate_limited", message, retryAfterSeconds })` with a plain message ("Too many attempts. Try again in about 20 minutes."): show it, never drop the request silently.
+- The take runs in the caller's transaction, so concurrent takes never overspend. Tests check this in convex-test, and CI checks it on the real local backend (`scripts/ci/rate-limit-concurrency.sh`: 40 takes at once from a bucket of 10 grant exactly 10) through the TEST-ONLY `rateLimitSmoke.ts`, which refuses unless `TRUTHBOARD_RATE_LIMIT_SMOKE=1` on a loopback deployment with no real issuer.
+- `RATE_LIMITS` is empty until a caller exists: agent tokens (M1), the public forms (`#/privacy/request` email codes in DR1, support in SP1, reports and takedown in RP1) and proof-link opens (X2) each add theirs. Stand-in sign-in runs in the web app's test-only route, not in Convex. The reveal cap stays R2's transactional counter.
+
 ## Known limits (tracked)
 
 - `verifyChain` cannot see removal of the newest entries; it returns `length` so an externally stored checkpoint can (part of the 2B design).

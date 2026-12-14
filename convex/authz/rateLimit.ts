@@ -33,33 +33,70 @@ export const MAX_SUBJECT_LENGTH = 512;
 export const RATE_LIMITS = {} as const satisfies Record<string, RateLimit>;
 export type RateLimitUse = keyof typeof RATE_LIMITS;
 
+/** The shortest refill interval: one token a second. */
+export const MIN_REFILL_MS = 1000;
+
+function checkLimit(use: string, limit: RateLimit): void {
+  const ok = RATE_LIMIT_USE.test(use) &&
+    Number.isInteger(limit.capacity) && limit.capacity >= 1 && limit.capacity <= MAX_CAPACITY &&
+    Number.isInteger(limit.refillEveryMs) && limit.refillEveryMs >= MIN_REFILL_MS;
+  if (!ok) throw new ConvexError("rate_limit_invalid");
+}
+
 /** Refuses a malformed limit table: a bad use name, capacity or refill interval. */
-export function checkRateLimits(_limits: Record<string, RateLimit>): void {
-  throw new ConvexError("not_implemented");
+export function checkRateLimits(limits: Record<string, RateLimit>): void {
+  for (const [use, limit] of Object.entries(limits)) checkLimit(use, limit);
+}
+
+/** The bucket key: SHA-256 of the use and the subject, with a separator a use cannot contain. */
+async function bucketKey(use: string, subject: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`${use}\u0000${subject}`));
+  return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
 /** Takes `cost` tokens from the bucket of (use, subject) under `limit`, at time `now`. */
 export async function takeTokens(
-  _ctx: MutationCtx,
-  _args: { use: string; subject: string; limit: RateLimit; cost?: number; now?: number },
+  ctx: MutationCtx,
+  { use, subject, limit, cost = 1, now = Date.now() }: { use: string; subject: string; limit: RateLimit; cost?: number; now?: number },
 ): Promise<RateDecision> {
-  throw new ConvexError("not_implemented");
+  checkLimit(use, limit);
+  if (typeof subject !== "string" || subject.length === 0 || subject.length > MAX_SUBJECT_LENGTH) throw new ConvexError("rate_limit_invalid_subject");
+  if (!Number.isInteger(cost) || cost < 1 || cost > limit.capacity) throw new ConvexError("rate_limit_invalid_cost");
+  if (!Number.isFinite(now)) throw new ConvexError("rate_limit_invalid_time");
+  const key = await bucketKey(use, subject);
+  const bucket = await ctx.db.query("rateBuckets").withIndex("by_key", (q) => q.eq("key", key)).unique();
+  // A new bucket is full. A clock that goes backwards refills nothing.
+  const elapsed = bucket === null ? 0 : Math.max(0, now - bucket.updatedAt);
+  const available = bucket === null ? limit.capacity : Math.min(limit.capacity, bucket.tokens + elapsed / limit.refillEveryMs);
+  if (available < cost) return { ok: false, retryAfterMs: Math.ceil((cost - available) * limit.refillEveryMs) };
+  const tokens = available - cost;
+  const updatedAt = bucket === null ? now : Math.max(now, bucket.updatedAt);
+  if (bucket === null) await ctx.db.insert("rateBuckets", { key, tokens, updatedAt });
+  else await ctx.db.patch(bucket._id, { tokens, updatedAt });
+  return { ok: true, remaining: Math.floor(tokens) };
 }
 
 /** The plain refusal a caller shows: "Too many attempts. Try again in about N minutes." */
-export function rateLimitedError(_retryAfterMs: number): RateLimitedError {
-  throw new ConvexError("not_implemented");
+export function rateLimitedError(retryAfterMs: number): RateLimitedError {
+  const retryAfterSeconds = Math.max(1, Math.ceil(retryAfterMs / 1000));
+  const minutes = Math.ceil(retryAfterSeconds / 60);
+  const when = minutes <= 1 ? "in a minute" : minutes <= 90 ? `in about ${minutes} minutes` : `in about ${Math.ceil(retryAfterSeconds / 3600)} hours`;
+  return { code: "rate_limited", message: `Too many attempts. Try again ${when}.`, retryAfterSeconds };
 }
 
 /** Takes the tokens under `limit`, or throws `ConvexError(rateLimitedError(...))`. */
 export async function enforceLimit(
-  _ctx: MutationCtx,
-  _args: { use: string; subject: string; limit: RateLimit; cost?: number; now?: number },
+  ctx: MutationCtx,
+  args: { use: string; subject: string; limit: RateLimit; cost?: number; now?: number },
 ): Promise<void> {
-  throw new ConvexError("not_implemented");
+  const decision = await takeTokens(ctx, args);
+  if (!decision.ok) throw new ConvexError(rateLimitedError(decision.retryAfterMs));
 }
 
 /** Takes the tokens for a registered use, or throws `rate_limited` with a plain message. */
-export async function enforceRateLimit(_ctx: MutationCtx, _use: RateLimitUse, _subject: string, _cost = 1): Promise<void> {
-  throw new ConvexError("not_implemented");
+export async function enforceRateLimit(ctx: MutationCtx, use: RateLimitUse, subject: string, cost = 1): Promise<void> {
+  const limits: Record<string, RateLimit> = RATE_LIMITS;
+  const limit = limits[use];
+  if (limit === undefined) throw new ConvexError("rate_limit_unknown_use");
+  await enforceLimit(ctx, { use, subject, limit, cost });
 }
