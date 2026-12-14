@@ -32,3 +32,11 @@ test('production security policy remains nonce based and the shell stays local o
   expect(isLocalSkeletonAvailable('test', '1', 'localhost')).toBe(false);
   expect(isLocalSkeletonAvailable('production', '1', 'localhost')).toBe(false);
 });
+
+test('the policy allows only the app\'s own Convex origin beyond self', () => {
+  const csp = contentSecurityPolicy('n', false, 'https://happy-animal-123.convex.cloud/');
+  expect(csp).toContain("connect-src 'self' https://happy-animal-123.convex.cloud wss://happy-animal-123.convex.cloud;");
+  for (const bad of [undefined, '', 'not a url', 'javascript:alert(1)', 'ftp://x.example']) {
+    expect(contentSecurityPolicy('n', false, bad), String(bad)).toContain("connect-src 'self';");
+  }
+});

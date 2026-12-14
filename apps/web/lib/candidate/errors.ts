@@ -1,0 +1,23 @@
+const MESSAGES: Record<string, string> = {
+  forbidden: 'Sign in with a candidate account to manage your evidence.',
+  invalid_url: 'Enter a public HTTPS link.',
+  source_limit_reached: 'You have reached the source limit.',
+  source_rate_limited: 'You have added the maximum number of sources for now. Try again later.',
+  refresh_too_soon: 'This source was refreshed recently. Try again later.',
+  invalid_state: 'This action is not available for the current evidence state.',
+  not_found: 'This evidence is no longer available. Refresh the page.',
+  cap_reached: 'You have reached the current approval capacity.',
+  upload_ticket_limit: 'There are too many uploads in progress. Try again shortly.',
+  upload_ticket_missing: 'This upload has expired. Please select the file again.',
+  file_too_large: 'This file is too large to add.',
+  file_unavailable: 'The uploaded file could not be read.',
+  storage_id_already_registered: 'This file has already been added.',
+  request_failed: 'That action could not be completed. Try again.',
+};
+
+/** Maps opaque backend codes to candidate-facing copy without exposing server details. */
+export function candidateErrorMessage(value: unknown): string {
+  const message = value instanceof Error ? value.message : String(value ?? '');
+  for (const [code, copy] of Object.entries(MESSAGES)) if (message.includes(code)) return copy;
+  return MESSAGES.request_failed!;
+}

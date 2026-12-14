@@ -422,7 +422,7 @@ MC = [
     ("convex/authz/operators.ts", '.withIndex("by_token", (q) => q.eq("tokenIdentifier", tokenIdentifier)).unique();', '.withIndex("by_token", (q) => q.eq("tokenIdentifier", tokenIdentifier)).first();'),
     # candidate domain: guards on every public function, tenant scope, cap, revise clearing, server-side hashes
     ("convex/candidate/receipts.ts", 'handler: async (ctx) => {\n    const { candidateId } = await requireCandidate(ctx);\n    return ctx.db.query("receipts")', 'handler: async (ctx) => {\n    const { candidateId } = { candidateId: undefined as any };\n    return ctx.db.query("receipts")'),
-    ("convex/candidate/receipts.ts", 'const { candidateId } = await requireCandidate(ctx);\n    const rows = await ctx.db.query("receipts").withIndex("by_candidate", (q) => q.eq("candidateId", candidateId)).collect();\n    return checkCapacityCore', 'const { candidateId } = { candidateId: undefined as any };\n    const rows = await ctx.db.query("receipts").withIndex("by_candidate", (q) => q.eq("candidateId", candidateId)).collect();\n    return checkCapacityCore'),
+    ("convex/candidate/receipts.ts", 'const { candidateId } = await requireCandidate(ctx);\n    const rows = await ctx.db.query("receipts").withIndex("by_candidate", (q) => q.eq("candidateId", candidateId)).collect();\n    const approved = rows.filter', 'const { candidateId } = { candidateId: undefined as any };\n    const rows = await ctx.db.query("receipts").withIndex("by_candidate", (q) => q.eq("candidateId", candidateId)).collect();\n    const approved = rows.filter'),
     ("convex/candidate/receipts.ts", 'handler: async (ctx, { receiptId, viewHash }) => {\n    const { candidateId } = await requireCandidate(ctx);', 'handler: async (ctx, { receiptId, viewHash }) => {\n    const { candidateId } = { candidateId: undefined as any };'),
     ("convex/candidate/receipts.ts", 'const { candidateId } = await requireCandidate(ctx);\n    const row = await owned(ctx, candidateId, receiptId);\n    const next = coreCall(() => rejectCore(', 'const { candidateId } = { candidateId: undefined as any };\n    const row = await owned(ctx, candidateId, receiptId);\n    const next = coreCall(() => rejectCore('),
     ("convex/candidate/receipts.ts", 'const { candidateId } = await requireCandidate(ctx);\n    const row = await owned(ctx, candidateId, receiptId);\n    const next = coreCall(() => withdrawCore(', 'const { candidateId } = { candidateId: undefined as any };\n    const row = await owned(ctx, candidateId, receiptId);\n    const next = coreCall(() => withdrawCore('),
@@ -431,7 +431,7 @@ MC = [
     ("convex/candidate/excerpts.ts", 'const { candidateId } = await requireCandidate(ctx);', 'const { candidateId } = { candidateId: undefined as any };'),
     ("convex/candidate/receipts.ts", 'if (!row || row.candidateId !== candidateId) throw new ConvexError("not_found");', 'if (!row) throw new ConvexError("not_found");'),
     ("convex/candidate/receipts.ts", 'return ctx.db.query("receipts").withIndex("by_candidate", (q) => q.eq("candidateId", candidateId)).collect();\n  },\n});\n\nexport const checkApprovalCapacity', 'return ctx.db.query("receipts").collect();\n  },\n});\n\nexport const checkApprovalCapacity'),
-    ("convex/candidate/receipts.ts", 'const rows = await ctx.db.query("receipts").withIndex("by_candidate", (q) => q.eq("candidateId", candidateId)).collect();\n    return checkCapacityCore', 'const rows = await ctx.db.query("receipts").collect();\n    return checkCapacityCore'),
+    ("convex/candidate/receipts.ts", 'const rows = await ctx.db.query("receipts").withIndex("by_candidate", (q) => q.eq("candidateId", candidateId)).collect();\n    const approved = rows.filter', 'const rows = await ctx.db.query("receipts").collect();\n    const approved = rows.filter'),
     ("convex/candidate/receipts.ts", 'const rows = await ctx.db.query("receipts").withIndex("by_candidate", (q) => q.eq("candidateId", candidateId)).collect();\n    const capacity', 'const rows = await ctx.db.query("receipts").collect();\n    const capacity'),
     ("convex/candidate/excerpts.ts", '.withIndex("by_candidate", (q) => q.eq("candidateId", candidateId)).collect();', '.collect();'),
     ("convex/candidate/receipts.ts", 'e !== null && e.candidateId === candidateId && e.sourceId === row.sourceId', 'e !== null && e.sourceId === row.sourceId'),
@@ -439,7 +439,7 @@ MC = [
     ("convex/candidate/receipts.ts", 'if (excerpts.length !== excerptIds.length) throw new ConvexError("not_found");', ''),
     ("convex/candidate/receipts.ts", 'if (!capacity.ok) throw new ConvexError(capacity.reason);', ''),
     ("convex/candidate/receipts.ts", 'checkCapacityCore(rows.filter((r) => r.state === "approved").map((r) => r._id), row._id)', 'checkCapacityCore(rows.map((r) => r._id), row._id)'),
-    ("convex/candidate/receipts.ts", 'return checkCapacityCore(rows.filter((r) => r.state === "approved").map((r) => r._id), "capacity-check");', 'return checkCapacityCore(rows.map((r) => r._id), "capacity-check");'),
+    ("convex/candidate/receipts.ts", 'const approved = rows.filter((r) => r.state === "approved").map((r) => r._id);', 'const approved = rows.map((r) => r._id);'),
     ("convex/candidate/receipts.ts", 'state: next.state, validation: null, assessment: undefined, updatedAt: Date.now() });', 'state: next.state, assessment: undefined, updatedAt: Date.now() });'),
     ("convex/candidate/receipts.ts", 'validation: null, assessment: undefined, updatedAt: Date.now() });', 'validation: null, updatedAt: Date.now() });'),
     ("convex/candidate/receipts.ts", 'const viewHash = await viewHashFor(claim, excerpts);', 'const viewHash = "fixed";'),
@@ -502,6 +502,11 @@ MC = [
     ("convex/candidate/ingestLogic.ts", 'key.toLowerCase() === name', 'key === name'),
     ("convex/candidate/ingestLogic.ts", 'if (!text) return { status: "unreadable"', 'if (false) return { status: "unreadable"'),
     ("convex/candidate/ingestLogic.ts", 'if (text.length > MAX_STORED_CHARS)', 'if (false)'),
+    ("convex/candidate/receipts.ts", 'if (!row || row.candidateId !== candidateId) throw new ConvexError("not_found");\n    const found = await Promise.all(row.excerptIds', 'if (!row) throw new ConvexError("not_found");\n    const found = await Promise.all(row.excerptIds'),
+    ("convex/candidate/receipts.ts", 'e !== null && e.candidateId === candidateId);\n    const recomputed', 'e !== null);\n    const recomputed'),
+    ("convex/candidate/receipts.ts", 'current: recomputed === row.viewHash,', 'current: true,'),
+    ("convex/candidate/receipts.ts", 'approvedCount: approved.length, limit: MAX_APPROVED_RECEIPTS', 'approvedCount: rows.length, limit: MAX_APPROVED_RECEIPTS'),
+    ("convex/candidate/receipts.ts", 'approvedCount: approved.length, limit: MAX_APPROVED_RECEIPTS', 'approvedCount: approved.length, limit: 11'),
     ("convex/candidate/documents.ts", 'if (open.length >= MAX_OPEN_UPLOAD_TICKETS) throw new ConvexError("upload_ticket_limit");', 'if (false) throw new ConvexError("upload_ticket_limit");'),
     ("convex/candidate/documents.ts", 'if (!ticket) throw new ConvexError("upload_ticket_missing");', 'if (false) throw new ConvexError("upload_ticket_missing");'),
     ("convex/candidate/documentLogic.ts", 'if (size === undefined || size > maxBytes) {', 'if (size === undefined) {'),
@@ -685,6 +690,11 @@ def main():
         if "documents" in areas:
             survivors += sweep("documents parser", MD, lambda mod: CONVEX_ROOT / "packages/documents" / mod, ["npx", "vitest", "run", "test/parser.test.ts"], CONVEX_ROOT / "packages/documents")
         print("\nSURVIVORS:", survivors if survivors else "none")
+        return 1 if survivors else 0
+    if "--c3" in sys.argv:
+        selected = [entry for entry in MC if entry[0] == "convex/candidate/receipts.ts"]
+        survivors = sweep("convex C3 receipts", selected, lambda mod: CONVEX_ROOT / mod, CONVEX_CMD, CONVEX_ROOT)
+        print("\nC3 SURVIVORS:", survivors if survivors else "none")
         return 1 if survivors else 0
     if "--c2b" in sys.argv or "--c2a" in sys.argv:
         selected = [entry for entry in MC if entry[0] in {"convex/candidate/sources.ts", "convex/candidate/ingest.ts", "convex/candidate/ingestLogic.ts", "convex/candidate/sourceLimits.ts", "convex/candidate/documents.ts", "convex/candidate/documentLogic.ts", "convex/candidate/documentLimits.ts"}]

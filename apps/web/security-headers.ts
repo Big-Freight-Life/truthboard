@@ -10,7 +10,17 @@ export function isLocalSkeletonAvailable(
   return mode === 'development' && localOnly === '1' && isLoopbackHost(host);
 }
 
-export function contentSecurityPolicy(nonce: string, isDevelopment: boolean): string {
+/** The app's own Convex deployment (queries over WebSocket, file uploads over HTTPS): the only extra place the browser may connect. */
+export function convexConnectSources(convexUrl: string | undefined): string[] {
+  if (!convexUrl) return [];
+  try {
+    const url = new URL(convexUrl);
+    if (url.protocol !== 'https:' && url.protocol !== 'http:') return [];
+    return [url.origin, `${url.protocol === 'https:' ? 'wss:' : 'ws:'}//${url.host}`];
+  } catch { return []; }
+}
+
+export function contentSecurityPolicy(nonce: string, isDevelopment: boolean, convexUrl?: string): string {
   const scriptPolicy = `script-src 'self' 'nonce-${nonce}' 'strict-dynamic'${isDevelopment ? " 'unsafe-eval'" : ''}`;
   const stylePolicy = isDevelopment
     ? "style-src 'self' 'unsafe-inline'"
@@ -22,7 +32,7 @@ export function contentSecurityPolicy(nonce: string, isDevelopment: boolean): st
     stylePolicy,
     "img-src 'self' blob: data:",
     "font-src 'self'",
-    `connect-src 'self'${isDevelopment ? ' ws: wss:' : ''}`,
+    `connect-src 'self'${isDevelopment ? ' ws: wss:' : ''}${convexConnectSources(convexUrl).map((source) => ` ${source}`).join('')}`,
     "object-src 'none'",
     "base-uri 'self'",
     "form-action 'self'",

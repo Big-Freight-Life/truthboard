@@ -1,0 +1,53 @@
+// Tests for scripts/e2e-prepare.mjs: it must refuse to put the stand-in key or fixture seeding on any non-local deployment.
+// eslint-disable-next-line boundary/no-direct-egress -- runs the local script with a refused target; it exits before any Convex call
+import { spawnSync } from 'node:child_process';
+import assert from 'node:assert/strict';
+import path from 'node:path';
+import { describe, it } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { dotenvValue, localDeploymentOrRefusal } from '../e2e-prepare.mjs';
+
+const script = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../e2e-prepare.mjs');
+const none = { envLocal: undefined, env: undefined };
+
+describe('e2e-prepare target check', () => {
+  it('accepts only local and anonymous deployments', () => {
+    assert.deepEqual(localDeploymentOrRefusal({ CONVEX_DEPLOYMENT: 'anonymous:anonymous-agent' }, none), { ok: true, deployment: 'anonymous:anonymous-agent' });
+    assert.deepEqual(localDeploymentOrRefusal({}, { envLocal: '# Deployment used by `npx convex dev`\nCONVEX_DEPLOYMENT=local:local-team-truthboard # team: t\n' }), { ok: true, deployment: 'local:local-team-truthboard' });
+    for (const deployment of ['dev:happy-otter-123', 'prod:happy-otter-123', 'preview:branch', 'happy-otter-123', 'local:', 'anonymous:x y', 'local:a;b']) {
+      assert.equal(localDeploymentOrRefusal({ CONVEX_DEPLOYMENT: deployment }, none).ok, false, deployment);
+    }
+  });
+
+  it('refuses when no deployment is set', () => {
+    assert.equal(localDeploymentOrRefusal({}, none).ok, false);
+    assert.equal(localDeploymentOrRefusal({ CONVEX_DEPLOYMENT: '' }, { envLocal: 'CONVEX_URL=http://127.0.0.1:3210\n', env: '' }).ok, false);
+  });
+
+  it('follows the CLI order: the process environment wins over .env.local, which wins over .env', () => {
+    assert.equal(localDeploymentOrRefusal({ CONVEX_DEPLOYMENT: 'dev:cloud-1' }, { envLocal: 'CONVEX_DEPLOYMENT=anonymous:anonymous-agent\n' }).ok, false);
+    assert.equal(localDeploymentOrRefusal({}, { envLocal: 'CONVEX_DEPLOYMENT=prod:cloud-1\n', env: 'CONVEX_DEPLOYMENT=local:x\n' }).ok, false);
+    assert.equal(localDeploymentOrRefusal({}, { env: "CONVEX_DEPLOYMENT='dev:cloud-1'\n" }).ok, false);
+  });
+
+  it('refuses when a deploy key or self-hosted target could redirect the CLI, even beside a local deployment', () => {
+    for (const name of ['CONVEX_DEPLOY_KEY', 'CONVEX_SELF_HOSTED_URL', 'CONVEX_SELF_HOSTED_ADMIN_KEY']) {
+      assert.equal(localDeploymentOrRefusal({ CONVEX_DEPLOYMENT: 'anonymous:anonymous-agent', [name]: 'x' }, none).ok, false, name);
+      assert.equal(localDeploymentOrRefusal({ CONVEX_DEPLOYMENT: 'anonymous:anonymous-agent' }, { envLocal: `${name}=x\n` }).ok, false, `${name} in .env.local`);
+    }
+  });
+
+  it('reads dotenv values with export, quotes and trailing comments', () => {
+    assert.equal(dotenvValue('export CONVEX_DEPLOYMENT="local:a" # note\n', 'CONVEX_DEPLOYMENT'), 'local:a');
+    assert.equal(dotenvValue('OTHER_CONVEX_DEPLOYMENT=dev:x\n', 'CONVEX_DEPLOYMENT'), undefined);
+  });
+
+  it('the script exits non-zero before any Convex call when the target is a cloud deployment', () => {
+    for (const env of [{ CONVEX_DEPLOYMENT: 'dev:happy-otter-123' }, { CONVEX_DEPLOYMENT: 'anonymous:anonymous-agent', CONVEX_DEPLOY_KEY: 'x' }]) {
+      const run = spawnSync(process.execPath, [script], { env: { PATH: process.env.PATH, HOME: process.env.HOME, ...env }, encoding: 'utf8' });
+      assert.equal(run.status, 1);
+      assert.match(run.stderr, /e2e-prepare refused/);
+      assert.doesNotMatch(`${run.stdout}${run.stderr}`, /Successfully set|prepared for e2e/);
+    }
+  });
+});
