@@ -334,6 +334,11 @@ test('(Z2) the operator payload types and the picker are named only in the contr
     assert.ok(has(file, 'import type { OperatorResult } from "./contract"; export const f = async (): Promise<OperatorResult<{ a: 1 }>> => null;'), `${file} result`);
     assert.ok(has(file, 'import { pickOperatorFields } from "./guards"; export const f = (c, row) => pickOperatorFields(myTables, c, row, ["x"]);'), `${file} picker`);
     assert.ok(has(file, 'import * as contract from "./contract"; export type P = contract.OperatorPayload<{ a: 1 }>;'), `${file} namespace`);
+    // String-literal access and string-named import aliases.
+    assert.ok(has(file, 'import * as g from "./guards"; export const f = (c, row) => g["pickOperatorFields"](t, c, row, ["x"]);'), `${file} element access`);
+    assert.ok(has(file, "import * as g from './guards'; export const f = (c, row) => g[`pickOperatorFields`](t, c, row, ['x']);"), `${file} template access`);
+    assert.ok(has(file, 'import type { "OperatorPayload" as P } from "./contract"; export const f = (row) => row as P<typeof row>;'), `${file} string alias`);
+    assert.ok(has(file, 'import { "pickOperatorFields" as pick } from "./guards"; export const f = (c, row) => pick(t, c, row, ["x"]);'), `${file} string alias picker`);
     assert.equal(has(file, 'import { operatorFields, operatorRead } from "./guards"; export const f = (ctx) => operatorRead(ctx, { op: "operator.support" }, async (c) => operatorFields(c, row, ["status"]));'), false, `${file} normal reader`);
   }
   for (const file of ['convex/authz/contract.ts', 'convex/authz/guards.ts']) {

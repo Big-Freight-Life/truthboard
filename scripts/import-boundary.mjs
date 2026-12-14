@@ -147,7 +147,8 @@ export function findViolations(sources) {
           report('rev 9 operator operation named outside operatorRead');
         }
       }
-      if (ts.isIdentifier(node) && OPERATOR_PAYLOAD_NAMES.includes(node.text) && !OPERATOR_PAYLOAD_HOMES.has(normalized)) {
+      // Identifiers, and string literals too: `g["pickOperatorFields"]`, `import { "OperatorPayload" as X }`.
+      if ((ts.isIdentifier(node) || isLiteral(node)) && OPERATOR_PAYLOAD_NAMES.includes(node.text) && !OPERATOR_PAYLOAD_HOMES.has(normalized)) {
         report('operator payload type or picker named outside the contract and the guards');
       }
       // File storage: only the candidate domain and authz may touch it, and nobody may mint a URL for a stored file until

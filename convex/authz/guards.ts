@@ -145,13 +145,20 @@ export function operatorFields<T extends Record<string, unknown>, K extends keyo
   return payload;
 }
 
-/** A reader's result is `null`, or payloads `operatorFields` made, one or a list: anything else is refused. */
+/**
+ * A reader's result is `null`, or payloads `operatorFields` made, one or a list: anything else is refused. A list is
+ * copied once into a frozen snapshot, which is checked and returned, so a Proxy or getter cannot swap an item after the
+ * check.
+ */
 function checkOperatorResult<T>(result: OperatorResult<T>): OperatorResult<T> {
   if (result === null) return null;
-  const items: readonly unknown[] = Array.isArray(result) ? result : [result];
-  for (const item of items) {
-    if (typeof item !== "object" || item === null || !MADE_BY_OPERATOR_FIELDS.has(item)) return refuse("not_operator_payload");
+  const made = (item: unknown) => typeof item === "object" && item !== null && MADE_BY_OPERATOR_FIELDS.has(item);
+  if (Array.isArray(result)) {
+    const list: readonly unknown[] = Object.freeze([...(result as readonly unknown[])]);
+    for (const item of list) if (!made(item)) return refuse("not_operator_payload");
+    return list as OperatorResult<T>;
   }
+  if (!made(result)) return refuse("not_operator_payload");
   return result;
 }
 

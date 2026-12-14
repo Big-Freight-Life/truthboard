@@ -553,8 +553,11 @@ MC = [
     # (Z2) operator payloads are checked at runtime, not only by type
     ("convex/authz/guards.ts", '  MADE_BY_OPERATOR_FIELDS.add(payload);\n', ''),
     ("convex/authz/guards.ts", 'return checkOperatorResult(await read(decision.capability));', 'return read(decision.capability);'),
-    ("convex/authz/guards.ts", 'if (typeof item !== "object" || item === null || !MADE_BY_OPERATOR_FIELDS.has(item)) return refuse("not_operator_payload");', 'if (typeof item !== "object" || item === null) return refuse("not_operator_payload");'),
-    ("convex/authz/guards.ts", 'const items: readonly unknown[] = Array.isArray(result) ? result : [result];', 'const items: readonly unknown[] = Array.isArray(result) ? result.slice(0, 1) : [result];'),
+    ("convex/authz/guards.ts", 'typeof item === "object" && item !== null && MADE_BY_OPERATOR_FIELDS.has(item);', 'typeof item === "object" && item !== null;'),
+    ("convex/authz/guards.ts", 'for (const item of list) if (!made(item)) return refuse("not_operator_payload");', 'for (const item of list.slice(0, 1)) if (!made(item)) return refuse("not_operator_payload");'),
+    ("convex/authz/guards.ts", '    return list as OperatorResult<T>;', '    return result;'),
+    ("convex/authz/guards.ts", 'const list: readonly unknown[] = Object.freeze([...(result as readonly unknown[])]);', 'const list: readonly unknown[] = result as readonly unknown[];'),
+    ("convex/authz/guards.ts", '  if (!made(result)) return refuse("not_operator_payload");\n  return result;', '  return result;'),
     ("convex/authz/guards.ts", 'return Object.freeze(picked) as OperatorPayload<Pick<T, K>>;', 'return picked as OperatorPayload<Pick<T, K>>;'),
     # (Z2) request enums, closed jobs for candidate requests
     ("convex/authz/index.ts", '  if (!requestFieldsValid(request)) return deny("invalid_request");\n', ''),
