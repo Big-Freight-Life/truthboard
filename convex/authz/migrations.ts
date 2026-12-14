@@ -2,7 +2,7 @@ import { ConvexError, v } from "convex/values";
 import { internal } from "../_generated/api";
 import { internalAction, internalMutation, internalQuery, type ActionCtx, type DatabaseWriter, type MutationCtx } from "../_generated/server";
 import { appendAudit, LOG_TABLES } from "./logs";
-import { SMOKE_MIGRATION, smokeMigrationEnabled } from "./migrationSmoke";
+import { deleteSmokeCompanies, SMOKE_MIGRATION, smokeMigrationEnabled } from "./migrationSmoke";
 
 /**
  * (SC1) Data migrations: versioned, idempotent, resumable in batches, with a dry run, and recorded in the
@@ -263,6 +263,22 @@ export const runAll = internalAction({
     const results: (RunResult & { migrationId: string })[] = [];
     for (const migration of migrations) results.push({ migrationId: migration.id, ...(await runOne(ctx, migration.id, dryRun)) });
     return results;
+  },
+});
+
+/**
+ * (TEST ONLY) Lets scripts/ci/migrations-twice.sh run again on the same local deployment: forgets the smoke migration's
+ * records (dry and real) and deletes the smoke companies, so the next run imports them afresh and changes them again.
+ * Refused unless the smoke migration is enabled (opt-in, loopback, no real issuer); touches no other migration's record.
+ */
+export const resetSmoke = internalMutation({
+  args: {},
+  handler: async (ctx) => {
+    if (!smokeMigrationEnabled(process.env)) throw new ConvexError("migration_smoke_disabled");
+    // At most two: the dry-run record and the real one.
+    const rows = await ctx.db.query("migrations").withIndex("by_migration_mode", (q) => q.eq("migrationId", SMOKE_MIGRATION.id)).take(10);
+    for (const row of rows) await ctx.db.delete(row._id);
+    return { records: rows.length, companies: await deleteSmokeCompanies(ctx.db) };
   },
 });
 

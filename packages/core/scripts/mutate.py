@@ -624,6 +624,15 @@ MC = [
     ('convex/authz/migrationSmoke.ts', 'return env.TRUTHBOARD_MIGRATION_SMOKE === "1" && isLoopbackUrl(env.CONVEX_CLOUD_URL) && !realIssuerConfigured(env);', 'return env.TRUTHBOARD_MIGRATION_SMOKE === "1" && isLoopbackUrl(env.CONVEX_CLOUD_URL);'),
     ('convex/authz/migrationSmoke.ts', 'return env.TRUTHBOARD_MIGRATION_SMOKE === "1" && isLoopbackUrl', 'return Boolean(env.TRUTHBOARD_MIGRATION_SMOKE) && isLoopbackUrl'),
     ('convex/authz/migrationSmoke.ts', '      if (company.nameKey !== undefined) continue;\n', ''),
+    # (RL1 review) resetSmoke: gated, only the smoke records and the smoke companies, keyed or not.
+    ('convex/authz/migrations.ts', '    if (!smokeMigrationEnabled(process.env)) throw new ConvexError("migration_smoke_disabled");\n    // At most two', '    // At most two'),
+    ('convex/authz/migrations.ts', '    for (const row of rows) await ctx.db.delete(row._id);\n', ''),
+    ('convex/authz/migrations.ts', 'companies: await deleteSmokeCompanies(ctx.db) };', 'companies: 0 };'),
+    ('convex/authz/migrationSmoke.ts', 'for (const nameKey of [companyNameKey(name), undefined]) {', 'for (const nameKey of [companyNameKey(name)]) {'),
+    ('convex/authz/migrationSmoke.ts', 'for (const nameKey of [companyNameKey(name), undefined]) {', 'for (const nameKey of [undefined]) {'),
+    ('convex/authz/migrationSmoke.ts', 'if (company.name !== name || company.website !== SMOKE_WEBSITE) continue;', 'if (company.website !== SMOKE_WEBSITE) continue;'),
+    ('convex/authz/migrationSmoke.ts', 'if (company.name !== name || company.website !== SMOKE_WEBSITE) continue;', 'if (company.name !== name) continue;'),
+    ('convex/authz/migrationSmoke.ts', '        await db.delete(company._id);\n', ''),
     # (RL1) token bucket: limit checks, key, refill, cap, refusal, message; concurrency smoke gate.
     ('convex/authz/rateLimit.ts', 'const ok = RATE_LIMIT_USE.test(use) &&\n', 'const ok =\n'),
     ('convex/authz/rateLimit.ts', 'Number.isInteger(limit.capacity) && limit.capacity >= 1', 'limit.capacity >= 1'),
