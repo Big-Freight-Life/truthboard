@@ -211,6 +211,14 @@ describe("requirement keys", () => {
     for (const l of REQUIREMENT_LIBRARY) expect(buildDimensionSet(l.core ? [] : [{ id: requirementKey(l.name, l.evidence) }]).ok, l.key).toBe(true);
   });
 
+  it("are stored as visible text: spaces trimmed and invisible characters removed, so an invisible-only name is empty", () => {
+    const job = withOwn([own("  ​Alert rules​ ", " ‍A rule other people rely on. ", 10), own("​⁠", "Evidence.", 10)], [20, 20, 20, 10]);
+    const [alert, blank] = job.requirements.slice(4);
+    expect(alert).toMatchObject({ name: "Alert rules", evidence: "A rule other people rely on." });
+    expect(blank!.name).toBe("");
+    expect(jobFindings(job).map((f) => f.id)).toContain("req-name");
+  });
+
   it("restoring the library wording restores the key, so assessments come back", () => {
     const c = withOwn([own("Alert rules", "Rules that decide what gets flagged for a person.", 5)]);
     const lib = REQUIREMENT_LIBRARY.find((l) => l.key === "exception_flags")!;
