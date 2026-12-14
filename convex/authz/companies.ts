@@ -25,7 +25,7 @@ import { FORBIDDEN, type Capability, type InstanceMode } from "./contract";
 import { requireActor, requireCapability } from "./guards";
 import { authorize } from "./index";
 import { requireCompanyAdmin } from "./employer";
-import { approveSingleCompany, instanceMode, singleInstanceCompany } from "./instance";
+import { approveSingleCompany, instanceMode, singleInstanceCompany, singleModeSetupClosed } from "./instance";
 import { appendAudit } from "./logs";
 
 /**
@@ -143,8 +143,9 @@ export async function createCompany(ctx: MutationCtx, capability: Setup, input: 
   const profile = checkedProfile(input);
   if (!emailMatchesDomain(work, profile.domain)) fail("email_domain_mismatch");
   if (await domainTaken(ctx, profile.domain)) fail("domain_taken");
-  // (IN1) A single-company instance is run for the company that verified its domain here: no second company is set up.
-  if (await singleInstanceCompany(ctx)) fail("instance_has_company");
+  // (IN1) A single-company instance has one company: once any company that counts exists (verified or not; a rejected
+  // one never counts), no other is set up. Two setups at once both read the same status ranges, so one is retried.
+  if (await singleModeSetupClosed(ctx)) fail("instance_has_company");
   const now = Date.now();
   const companyId = await ctx.db.insert("companies", {
     ...profile,
@@ -391,7 +392,7 @@ export type CompanyHome =
       blocked: "work_email_required" | "free_email_domain" | "instance_has_company" | null;
       /** (IN1) The instance mode, for the page's steps and wording only (the server decides everything). */
       mode: InstanceMode;
-      /** (IN1) On a single-company instance whose company is set up: that company's name (setup is closed). */
+      /** (IN1) On a single-company instance whose company is approved: that company's name (setup is closed). */
       runFor: string | null;
       invitations: Awaited<ReturnType<typeof readOwnInvitations>>;
     }
@@ -404,8 +405,10 @@ export async function companyHome(ctx: QueryCtx): Promise<CompanyHome> {
   if (setup.allowed) {
     const email = await verifiedEmail(ctx);
     const domain = email ? emailDomain(email) : null;
+    // The company is named only once it is approved (an unverified claim's name is not shown to anyone else).
     const runFor = await singleInstanceCompany(ctx);
-    const blocked = !email || !domain ? "work_email_required" : isFreeEmailDomain(domain) ? "free_email_domain" : runFor ? "instance_has_company" : null;
+    const closed = await singleModeSetupClosed(ctx);
+    const blocked = !email || !domain ? "work_email_required" : isFreeEmailDomain(domain) ? "free_email_domain" : closed ? "instance_has_company" : null;
     return { state: "none", email, canCreate: blocked === null, blocked, mode: await instanceMode(ctx), runFor: runFor?.name ?? null, invitations: await readOwnInvitations(ctx, setup.capability, email) };
   }
   // Anyone else (a candidate, an operator, no session) gets the same bare state and nothing more.

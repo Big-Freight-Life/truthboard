@@ -10,6 +10,7 @@ import {
   approvesAutomatically,
   incident,
   instanceName,
+  countsOnInstance,
   singleModeBlock,
 } from "../src/instance";
 
@@ -30,9 +31,17 @@ describe("instance mode rules", () => {
     expect(singleModeBlock([{ status: "suspended" }, { status: "approved" }])).toBe("too_many_companies");
   });
 
-  it("refuses single company while the only company is suspended or rejected (switching would approve it)", () => {
+  it("refuses single company while the only company is suspended (switching would approve it)", () => {
     expect(singleModeBlock([{ status: "suspended" }])).toBe("company_suspended");
-    expect(singleModeBlock([{ status: "rejected" }])).toBe("company_rejected");
+  });
+
+  it("never counts a rejected company: not toward the limit, and not as the only company", () => {
+    expect(singleModeBlock([{ status: "rejected" }])).toBeNull();
+    expect(singleModeBlock([{ status: "rejected" }, { status: "rejected" }, { status: "approved" }])).toBeNull();
+    expect(singleModeBlock([{ status: "rejected" }, { status: "suspended" }])).toBe("company_suspended");
+    expect(singleModeBlock([{ status: "rejected" }, { status: "unreviewed" }, { status: "approved" }])).toBe("too_many_companies");
+    for (const status of ["unreviewed", "needs-info", "approved", "suspended"] as const) expect(countsOnInstance({ status }), status).toBe(true);
+    expect(countsOnInstance({ status: "rejected" })).toBe(false);
   });
 
   it("approves automatically only on a single-company instance, once the domain is verified, and only a company waiting for approval", () => {

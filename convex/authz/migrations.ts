@@ -2,6 +2,7 @@ import { ConvexError, v } from "convex/values";
 import { internal } from "../_generated/api";
 import { internalAction, internalMutation, internalQuery, type ActionCtx, type DatabaseWriter, type MutationCtx } from "../_generated/server";
 import { appendAudit, LOG_TABLES } from "./logs";
+import { INSTANCE_DEFAULT_MODE_MIGRATION } from "./instance";
 import { deleteSmokeCompanies, SMOKE_MIGRATION, smokeMigrationEnabled } from "./migrationSmoke";
 
 /**
@@ -42,8 +43,8 @@ export const MAX_ID_LENGTH = 80;
 export const DEFAULT_BATCH_SIZE = 100;
 export const MAX_BATCH_SIZE = 1000;
 
-/** The production registry, oldest first. Empty until a slice needs a data migration. */
-export const MIGRATIONS: readonly Migration[] = [];
+/** The production registry, oldest first. IN1 added the first. */
+export const MIGRATIONS: readonly Migration[] = [INSTANCE_DEFAULT_MODE_MIGRATION];
 
 /**
  * The migrations this deployment runs: the production registry, plus the test-only smoke migration on a local

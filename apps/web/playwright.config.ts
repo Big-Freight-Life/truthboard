@@ -16,7 +16,11 @@ export default defineConfig({
     baseURL,
     trace: 'retain-on-failure',
   },
-  projects: [{ name: 'chromium', use: { ...devices['Desktop Chrome'] } }],
+  projects: [
+    { name: 'chromium', use: { ...devices['Desktop Chrome'] } },
+    // (IN1) Switching the instance to single company changes it for every spec, so this runs alone, after all the others.
+    { name: 'single-instance', testMatch: '**/instance-single.spec.ts', dependencies: ['chromium'], fullyParallel: false, use: { ...devices['Desktop Chrome'] } },
+  ],
   webServer: {
     env: { TRUTHBOARD_LOCAL_ONLY: '1', E2E_TEST_MODE: '1' },
     command: `npm run dev -- --hostname 127.0.0.1 --port ${port}`,

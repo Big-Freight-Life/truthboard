@@ -11,7 +11,10 @@ isn't used there); the mode comes from the public `api.instance.settings.instanc
 On such an instance, `operator-console.tsx` shows "Not used on a single-company instance" instead of the queue.
 
 `instance-settings.tsx` (IN1) is Operator → Instance: the company mode (single company is unavailable while two or more
-companies exist, or while the only one is suspended or rejected, with the server's reason), the optional instance name,
-incidents for the public status page, and subprocessor notices with sending off (TODO(NT1): nothing is stored or sent
-until the notification outbox exists). It calls only `api.instance.settings`, whose every read and change is audited.
+companies count, rejected ones never do, or while the only one is suspended, with the server's reason), the optional
+instance name, incidents for the public status page, and subprocessor notices with sending off (TODO(NT1): nothing is
+stored or sent until the notification outbox exists). On a single-company instance with no approved company it also
+lists companies waiting for domain verification, which hold setup, so the operator can reject one with a message to it
+(`api.authz.operatorCompanies.queue` and `review`; the server allows only that rejection there). Every read and change
+is audited; each audited read runs once per page load (a ref keeps React's development double-mount from repeating it).
 Wording lives in `lib/operator/instance-copy.ts`.

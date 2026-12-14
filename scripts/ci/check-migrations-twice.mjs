@@ -16,7 +16,11 @@ export function checkTwice(dry, first, second, after) {
   for (const [name, value] of Object.entries(runs)) {
     if (ids(value) !== ids(first)) problems.push(`${name}: ran different migrations than the first run`);
   }
-  for (const r of first) if (r.skipped) problems.push(`first run: ${r.migrationId} was skipped before it ever ran`);
+  // A migration may be skipped on the first run only when an earlier run of this script on the same deployment already
+  // finished it (IN1's default mode: the smoke reset forgets only the smoke migration), and then nothing is left to do.
+  for (const [index, r] of first.entries()) {
+    if (r.skipped && dry[index]?.changed !== 0) problems.push(`first run: ${r.migrationId} was skipped with work left to do`);
+  }
   for (const [index, r] of dry.entries()) {
     if (first[index] && r.changed !== first[index].changed) problems.push(`dry run: ${r.migrationId} predicted ${r.changed} changes, the run made ${first[index].changed}`);
   }

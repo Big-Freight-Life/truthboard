@@ -1,10 +1,11 @@
 'use client';
 
 import { useMutation, useQuery } from 'convex/react';
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { api } from '../../../../convex/_generated/api';
+import type { Id } from '../../../../convex/_generated/dataModel';
 import {
-  MODE_COPY, NEW_INCIDENT_STATES, PART_LABEL, STATE_LABEL, STATUS_PARTS, SUBPROCESSOR_SENDING_OFF, instanceErrorCode, instanceErrorMessage, modeLabel, singleBlockedText, whoText,
+  MODE_COPY, NEW_INCIDENT_STATES, UNVERIFIED_COPY, PART_LABEL, STATE_LABEL, STATUS_PARTS, SUBPROCESSOR_SENDING_OFF, instanceErrorCode, instanceErrorMessage, modeLabel, singleBlockedText, whoText,
   type InstanceMode, type SingleModeBlock,
 } from '../../lib/operator/instance-copy';
 import { OperatorHeader } from './operator-header';
@@ -43,8 +44,14 @@ export function InstanceSettings() {
     try { setSettings((await read({})) as Settings | null); setLoadError(''); }
     catch (cause) { setSettings(null); setLoadError(instanceErrorCode(cause)); }
   }, [read]);
-  // Each read is audited: load once, and again only after a change.
-  useEffect(() => { void load(); }, [load]);
+  // Each read is audited: load once, and again only after a change. The ref keeps React's development double-mount
+  // (StrictMode) from auditing a second read.
+  const started = useRef(false);
+  useEffect(() => {
+    if (started.current) return;
+    started.current = true;
+    void load();
+  }, [load]);
 
   return <main className="operator-page">
     <OperatorHeader current="instance" />
@@ -53,6 +60,7 @@ export function InstanceSettings() {
       {loadError ? <section className="operator-sheet"><h2>{loadError === 'forbidden' ? 'Operator access required' : 'Instance settings could not be loaded'}</h2><p className="muted-copy">{loadError === 'forbidden' ? 'Sign in with an operator account to change instance settings.' : 'Refresh the page to try again.'}</p></section>
         : settings && instance ? <div className="operator-stack">
           <ModeForm settings={settings} runFor={instance.runFor} onSaved={load} />
+          {settings.mode === 'single' && !instance.runFor && <UnverifiedCompanies onRejected={load} />}
           <NameForm current={instance.instanceName} onSaved={load} />
           <Incidents />
           <SubprocessorNotices />
@@ -88,6 +96,48 @@ function ModeForm({ settings, runFor, onSaved }: { settings: Settings; runFor: {
     {lines('inst-error')}
     <div className="operator-row-end"><button className="operator-button primary" type="submit" disabled={busy || choice === settings.mode}>Save</button></div>
   </form>;
+}
+
+type Waiting = { id: Id<'companies'>; name: string; website: string };
+
+/**
+ * A single-company instance's squatter: any company set up here holds setup, verified or not, so the operator may
+ * reject one whose domain isn't verified (the only review the server allows here), with a message to it.
+ */
+function UnverifiedCompanies({ onRejected }: { onRejected: () => Promise<void> }) {
+  const readQueue = useMutation(api.authz.operatorCompanies.queue);
+  const review = useMutation(api.authz.operatorCompanies.review);
+  const [waiting, setWaiting] = useState<Waiting[] | null>(null);
+  const [form, setForm] = useState<Record<string, { reason: string; message: string }>>({});
+  const { busy, run, lines } = useFeedback();
+  const load = useCallback(async () => {
+    try {
+      const rows = await readQueue({});
+      setWaiting(rows.filter((row) => !row.domainVerified && (row.status === 'unreviewed' || row.status === 'needs-info')).map(({ id, name, website }) => ({ id, name, website })));
+    } catch { setWaiting([]); }
+  }, [readQueue]);
+  // The queue read is audited: once, and again after a rejection (the same StrictMode guard as the settings read).
+  const started = useRef(false);
+  useEffect(() => {
+    if (started.current) return;
+    started.current = true;
+    void load();
+  }, [load]);
+  const field = (id: Id<'companies'>) => form[id] ?? { reason: '', message: '' };
+  const reject = (id: Id<'companies'>) => void run(() => review({ companyId: id, outcome: 'rejected', reason: field(id).reason, message: field(id).message }), UNVERIFIED_COPY.rejected)
+    .then((ok) => { if (ok) { void load(); void onRejected(); } });
+  return <section className="operator-sheet" aria-labelledby="inst-waiting-heading">
+    <h2 id="inst-waiting-heading">{UNVERIFIED_COPY.heading}</h2>
+    <p className="muted-copy">{UNVERIFIED_COPY.intro}</p>
+    {waiting === null ? <p role="status">Loading…</p> : waiting.length === 0 ? <p className="muted-copy">{UNVERIFIED_COPY.none}</p>
+      : <ul className="operator-list">{waiting.map((c) => <li key={c.id} className="inst-waiting">
+        <div><strong>{c.name}</strong><span>{c.website}</span></div>
+        <label className="operator-field"><span>{UNVERIFIED_COPY.reason}</span><input name="reason" maxLength={120} value={field(c.id).reason} onChange={(e) => setForm({ ...form, [c.id]: { ...field(c.id), reason: e.target.value } })} /></label>
+        <label className="operator-field"><span>{UNVERIFIED_COPY.message}</span><textarea name="message" rows={2} maxLength={600} value={field(c.id).message} onChange={(e) => setForm({ ...form, [c.id]: { ...field(c.id), message: e.target.value } })} /></label>
+        <div className="operator-row-end"><button type="button" className="operator-button danger" disabled={busy || !field(c.id).reason.trim() || !field(c.id).message.trim()} onClick={() => reject(c.id)}>Reject {c.name}</button></div>
+      </li>)}</ul>}
+    {lines('inst-waiting-error')}
+  </section>;
 }
 
 function NameForm({ current, onSaved }: { current: string | null; onSaved: () => Promise<void> }) {

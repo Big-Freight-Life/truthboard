@@ -5,7 +5,7 @@
  */
 
 export type InstanceMode = 'single' | 'multiple';
-export type SingleModeBlock = 'too_many_companies' | 'company_suspended' | 'company_rejected';
+export type SingleModeBlock = 'too_many_companies' | 'company_suspended';
 
 /** The two modes (instance.js `INSTANCE_MODES`). Single is the usual choice for a new instance, never preselected. */
 export const MODE_COPY: Record<InstanceMode, readonly [label: string, description: string]> = {
@@ -15,19 +15,21 @@ export const MODE_COPY: Record<InstanceMode, readonly [label: string, descriptio
 export const SUGGESTED_MODE: InstanceMode = 'single';
 export const modeLabel = (mode: InstanceMode) => `${MODE_COPY[mode][0]}${mode === SUGGESTED_MODE ? ' (usual for a new instance)' : ''}`;
 
-/** The company count as shown: the server counts at most 1000. */
-export const companyCountText = (count: number) => count >= 1000 ? '1000 or more companies' : `${count} ${count === 1 ? 'company' : 'companies'}`;
+/** The company count as shown: the server counts rejected companies never, and the rest up to 1000. */
+export const companyCountText = (count: number) => count >= 1000 ? '1000+ companies' : `${count} ${count === 1 ? 'company' : 'companies'}`;
 
 /** Why Single company can't be chosen now (instance.js). */
 export function singleBlockedText(blocked: SingleModeBlock, count: number): string {
   if (blocked === 'too_many_companies') return `Single company needs one company or none. There are ${companyCountText(count)} here now, and switching never removes one.`;
-  const status = blocked === 'company_suspended' ? 'suspended' : 'rejected';
-  return `The only company here is ${status}. Resolve that in company review before switching to single company.`;
+  return 'The only company here is suspended. Resolve that in company review before switching to single company.';
 }
 
 /** Who the instance is run for (instance.js `instancePage`). */
 export function whoText(mode: InstanceMode, runFor: { name: string; domain: string | null } | null, count: number): string {
-  if (mode === 'single') return runFor ? `This Truthboard is run for ${runFor.name}${runFor.domain ? ` (${runFor.domain})` : ''}.` : 'No company yet. The first company set up here is approved once its domain is verified.';
+  if (mode === 'single') {
+    if (runFor) return `This Truthboard is run for ${runFor.name}${runFor.domain ? ` (${runFor.domain})` : ''}.`;
+    return count > 0 ? 'A company is set up here and is approved once its domain is verified. No other company can be set up meanwhile.' : 'No company yet. The first company set up here is approved once its domain is verified.';
+  }
   return `${companyCountText(count)} on this instance.`;
 }
 
@@ -67,13 +69,28 @@ export const INCIDENT_STATUS_COPY = {
  * Subprocessor notices: shown with sending off until notifications exist. TODO(NT1): the notification outbox sends
  * "announce a change" to subscribers; nothing is stored or sent before then.
  */
+/**
+ * Clearing a squatter on a single-company instance: a company holds setup from the moment it is set up, so the operator
+ * can reject one whose domain isn't verified (the server allows nothing else here), telling it why.
+ */
+export const UNVERIFIED_COPY = {
+  heading: 'Companies waiting for domain verification',
+  intro: 'While a company here hasn’t verified its domain, no other company can be set up. If it isn’t the company this Truthboard is run for, reject it so the right one can set up.',
+  none: 'No company is waiting for domain verification.',
+  reason: 'Reason (audit log only)',
+  message: 'Message to the company',
+  rejected: 'Company rejected. Setup is open again.',
+} as const;
+
 export const SUBPROCESSOR_SENDING_OFF = 'Announcements are sent once notifications are added to this Truthboard. Nothing is stored or sent yet.';
 
 const MESSAGES: Record<string, string> = {
   forbidden: 'Sign in with an operator account to change instance settings.',
   too_many_companies: 'Single company needs one company or none on this instance.',
   company_suspended: 'The only company here is suspended. Resolve that in company review first.',
-  company_rejected: 'The only company here was rejected. Resolve that in company review first.',
+  message_required: 'Write a message to the company before rejecting it.',
+  reason_required: 'Give a reason for the audit log.',
+  single_company_instance: 'Only a company whose domain isn’t verified can be rejected on a single-company instance.',
   instance_settings_ambiguous: 'This instance has more than one settings record, so it works as multiple companies. Ask whoever deploys this Truthboard to remove the extra record.',
   instance_name_too_long: 'Keep the instance name to 60 characters.',
   incident_title_required: 'Give the incident a title.',

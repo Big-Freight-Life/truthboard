@@ -10,11 +10,12 @@ import {
 } from "@truthboard/core";
 import { ConvexError } from "convex/values";
 import type { Doc, Id } from "../_generated/dataModel";
-import type { MutationCtx, QueryCtx } from "../_generated/server";
+import type { DatabaseReader, DatabaseWriter, MutationCtx, QueryCtx } from "../_generated/server";
 import { FORBIDDEN, type InstanceMode } from "./contract";
 import { operatorFields, operatorRead, requireActor } from "./guards";
 import { authorize } from "./index";
 import { appendAudit } from "./logs";
+import type { Migration } from "./migrations";
 
 /**
  * (Z1, spec 14.1) The instance company mode, read by company approval. An instance with no recorded mode, or an
@@ -55,8 +56,10 @@ export type PublicInstance = { mode: InstanceMode; instanceName: string | null; 
 export type PublicIncident = { id: Id<"incidents">; title: string; part: StatusPart; state: IncidentState; detail: string | null; postedAt: number; resolvedAt: number | null };
 export type PublicStatus = { incidents: PublicIncident[] };
 
-/** The most companies counted for the Instance page; past it the page says "1000 or more". */
+/** The most companies counted for the Instance page; at the cap the page says "1000+". */
 export const COMPANY_COUNT_LIMIT = 1000;
+/** The statuses that count on an instance: every status but `rejected` (`countsOnInstance`). */
+const COUNTED_STATUSES = ["unreviewed", "needs-info", "approved", "suspended"] as const;
 /** The most incidents the status page lists. */
 export const STATUS_INCIDENT_LIMIT = 50;
 
@@ -78,11 +81,27 @@ async function settingsRow(ctx: QueryCtx): Promise<Doc<"instanceSettings"> | nul
 }
 
 /**
- * The companies on this instance, oldest first, at most `COMPANY_COUNT_LIMIT`. TODO(AC1): a closed company will no
- * longer count once AC1 adds closing (prototype `instCompanies`); until then every company row counts.
+ * Up to `limit` companies that count on this instance (every status but rejected), through the status index. Each
+ * status is its own index range, and a writer that adds a company inserts into one of them, so two transactions that
+ * both read these ranges and both add a company conflict: Convex's OCC retries one, which then sees the other's row.
+ * TODO(AC1): a closed company will stop counting once AC1 adds closing (prototype `instCompanies`).
  */
-async function instanceCompanies(ctx: QueryCtx): Promise<Doc<"companies">[]> {
-  return ctx.db.query("companies").withIndex("by_creation_time").take(1000);
+export async function countedCompanies(db: DatabaseReader, limit: number): Promise<Doc<"companies">[]> {
+  const out: Doc<"companies">[] = [];
+  for (const status of COUNTED_STATUSES) {
+    if (out.length >= limit) break;
+    out.push(...(await db.query("companies").withIndex("by_status", (q) => q.eq("status", status)).take(limit - out.length)));
+  }
+  return out;
+}
+
+/**
+ * (IN1) Whether company setup is closed: a single-company instance with any company that counts, verified or not
+ * (prototype `instSetupClosed`). An unverified claim holds setup until it verifies or the operator rejects it.
+ */
+export async function singleModeSetupClosed(ctx: QueryCtx): Promise<boolean> {
+  if ((await instanceMode(ctx)) !== "single") return false;
+  return (await countedCompanies(ctx.db, 1)).length > 0;
 }
 
 /**
@@ -122,12 +141,14 @@ export async function readInstanceSettings(ctx: MutationCtx) {
   return operatorRead(ctx, { op: "instance.settings" }, async (capability) => {
     const actor = requireActor(capability);
     const row = await settingsRow(ctx);
-    const companies = await instanceCompanies(ctx);
+    // The decision needs two companies at most; the displayed count reads up to the cap, which the page shows as "1000+".
+    const blocked = singleModeBlock(await countedCompanies(ctx.db, 2));
+    const companyCount = (await countedCompanies(ctx.db, COMPANY_COUNT_LIMIT)).length;
     await appendAudit(ctx, { actorId: actor.userId, action: "instance.read", targetKind: "instance", targetId: "settings" });
     const view: InstanceSettingsView = {
       mode: await instanceMode(ctx),
-      blocked: singleModeBlock(companies),
-      companyCount: companies.length,
+      blocked,
+      companyCount,
       companyId: row?.companyId ?? null,
       updatedAt: row?.updatedAt ?? null,
     };
@@ -136,9 +157,9 @@ export async function readInstanceSettings(ctx: MutationCtx) {
 }
 
 /**
- * (IN1) Switch between single and multiple companies. Multiple → single is refused while two or more companies exist,
- * or while the only one is suspended or rejected (switching approves it by the same rule as setup); nothing is ever
- * removed. Single → multiple always works and keeps every company as it is. Unchanged: nothing written or logged.
+ * (IN1) Switch between single and multiple companies. Multiple → single is refused while two or more companies count
+ * (rejected ones never do), or while the only one is suspended (switching approves it by the same rule as setup);
+ * nothing is ever removed. Single → multiple always works and keeps every company as it is. Unchanged: nothing written or logged.
  */
 export async function setInstanceMode(ctx: MutationCtx, mode: InstanceMode): Promise<void> {
   await operatorRead(ctx, { op: "instance.settings" }, async (capability) => {
@@ -146,7 +167,8 @@ export async function setInstanceMode(ctx: MutationCtx, mode: InstanceMode): Pro
     const row = await settingsForWrite(ctx);
     const from = await instanceMode(ctx);
     if (from === mode) return null;
-    const companies = mode === "single" ? await instanceCompanies(ctx) : [];
+    // Two counted companies at most decide the switch (rejected ones never count).
+    const companies = mode === "single" ? await countedCompanies(ctx.db, 2) : [];
     if (mode === "single") {
       const blocked = singleModeBlock(companies);
       if (blocked) fail(blocked);
@@ -248,3 +270,39 @@ export async function publicStatus(ctx: QueryCtx): Promise<PublicStatus> {
     })),
   };
 }
+
+// ---- IN1: the default mode for an instance with no recorded setting (SC1 migration) ----
+
+/**
+ * The mode to record for an instance that has none (spec 14.1: single company is the default for a new instance).
+ * Single when no company counts, or when the only one needs no approval now: it is not verified yet (it is approved,
+ * with its audit entry, once it verifies) or it is already approved and verified (it becomes the instance company).
+ * Otherwise multiple: two or more companies, or one that switching to single would have to approve or that is
+ * suspended. A migration cannot write audit entries (SC1's guard), so it never approves a company; the operator's
+ * audited switch on the Instance page does that.
+ */
+export function defaultModeFor(counted: readonly Doc<"companies">[]): { mode: InstanceMode; companyId?: Id<"companies"> } {
+  if (counted.length === 0) return { mode: "single" };
+  if (counted.length > 1) return { mode: "multiple" };
+  const only = counted[0]!;
+  if (!only.domainVerified && (only.status === "unreviewed" || only.status === "needs-info")) return { mode: "single" };
+  if (only.domainVerified && only.status === "approved") return { mode: "single", companyId: only._id };
+  return { mode: "multiple" };
+}
+
+/**
+ * (IN1) Records the default mode where no setting exists (one batch, one row). A missing row still reads as
+ * multiple, the safe fallback, for any deployment that has not run it. Idempotent: an existing row, or more than one,
+ * is left alone.
+ */
+export const INSTANCE_DEFAULT_MODE_MIGRATION: Migration = {
+  id: "2026-12-14-01-instance-default-mode",
+  description: "IN1: record the instance company mode where none is set: single for an instance with no company or one that needs no approval, otherwise multiple.",
+  async batch({ db }: { db: DatabaseWriter }, { dryRun }) {
+    const rows = await db.query("instanceSettings").withIndex("by_creation_time").take(1);
+    if (rows.length > 0) return { cursor: null, done: true, changed: 0 };
+    const decided = defaultModeFor(await countedCompanies(db, 2));
+    if (!dryRun) await db.insert("instanceSettings", { ...decided, updatedAt: Date.now() });
+    return { cursor: null, done: true, changed: 1 };
+  },
+};

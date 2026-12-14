@@ -130,7 +130,7 @@ const MESSAGES: Record<string, string> = {
   invite_limit: 'You have the most pending invitations you can. Cancel one to send another.',
   not_found: 'This is no longer available. Refresh the page.',
   cannot_remove_self: 'You can’t remove yourself from the team.',
-  instance_has_company: 'This Truthboard is run for one company. Ask one of its Admins for an invitation.',
+  instance_has_company: 'This Truthboard is run for one company, and a company is already set up here. Ask one of its Admins for an invitation.',
   single_company_instance: 'This Truthboard is run for one company, so there’s no review step: your company is approved once its domain is verified.',
   request_failed: 'That action could not be completed. Try again.',
 };

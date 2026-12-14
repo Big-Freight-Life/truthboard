@@ -259,7 +259,7 @@ export const OPERATOR_ENUMS: Readonly<Record<OperatorOperation, Readonly<Partial
     status: values("open", "monitoring", "resolved", "scheduled", "sent"),
     mode: values("single", "multiple"),
     // IN1: why the instance can't be switched to single company now (`null` when it can).
-    blocked: values("too_many_companies", "company_suspended", "company_rejected"),
+    blocked: values("too_many_companies", "company_suspended"),
   }),
   // AG1, JM1
   "operator.aiConfig": Object.freeze({ kind: values("job_description", "criteria", "evidence_gathering", "judgment"), status: values("draft", "live", "archived") }),

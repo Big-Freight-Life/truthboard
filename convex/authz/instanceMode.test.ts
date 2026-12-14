@@ -1,9 +1,11 @@
 import { convexTest } from "convex-test";
 import { describe, expect, it } from "vitest";
 import { api, internal } from "../_generated/api";
-import type { Id } from "../_generated/dataModel";
+import type { Doc, Id } from "../_generated/dataModel";
 import schema from "../schema";
 import { modules } from "../test.setup";
+import { defaultModeFor, INSTANCE_DEFAULT_MODE_MIGRATION } from "./instance";
+import { MIGRATIONS, resetDryRun, runStep } from "./migrations";
 import { insertUser, tokenOf } from "./world.test-helper";
 
 /**
@@ -67,6 +69,12 @@ describe("instance settings: who may read and change them", () => {
     expect(await audit(w)).toEqual([]);
   });
 
+  it("counts every company that isn't rejected, across statuses, beyond the two the switch reads", async () => {
+    const w = await buildInstanceWorld();
+    for (const [name, status] of [["A", "approved"], ["B", "unreviewed"], ["C", "needs-info"], ["D", "suspended"], ["E", "rejected"]] as const) await putCompany(w, name, status);
+    expect(await readSettings(w)).toMatchObject({ blocked: "too_many_companies", companyCount: 4 });
+  });
+
   it("reads the mode, the company count and why single is unavailable, as an operator payload, and audits the read", async () => {
     const w = await buildInstanceWorld();
     expect(await readSettings(w)).toEqual({ mode: "multiple", blocked: null, companyCount: 0, companyId: null, updatedAt: null });
@@ -92,14 +100,24 @@ describe("switching the mode", () => {
     expect(await audit(w)).toEqual([]);
   });
 
-  it("refuses single while the only company is suspended or rejected", async () => {
-    for (const status of ["suspended", "rejected"] as const) {
-      const w = await buildInstanceWorld();
-      await putCompany(w, "Only", status);
-      expect(await outcome(setMode(w, "single")), status).toBe(`company_${status}`);
-      expect(await settingsRows(w)).toEqual([]);
-      expect(await audit(w)).toEqual([]);
-    }
+  it("refuses single while the only company is suspended", async () => {
+    const w = await buildInstanceWorld();
+    await putCompany(w, "Only", "suspended");
+    expect(await outcome(setMode(w, "single"))).toBe("company_suspended");
+    expect(await settingsRows(w)).toEqual([]);
+    expect(await audit(w)).toEqual([]);
+  });
+
+  it("never counts a rejected company: single is allowed beside rejected ones, which stay rejected", async () => {
+    const w = await buildInstanceWorld();
+    const gone = await putCompany(w, "Gone", "rejected");
+    const alsoGone = await putCompany(w, "Also gone", "rejected", false);
+    const only = await putCompany(w, "Only", "approved");
+    expect(await readSettings(w)).toMatchObject({ blocked: null, companyCount: 1 });
+    await setMode(w, "single");
+    expect((await settingsRows(w))[0]).toMatchObject({ mode: "single", companyId: only });
+    expect((await company(w, gone)).status).toBe("rejected");
+    expect((await company(w, alsoGone)).status).toBe("rejected");
   });
 
   it("allows single with no company, and back to multiple always; each change is audited with the change", async () => {
@@ -214,25 +232,57 @@ describe("single company: approval once the domain is verified", () => {
     expect((await company(w, id)).submittedAt).toBeUndefined();
   });
 
-  it("before any company verified, setup stays open: an unverified claim blocks no one", async () => {
+  it("once any company is set up, verified or not, a second setup is refused at the server (prototype instSetupClosed)", async () => {
     const w = await buildInstanceWorld();
     await setMode(w, "single");
-    const first = await create(w, "sam");
-    const second = await create(w, "ana", ACME);
-    expect([first, second].length).toBe(2);
+    await create(w, "sam");
+    // Two setups in a row: the second sees the first. (Run at the same moment, both read the same status ranges and
+    // both insert into one, so Convex's OCC retries one, which then sees the other: convex-test runs them in turn.)
+    expect(await outcome(create(w, "ana", ACME))).toBe("instance_has_company");
+    expect(await w.t.run((ctx) => ctx.db.query("companies").collect())).toHaveLength(1);
+    expect(await as(w, "ana").query(api.employer.company.home, {})).toMatchObject({ state: "none", canCreate: false, blocked: "instance_has_company", runFor: null });
   });
 
-  it("once a company verified its domain, a second company can't be set up or verified, at the server", async () => {
+  it("a squatter is cleared by the operator rejecting it, with a message to it; then setup reopens, and it can't verify later", async () => {
     const w = await buildInstanceWorld();
     await setMode(w, "single");
     const squatter = await create(w, "ana", ACME);
+    const reject = (message?: string, outcome: "rejected" | "approved" | "needs-info" = "rejected") =>
+      as(w, "operator").mutation(api.authz.operatorCompanies.review, { companyId: squatter, outcome, reason: "Holds setup; not the instance's company", ...(message ? { message } : {}) });
+    // The operator finds it in the queue (unverified, never submitted) and may only reject it, telling the company why.
+    const queue = await as(w, "operator").mutation(api.authz.operatorCompanies.queue, { status: "unreviewed" });
+    expect(queue.map((c) => c.id)).toEqual([squatter]);
+    expect(await outcome(reject())).toBe("message_required");
+    expect(await outcome(reject("x", "approved"))).toBe("single_company_instance");
+    expect(await outcome(reject("x", "needs-info"))).toBe("single_company_instance");
+    expect(await outcome(reject("This Truthboard is run for another organization."))).toBe("ok");
+    expect(await company(w, squatter)).toMatchObject({ status: "rejected" });
+    const notes = await w.t.run((ctx) => ctx.db.query("companyReviewNotes").collect());
+    expect(notes.map((n) => [n.from, n.action, n.text])).toEqual([["operator", "Rejected", "This Truthboard is run for another organization."]]);
+    expect((await audit(w)).at(-1)).toMatchObject({ actorId: w.ids.operator, action: "company.review.rejected", targetId: squatter });
+    // A rejected company doesn't count: the real company sets up and verifies, and is approved.
     const id = await create(w, "sam");
     await verify(w, id);
-    expect(await outcome(create(w, "cal", { ...ACME, name: "Acme Two" }))).toBe("instance_has_company");
-    // The earlier, unverified company can no longer verify: the instance is run for Northwind.
+    expect((await company(w, id)).status).toBe("approved");
+    // The rejected company can no longer verify a domain here: the instance is run for Northwind.
     const target = await as(w, "ana").mutation(internal.authz.companies.beginDomainCheck, { companyId: squatter, now: 0 });
     expect(await outcome(as(w, "ana").mutation(internal.authz.companies.recordDomainCheck, { companyId: squatter, domain: target.domain, token: target.token, method: "dns_txt" }))).toBe("instance_has_company");
-    expect(await company(w, squatter)).toMatchObject({ domainVerified: false, status: "unreviewed" });
+    expect(await company(w, squatter)).toMatchObject({ domainVerified: false, status: "rejected" });
+  });
+
+  it("the operator can't reject a verified company on a single-company instance", async () => {
+    const w = await buildInstanceWorld();
+    await setMode(w, "single");
+    const id = await create(w);
+    await verify(w, id);
+    expect(await outcome(as(w, "operator").mutation(api.authz.operatorCompanies.review, { companyId: id, outcome: "rejected", reason: "x", message: "y" }))).toBe("single_company_instance");
+    expect((await company(w, id)).status).toBe("approved");
+  });
+
+  it("on a multiple-company instance the queue still lists only submitted companies awaiting review", async () => {
+    const w = await buildInstanceWorld();
+    await create(w, "ana", ACME);
+    expect(await as(w, "operator").mutation(api.authz.operatorCompanies.queue, { status: "unreviewed" })).toEqual([]);
   });
 
   it("a recruiter on a single-company instance whose company is set up sees who it is run for, and can't create one", async () => {
@@ -240,6 +290,7 @@ describe("single company: approval once the domain is verified", () => {
     await setMode(w, "single");
     await verify(w, await create(w, "sam"));
     expect(await as(w, "ana").query(api.employer.company.home, {})).toMatchObject({ state: "none", canCreate: false, blocked: "instance_has_company", mode: "single", runFor: "Northwind Analytics" });
+    expect(await outcome(create(w, "ana", ACME))).toBe("instance_has_company");
     expect(await as(w, "sam").query(api.employer.company.home, {})).toMatchObject({ state: "admin", mode: "single" });
   });
 
@@ -371,5 +422,77 @@ describe("incidents on the status page", () => {
     const { incidents } = await w.t.query(api.instance.settings.status, {});
     expect(incidents.length).toBe(50);
     expect(incidents[0]!.title).toBe("#54");
+  });
+});
+
+describe("the default mode for an instance with no setting (migration)", () => {
+  // A step that throws is reported as `{ error }`, so a broken migration fails an assertion, not the test run.
+  const run = (w: World, dryRun = false) => w.t.run(async (ctx) => {
+    if (dryRun) await resetDryRun(ctx, INSTANCE_DEFAULT_MODE_MIGRATION.id);
+    return runStep(ctx, MIGRATIONS, INSTANCE_DEFAULT_MODE_MIGRATION.id, dryRun);
+  }).catch((error: unknown) => ({ error: String(error) }));
+  const decide = (counted: Doc<"companies">[]) => { try { return defaultModeFor(counted); } catch (error) { return { error: String(error) }; } };
+
+  it("records single for a new instance with no company, and is then done", async () => {
+    const w = await buildInstanceWorld();
+    expect(await run(w, true)).toMatchObject({ done: true, changed: 1 });
+    expect(await settingsRows(w)).toEqual([]); // a dry run writes nothing
+    expect(await run(w)).toMatchObject({ done: true, changed: 1 });
+    expect(await settingsRows(w)).toEqual([expect.objectContaining({ mode: "single" })]);
+    expect(await run(w)).toMatchObject({ skipped: true, changed: 0 });
+  });
+
+  it("records multiple with two or more companies that count; rejected ones don't count", async () => {
+    const w = await buildInstanceWorld();
+    await putCompany(w, "One", "unreviewed", false);
+    await putCompany(w, "Two", "approved");
+    await putCompany(w, "Gone", "rejected");
+    await run(w);
+    expect(await settingsRows(w)).toEqual([expect.objectContaining({ mode: "multiple" })]);
+  });
+
+  it("records single beside one company that needs no approval now, and never approves one", async () => {
+    const unverified = await buildInstanceWorld();
+    const waiting = await putCompany(unverified, "Waiting", "unreviewed", false);
+    await putCompany(unverified, "Gone", "rejected");
+    await run(unverified);
+    expect((await settingsRows(unverified))[0]).toMatchObject({ mode: "single" });
+    expect((await settingsRows(unverified))[0]!.companyId).toBeUndefined();
+    expect((await company(unverified, waiting)).status).toBe("unreviewed");
+
+    const approved = await buildInstanceWorld();
+    const only = await putCompany(approved, "Only", "approved");
+    await run(approved);
+    expect((await settingsRows(approved))[0]).toMatchObject({ mode: "single", companyId: only });
+    expect(await audit(approved)).toEqual(expect.not.arrayContaining([expect.objectContaining({ action: "company.approve.auto" })]));
+  });
+
+  it("records multiple beside one company switching would have to approve, or a suspended one", async () => {
+    for (const [status, verified] of [["unreviewed", true], ["needs-info", true], ["suspended", true], ["approved", false]] as const) {
+      const w = await buildInstanceWorld();
+      const id = await putCompany(w, "Only", status, verified);
+      await run(w);
+      expect((await settingsRows(w))[0], status).toMatchObject({ mode: "multiple" });
+      expect((await company(w, id)).status, status).toBe(status);
+    }
+  });
+
+  it("leaves an existing setting alone, and a missing one still reads as multiple until it runs", async () => {
+    const w = await buildInstanceWorld();
+    expect(await w.t.query(api.instance.settings.instance, {})).toMatchObject({ mode: "multiple" });
+    await w.t.run((ctx) => ctx.db.insert("instanceSettings", { mode: "multiple" }));
+    expect(await run(w)).toMatchObject({ changed: 0 });
+    expect(await settingsRows(w)).toEqual([expect.objectContaining({ mode: "multiple" })]);
+  });
+
+  it("is registered in the production migrations", () => {
+    expect(MIGRATIONS).toContain(INSTANCE_DEFAULT_MODE_MIGRATION);
+    expect(decide([])).toEqual({ mode: "single" });
+    const one = (status: Doc<"companies">["status"], domainVerified: boolean) => ({ _id: "c1", status, domainVerified }) as unknown as Doc<"companies">;
+    expect(decide([one("needs-info", false)])).toEqual({ mode: "single" });
+    expect(decide([one("unreviewed", false)])).toEqual({ mode: "single" });
+    expect(decide([one("approved", true)])).toEqual({ mode: "single", companyId: "c1" });
+    expect(decide([one("approved", true), one("unreviewed", false)])).toEqual({ mode: "multiple" });
+    for (const [status, verified] of [["needs-info", true], ["unreviewed", true], ["approved", false], ["suspended", false], ["suspended", true]] as const) expect(decide([one(status, verified)]), status).toEqual({ mode: "multiple" });
   });
 });

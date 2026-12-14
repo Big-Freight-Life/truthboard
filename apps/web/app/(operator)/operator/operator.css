@@ -55,6 +55,7 @@
 .operator-form-grid{display:grid;grid-template-columns:2fr 1fr 1fr;gap:0 12px}
 .operator-row-end{display:flex;justify-content:flex-end;gap:8px;margin-top:14px}
 .operator-button{display:inline-flex;align-items:center;min-height:37px;padding:0 13px;border:1px solid #d8dde3;background:#fff;border-radius:9px;font-size:12px;font-weight:650;color:#10151c;text-decoration:none;cursor:pointer}.operator-button.primary{background:#0f3b31;border-color:#0f3b31;color:#fff}.operator-button.small{min-height:30px;padding:0 10px}.operator-button:disabled{opacity:.55;cursor:not-allowed}
+.operator-button.danger{color:#a1352b}.inst-waiting{display:grid;gap:8px}
 .operator-link{color:#0f3b31;font-weight:650}
 .operator-list{list-style:none;margin:12px 0;padding:0;display:grid;gap:8px}.operator-list li{display:flex;align-items:center;gap:10px;padding:10px 12px;background:#f7f8f9;border-radius:10px}.operator-list li>div{display:grid;flex:1;min-width:0}.operator-list strong{font-size:13px}.operator-list span{font-size:12px;color:#667085}.operator-list .operator-status{flex:none}
 .operator-error{min-height:0;margin-top:10px;font-size:13px;color:#9f372d}.operator-error:empty{display:none}.operator-saved{margin:10px 0 0;font-size:13px;color:#0a6b4d}.operator-saved:empty{display:none}
