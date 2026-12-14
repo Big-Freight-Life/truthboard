@@ -19,7 +19,7 @@ import {
 import { Refusal } from "./guards";
 import { authorize } from "./index";
 import { CONSENT_IN_FORCE, insertUser, tokenOf } from "./world.test-helper";
-import { NAME_BLOCK_PAGE } from "./companies";
+import { NAME_BLOCK_PAGE, releaseOtherClaims } from "./companies";
 
 /**
  * J1: company setup, domain verification and the team, enforced in convex/authz. People sign in with a work email the
@@ -496,10 +496,11 @@ describe("applying name blocks after a rename is bounded (review fix 6)", () => 
     vi.useRealTimers();
   });
 
-  it("revokes in pages of blocks, with one grants read per page, across more than one page", async () => {
+  /** A company with NAME_BLOCK_PAGE + 1 candidates blocking "Acme": the first and the last (second page) hold grants. */
+  async function blockedWorld() {
     const w = await buildCompanyWorld();
     const id = await create(w);
-    const blocked = await w.t.run(async (ctx) => {
+    const ids = await w.t.run(async (ctx) => {
       const job = await ctx.db.insert("jobs", { companyId: id, status: "published" });
       const people: Id<"users">[] = [];
       for (let i = 0; i <= NAME_BLOCK_PAGE; i++) {
@@ -507,30 +508,52 @@ describe("applying name blocks after a rename is bounded (review fix 6)", () => 
         await ctx.db.insert("nameBlocks", { candidateId: c, name: "Acme", nameKey: "acme", createdAt: 1 });
         people.push(c);
       }
-      // Only the last blocker (on the second page) and one other person hold grants here.
+      const first = people[0]!;
       const last = people[NAME_BLOCK_PAGE]!;
-      for (const c of [last, w.ids.candidate]) await ctx.db.insert("revealGrants", { recruiterId: w.ids.sam, companyId: id, jobId: job, candidateId: c, status: "active", createdAt: 1 });
-      return last;
+      for (const c of [first, last, w.ids.candidate]) await ctx.db.insert("revealGrants", { recruiterId: w.ids.sam, companyId: id, jobId: job, candidateId: c, status: "active", createdAt: 1 });
+      return { first, last };
     });
-    await as(w, "sam").mutation(api.employer.company.updateProfile, { companyId: id, ...PROFILE, name: "Acme" });
+    const status = async (candidateId: Id<"users">) => (await w.t.run((ctx) => ctx.db.query("revealGrants").collect())).find((g) => g.candidateId === candidateId)!.status;
+    const rename = (name: string) => ok(as(w, "sam").mutation(api.employer.company.updateProfile, { companyId: id, ...PROFILE, name }));
+    return { w, ...ids, status, rename };
+  }
+
+  it("revokes the first page inside the rename itself, and the remaining pages in scheduled steps", async () => {
+    const { w, first, last, status, rename } = await blockedWorld();
+    await rename("Acme");
+    // Already in the rename's own transaction: the first page of blockers.
+    expect(await status(first)).toBe("revoked");
+    expect(await status(last)).toBe("active");
     await w.t.finishAllScheduledFunctions(vi.runAllTimers);
-    const grants = await w.t.run((ctx) => ctx.db.query("revealGrants").collect());
-    expect(grants.find((g) => g.candidateId === blocked)!.status).toBe("revoked");
-    expect(grants.find((g) => g.candidateId === w.ids.candidate)!.status).toBe("active");
+    expect(await status(last)).toBe("revoked");
+    expect(await status(w.ids.candidate)).toBe("active");
   });
 
-  it("does nothing if the company was renamed again before the step ran", async () => {
-    const w = await buildCompanyWorld();
-    const id = await create(w);
-    await w.t.run(async (ctx) => {
-      const job = await ctx.db.insert("jobs", { companyId: id, status: "published" });
-      await ctx.db.insert("nameBlocks", { candidateId: w.ids.candidate, name: "Acme", nameKey: "acme", createdAt: 1 });
-      await ctx.db.insert("revealGrants", { recruiterId: w.ids.sam, companyId: id, jobId: job, candidateId: w.ids.candidate, status: "active", createdAt: 1 });
-    });
-    await as(w, "sam").mutation(api.employer.company.updateProfile, { companyId: id, ...PROFILE, name: "Acme" });
-    await as(w, "sam").mutation(api.employer.company.updateProfile, { companyId: id, ...PROFILE, name: "Northwind" });
+  it("still applies an intermediate name's blocks when the company is renamed again before a step runs", async () => {
+    const { w, first, last, status, rename } = await blockedWorld();
+    await rename("Acme");
+    await rename("Northwind");
     await w.t.finishAllScheduledFunctions(vi.runAllTimers);
-    expect((await w.t.run((ctx) => ctx.db.query("revealGrants").collect())).map((g) => g.status)).toEqual(["active"]);
+    expect(await status(first)).toBe("revoked");
+    expect(await status(last)).toBe("revoked");
+    expect(await status(w.ids.candidate)).toBe("active");
+  });
+});
+
+describe("releasing other claims skips verified rows (re-review D)", () => {
+  it("never clears a company whose domain is verified, even if old data left two holding the domain", async () => {
+    const w = await buildCompanyWorld();
+    const ids = await w.t.run(async (ctx) => {
+      const row = (domainVerified: boolean, name: string) =>
+        ctx.db.insert("companies", { name, nameKey: name.toLowerCase(), website: "", domain: "northwind.example", domainVerified, status: "unreviewed", revealQuota: 5, verifyToken: `tbv_${name}` });
+      return { winner: await row(true, "Winner"), older: await row(true, "Older"), squatter: await row(false, "Squatter") };
+    });
+    await w.t.run((ctx) => releaseOtherClaims(ctx, "northwind.example"));
+    expect(await company(w, ids.older)).toMatchObject({ domain: "northwind.example", verifyToken: "tbv_Older", domainVerified: true });
+    expect(await company(w, ids.winner)).toMatchObject({ domain: "northwind.example", verifyToken: "tbv_Winner" });
+    expect((await company(w, ids.squatter)).domain).toBeUndefined();
+    const notes = await w.t.run((ctx) => ctx.db.query("companyReviewNotes").collect());
+    expect(notes.map((n) => n.companyId)).toEqual([ids.squatter]);
   });
 });
 

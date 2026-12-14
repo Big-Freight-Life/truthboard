@@ -101,12 +101,13 @@ async function domainTaken(ctx: QueryCtx, domain: string): Promise<boolean> {
 }
 
 /**
- * After `winner` verified `domain`: every other company claiming it loses the claim and is told why. They are all
- * unverified: verification is refused while another company holds the domain verified.
+ * Called right after a company verified `domain` (so it is skipped as verified): every unverified company claiming the
+ * domain loses the claim and is told why. Verification is refused while another company holds the domain verified, so
+ * no other row should be verified; one that is (old data) is still never touched.
  */
-async function releaseOtherClaims(ctx: MutationCtx, domain: string, winner: Id<"companies">): Promise<void> {
+export async function releaseOtherClaims(ctx: MutationCtx, domain: string): Promise<void> {
   for (const row of await companiesWithDomain(ctx, domain)) {
-    if (row._id === winner) continue;
+    if (row.domainVerified) continue;
     await ctx.db.patch(row._id, { domain: undefined, verifyToken: undefined, lastCheckAt: undefined });
     await note(ctx, row._id, "system", "Domain claim released", `Another company verified control of ${domain}, so this company's claim to it was removed. If ${domain} is your company's domain, contact support.`);
     await appendAudit(ctx, { actorId: "system", action: "company.domain.released", targetKind: "company", targetId: row._id });
@@ -285,9 +286,7 @@ export async function updateCompanyProfile(ctx: MutationCtx, capability: Setting
     await appendAudit(ctx, { actorId, action: "company.rename.from", targetKind: "company", targetId: companyId, reason: auditText(company.name) });
     await appendAudit(ctx, { actorId, action: "company.rename.to", targetKind: "company", targetId: companyId, reason: auditText(profile.name) });
   }
-  if (profile.nameKey !== company.nameKey) {
-    await ctx.scheduler.runAfter(0, internal.authz.companies.applyNameBlocksToCompany, { companyId, nameKey: profile.nameKey });
-  }
+  if (profile.nameKey !== company.nameKey) await applyNameBlocksFrom(ctx, companyId, profile.nameKey, null);
   await appendAudit(ctx, { actorId, action: domainChanged ? "company.profile.domain" : "company.profile", targetKind: "company", targetId: companyId });
 }
 
@@ -435,24 +434,26 @@ export const recordDomainCheck = internalMutation({
     if (await domainTaken(ctx, domain)) fail("domain_taken");
     await ctx.db.patch(companyId, { domainVerified: true, verifiedAt: Date.now(), verifiedMethod: method });
     await appendAudit(ctx, { actorId, action: `company.domain.verified.${method}`, targetKind: "company", targetId: companyId });
-    await releaseOtherClaims(ctx, domain, companyId);
+    await releaseOtherClaims(ctx, domain);
   },
 });
 
 /**
- * Internal (scheduled by a rename only): candidates who blocked the company's new name key lose their active grants
- * there. One page of name blocks per run, with one read of the company's active grants, then the next page is
- * scheduled. The gate already denies them through the name key; this only ends grants. Skipped if renamed again since.
+ * Candidates who blocked `nameKey` lose their active grants at the company: one page of name blocks with one read of
+ * the company's active grants, then the next page is scheduled. A rename runs the first page in its own transaction.
+ * The gate already denies them through the live name key; this only ends grants. It runs even if the company was
+ * renamed again meanwhile: revoking for an earlier name is harmless, and skipping would leave that name's grants.
  */
+async function applyNameBlocksFrom(ctx: MutationCtx, companyId: Id<"companies">, nameKey: string, cursor: string | null): Promise<void> {
+  const page = await ctx.db.query("nameBlocks").withIndex("by_name_key", (q) => q.eq("nameKey", nameKey)).paginate({ numItems: NAME_BLOCK_PAGE, cursor });
+  const blocked = new Set<string>(page.page.map((block) => block.candidateId));
+  const grants = await ctx.db.query("revealGrants").withIndex("by_company", (q) => q.eq("companyId", companyId).eq("status", "active")).collect();
+  for (const grant of grants) if (blocked.has(grant.candidateId)) await ctx.db.patch(grant._id, { status: "revoked" });
+  if (!page.isDone) await ctx.scheduler.runAfter(0, internal.authz.companies.applyNameBlocksToCompany, { companyId, nameKey, cursor: page.continueCursor });
+}
+
+/** Internal (scheduled by `applyNameBlocksFrom` only): the next page of a rename's name blocks. */
 export const applyNameBlocksToCompany = internalMutation({
-  args: { companyId: v.id("companies"), nameKey: v.string(), cursor: v.optional(v.string()) },
-  handler: async (ctx, { companyId, nameKey, cursor }) => {
-    const company = await ctx.db.get(companyId);
-    if (!company || company.nameKey !== nameKey) return;
-    const page = await ctx.db.query("nameBlocks").withIndex("by_name_key", (q) => q.eq("nameKey", nameKey)).paginate({ numItems: NAME_BLOCK_PAGE, cursor: cursor ?? null });
-    const blocked = new Set<string>(page.page.map((block) => block.candidateId));
-    const grants = await ctx.db.query("revealGrants").withIndex("by_company", (q) => q.eq("companyId", companyId).eq("status", "active")).collect();
-    for (const grant of grants) if (blocked.has(grant.candidateId)) await ctx.db.patch(grant._id, { status: "revoked" });
-    if (!page.isDone) await ctx.scheduler.runAfter(0, internal.authz.companies.applyNameBlocksToCompany, { companyId, nameKey, cursor: page.continueCursor });
-  },
+  args: { companyId: v.id("companies"), nameKey: v.string(), cursor: v.string() },
+  handler: (ctx, { companyId, nameKey, cursor }) => applyNameBlocksFrom(ctx, companyId, nameKey, cursor),
 });

@@ -1066,7 +1066,7 @@ MC = [
     ("convex/authz/companies.ts", '  if (isFreeEmailDomain(domain)) return fail("free_email_domain");\n', ""),
     ("convex/authz/companies.ts", '  if (!emailMatchesDomain(work, profile.domain)) fail("email_domain_mismatch");\n', ""),
     ("convex/authz/companies.ts", '  if (await domainTaken(ctx, profile.domain)) fail("domain_taken");\n', ""),
-    ("convex/authz/companies.ts", "  if (profile.nameKey !== company.nameKey) {\n    await ctx.scheduler.runAfter(", "  if (false) {\n    await ctx.scheduler.runAfter("),
+    ("convex/authz/companies.ts", "  if (profile.nameKey !== company.nameKey) await applyNameBlocksFrom(ctx, companyId, profile.nameKey, null);", "  if (false) await applyNameBlocksFrom(ctx, companyId, profile.nameKey, null);"),
     ("convex/authz/companies.ts", '    if (company.domainVerified) fail("domain_locked");\n', ""),
     ("convex/authz/companies.ts", '  if (!company.domainVerified) fail("domain_unverified");\n', ""),
     ("convex/authz/companies.ts", '  if (!jobs.some((job) => job.status === "published")) fail("published_job_required");\n', ""),
@@ -1097,8 +1097,9 @@ MC = [
     # (1) a domain is taken only by a verified company; verifying releases every other claim
     ("convex/authz/companies.ts", "  return (await companiesWithDomain(ctx, domain)).some((row) => row.domainVerified);", "  return (await companiesWithDomain(ctx, domain)).length > 0;"),
     ("convex/authz/companies.ts", '    if (await domainTaken(ctx, domain)) fail("domain_taken");\n    await ctx.db.patch(companyId, { domainVerified: true', '    await ctx.db.patch(companyId, { domainVerified: true'),
-    ("convex/authz/companies.ts", "    await releaseOtherClaims(ctx, domain, companyId);\n", ""),
-    ("convex/authz/companies.ts", "    if (row._id === winner) continue;", "    if (false) continue;"),
+    ("convex/authz/companies.ts", "    await releaseOtherClaims(ctx, domain);\n", ""),
+    # (re-review D) a verified row is never released
+    ("convex/authz/companies.ts", "    if (row.domainVerified) continue;", "    if (false) continue;"),
     ("convex/authz/companies.ts", "    await ctx.db.patch(row._id, { domain: undefined, verifyToken: undefined, lastCheckAt: undefined });", "    await ctx.db.patch(row._id, { domain: undefined, lastCheckAt: undefined });"),
     ("convex/authz/companies.ts", "    await ctx.db.patch(row._id, { domain: undefined, verifyToken: undefined, lastCheckAt: undefined });", "    await ctx.db.patch(row._id, { domain: undefined, verifyToken: undefined });"),
     ("convex/authz/companies.ts", '    await note(ctx, row._id, "system", "Domain claim released"', '    if (false) await note(ctx, row._id, "system", "Domain claim released"'),
@@ -1127,9 +1128,9 @@ MC = [
     ("convex/authz/companies.ts", "    if (out.length + ch.length > 128) break;", "    if (out.length > 128) break;"),
     ("convex/authz/companies.ts", '  for (const ch of text.replace(/[\\u0000-\\u001f\\u007f]/g, " ")) {', "  for (const ch of text) {"),
     # (6) name blocks after a rename: paged, one grants read per page, skipped if renamed again
-    ("convex/authz/companies.ts", "    if (!company || company.nameKey !== nameKey) return;", "    if (!company) return;"),
-    ("convex/authz/companies.ts", '    for (const grant of grants) if (blocked.has(grant.candidateId)) await ctx.db.patch(grant._id, { status: "revoked" });', '    for (const grant of grants) await ctx.db.patch(grant._id, { status: "revoked" });'),
-    ("convex/authz/companies.ts", "    if (!page.isDone) await ctx.scheduler.runAfter(", "    if (false) await ctx.scheduler.runAfter("),
+    # (re-review B) the first page in the rename, the rest scheduled, whatever the name is by then
+    ("convex/authz/companies.ts", '  for (const grant of grants) if (blocked.has(grant.candidateId)) await ctx.db.patch(grant._id, { status: "revoked" });', '  for (const grant of grants) await ctx.db.patch(grant._id, { status: "revoked" });'),
+    ("convex/authz/companies.ts", "  if (!page.isDone) await ctx.scheduler.runAfter(", "  if (false) await ctx.scheduler.runAfter("),
     # (2) the company sees only the optional message, never the internal reason; (5) review needs a submitted, verified company
     ("convex/authz/operatorCompanies.ts", "    await companyNote(ctx, companyId, REVIEW_LABEL[outcome], toCompany);", "    await companyNote(ctx, companyId, REVIEW_LABEL[outcome], why);"),
     ("convex/authz/operatorCompanies.ts", '    await companyNote(ctx, companyId, "Suspended", toCompany);', '    await companyNote(ctx, companyId, "Suspended", why);'),
@@ -1138,7 +1139,11 @@ MC = [
     ("convex/authz/operatorCompanies.ts", "...(message ? { text: message } : {})", "text: message ?? \"\""),
     ("convex/authz/operatorCompanies.ts", '    if (company.submittedAt === undefined) throw new ConvexError("not_submitted");\n', ""),
     ("convex/authz/operatorCompanies.ts", '    if (!company.domainVerified) throw new ConvexError("domain_unverified");\n', ""),
-    ("convex/authz/operatorCompanies.ts", "      .filter((company) => company.submittedAt !== undefined)\n", ""),
+    ("convex/authz/operatorCompanies.ts", "      .filter((company) => !AWAITING_REVIEW.has(company.status) || company.submittedAt !== undefined)\n", ""),
+    # (re-review A) only the statuses awaiting review need a submission; approved, rejected and suspended always list
+    ("convex/authz/operatorCompanies.ts", "      .filter((company) => !AWAITING_REVIEW.has(company.status) || company.submittedAt !== undefined)", "      .filter((company) => company.submittedAt !== undefined)"),
+    ("convex/authz/operatorCompanies.ts", 'const AWAITING_REVIEW: ReadonlySet<string> = new Set(["unreviewed", "needs-info"]);', 'const AWAITING_REVIEW: ReadonlySet<string> = new Set(["unreviewed"]);'),
+    ("convex/authz/operatorCompanies.ts", 'const AWAITING_REVIEW: ReadonlySet<string> = new Set(["unreviewed", "needs-info"]);', 'const AWAITING_REVIEW: ReadonlySet<string> = new Set(["needs-info"]);'),
 ]
 
 # Egress package mutations (J1 review): the DNS TXT lookup's name rules and limits. Run from packages/egress.

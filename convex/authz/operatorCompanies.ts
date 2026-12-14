@@ -30,6 +30,8 @@ async function operatorOnly(ctx: MutationCtx, request: RequestFor<"operator.comp
  * operator's internal reason is a separate field that goes to the audit log only and never reaches the company.
  */
 const REVIEW_LABEL = { approved: "Approved", rejected: "Rejected", "needs-info": "Needs info" } as const;
+/** Statuses that wait for the operator's review: listed in the queue only once the company was submitted. */
+const AWAITING_REVIEW: ReadonlySet<string> = new Set(["unreviewed", "needs-info"]);
 async function companyNote(ctx: MutationCtx, companyId: Id<"companies">, action: string, message: string | null) {
   await ctx.db.insert("companyReviewNotes", { companyId, from: "operator", action, ...(message ? { text: message } : {}), at: Date.now() });
 }
@@ -56,9 +58,11 @@ export const queue = mutation({
       ? await ctx.db.query("companies").withIndex("by_creation_time").collect() // full-read: the operator asked for the whole review queue
       : await ctx.db.query("companies").withIndex("by_status", (q) => q.eq("status", wanted)).collect();
     await appendAudit(ctx, { actorId: actor.userId, action: "company.queue.read", targetKind: "queue", targetId: wanted ?? "all" });
-    // (J1) Only companies their Admin submitted for review (verified domain and a published job) are in the queue.
+    // (J1) A company waiting for review (unreviewed, needs-info) is listed once its Admin submitted it (verified domain,
+    // a published job). Approved, rejected and suspended companies are always listed, submitted or not (e.g. approved
+    // automatically on a single-company instance), so the operator can always reach Suspend and Reinstate.
     return companies
-      .filter((company) => company.submittedAt !== undefined)
+      .filter((company) => !AWAITING_REVIEW.has(company.status) || company.submittedAt !== undefined)
       .map((company) => ({
         id: company._id,
         name: company.name,

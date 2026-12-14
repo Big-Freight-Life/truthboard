@@ -70,14 +70,31 @@ describe("queue and view (operator reads are audited)", () => {
     expect(suspended.map((r) => r.id)).toEqual([middle]);
   });
 
-  it("lists only companies that were submitted for review, with or without a status filter", async () => {
+  it("lists reviewable companies only once submitted, with or without a status filter", async () => {
     const w = await buildWorld();
     const submitted = await newCompany(w, "unreviewed");
     const draft = await newCompany(w, "unreviewed", false);
+    const askedButNotSubmitted = await newCompany(w, "needs-info", false);
     const all = (await as(w, "operator").mutation(api.authz.operatorCompanies.queue, {})).map((r) => r.id);
     expect(all).toContain(submitted);
     expect(all).not.toContain(draft);
+    expect(all).not.toContain(askedButNotSubmitted);
     expect((await as(w, "operator").mutation(api.authz.operatorCompanies.queue, { status: "unreviewed" })).map((r) => r.id)).toEqual([submitted]);
+    expect((await as(w, "operator").mutation(api.authz.operatorCompanies.queue, { status: "needs-info" })).map((r) => r.id)).toEqual([]);
+  });
+
+  it("always lists approved, rejected and suspended companies, submitted or not, so the operator can reach Suspend", async () => {
+    const w = await buildWorld();
+    // e.g. approved automatically on a single-company instance (IN1), or a row from before submission existed
+    const approved = await newCompany(w, "approved", false);
+    const rejected = await newCompany(w, "rejected", false);
+    const suspended = await newCompany(w, "suspended", false);
+    const all = (await as(w, "operator").mutation(api.authz.operatorCompanies.queue, {})).map((r) => r.id);
+    for (const id of [approved, rejected, suspended]) expect(all).toContain(id);
+    for (const [status, id] of [["approved", approved], ["rejected", rejected], ["suspended", suspended]] as const) {
+      expect((await as(w, "operator").mutation(api.authz.operatorCompanies.queue, { status })).map((r) => r.id)).toContain(id);
+    }
+    expect(await fail(as(w, "operator").mutation(api.authz.operatorCompanies.suspend, { companyId: approved, reason: "fraud report" }))).toBe("ok");
   });
 
   it("view returns company, job and membership-role metadata with no people and no candidate data", async () => {
