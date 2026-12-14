@@ -65,6 +65,10 @@ describe("(RL1) the token bucket", () => {
     expect((await take(t, { now: T0 + limit.refillEveryMs })).ok).toBe(false);
     // Half an interval later there is half a token: still refused, half an interval to wait.
     expect(await take(t, { now: T0 + 1.5 * limit.refillEveryMs })).toEqual({ ok: false, retryAfterMs: limit.refillEveryMs / 2 });
+    // Remaining counts whole tokens only: 1.5 available, one taken, half a token left shows as 0.
+    const t2 = world();
+    for (let i = 0; i < 3; i++) await take(t2, { now: T0 });
+    expect(await take(t2, { now: T0 + 1.5 * limit.refillEveryMs })).toEqual({ ok: true, remaining: 0 });
     // A day later the bucket is full again, but no fuller than capacity.
     const later = T0 + 24 * HOUR;
     const results = [];
@@ -98,6 +102,16 @@ describe("(RL1) the token bucket", () => {
     const [bucket] = await buckets(t);
     expect(bucket!.tokens).toBe(0);
     expect(bucket!.updatedAt).toBe(T0);
+  });
+
+  it("a take granted while the clock is behind keeps the later time, so it cannot earn back refill it never waited for", async () => {
+    const t = world();
+    await take(t, { now: T0 });
+    await take(t, { now: T0 });
+    expect(await take(t, { now: T0 - HOUR })).toEqual({ ok: true, remaining: 0 });
+    expect((await buckets(t))[0]!.updatedAt).toBe(T0);
+    // Back at T0 no time has passed since the bucket's last take: still empty.
+    expect(await take(t, { now: T0 })).toEqual({ ok: false, retryAfterMs: limit.refillEveryMs });
   });
 
   it("keeps one bucket per use and subject, keyed by a hash that holds neither", async () => {
@@ -199,6 +213,8 @@ describe("(RL1) limits hold under concurrency", () => {
     const t = world();
     expect(await outcome(t.mutation(internal.authz.rateLimitSmoke.take, { subject: "x", capacity: 1 }))).toBe("rate_limit_smoke_disabled");
     expect(await outcome(t.action(internal.authz.rateLimitSmoke.burst, { subject: "x", capacity: 1, attempts: 2 }))).toBe("rate_limit_smoke_disabled");
+    // The burst checks the gate itself, before anything else.
+    expect(await outcome(t.action(internal.authz.rateLimitSmoke.burst, { subject: "x", capacity: 1, attempts: 0 }))).toBe("rate_limit_smoke_disabled");
     expect(await buckets(t)).toEqual([]);
   });
 
