@@ -67,8 +67,13 @@ const snapshot = (w: World) =>
   }));
 const records = (w: World) => w.t.run((ctx) => ctx.db.query("migrations").collect());
 const audit = (w: World) => w.t.run((ctx) => ctx.db.query("auditLog").collect());
+/** Settles the promise and asserts the refusal code, so a promise that resolves fails as an assertion. */
 const expectCode = async (promise: Promise<unknown>, code: string) => {
-  await expect(promise).rejects.toMatchObject({ data: code });
+  const outcome = await promise.then(
+    () => "resolved",
+    (error: unknown) => (error as { data?: unknown }).data ?? String(error),
+  );
+  expect(outcome).toBe(code);
 };
 
 describe("(SC1) migration registry", () => {
@@ -272,8 +277,15 @@ describe("(SC1) dry run, resume, record and audit", () => {
     // A failure that happened before any batch was recorded still leaves a record; a finished run is never marked failed.
     await w.t.run((ctx) => migrations.recordFailure(ctx, closeDraftJobs.id, false));
     await w.t.run((ctx) => migrations.recordFailure(ctx, lowerWebsites.id, false));
-    const byId = Object.fromEntries((await records(w)).map((r) => [r.migrationId, r.status]));
-    expect(byId).toEqual({ [lowerWebsites.id]: "done", [closeDraftJobs.id]: "failed" });
+    const byId = Object.fromEntries((await records(w)).map((r) => [r.migrationId, [r.dryRun, r.status]]));
+    expect(byId).toEqual({ [lowerWebsites.id]: [false, "done"], [closeDraftJobs.id]: [false, "failed"] });
+    // A dry run's failure is recorded as a dry run.
+    await w.t.run((ctx) => migrations.recordFailure(ctx, closeDraftJobs.id, true));
+    expect((await records(w)).map((r) => [r.migrationId, r.dryRun, r.status])).toEqual([
+      [lowerWebsites.id, false, "done"],
+      [closeDraftJobs.id, false, "failed"],
+      [closeDraftJobs.id, true, "failed"],
+    ]);
   });
 
   it("runToEnd stops a run that never finishes", async () => {
@@ -289,6 +301,23 @@ describe("(SC1) the migration functions are internal and run the production regi
       const fn = migrations[name] as unknown as { isInternal?: boolean; isPublic?: boolean };
       expect(fn.isInternal, name).toBe(true);
       expect(fn.isPublic, name).not.toBe(true);
+    }
+  });
+
+  it("status lists every record, oldest first, with ids, counts and times only", async () => {
+    const w = await buildWorld();
+    await seed(w);
+    await toEnd(w, FIXTURES, lowerWebsites.id, true);
+    await toEnd(w, FIXTURES, lowerWebsites.id, false);
+    await step(w, FIXTURES, closeDraftJobs.id, false);
+    const status = await w.t.query(internal.authz.migrations.status, {});
+    expect(status.map((r) => [r.migrationId, r.dryRun, r.status, r.batches, r.changed])).toEqual([
+      [lowerWebsites.id, true, "done", 4, 3],
+      [lowerWebsites.id, false, "done", 4, 3],
+      [closeDraftJobs.id, false, "done", 1, 2],
+    ]);
+    for (const row of status) {
+      expect(Object.keys(row).sort()).toEqual(["batches", "changed", "dryRun", "finished", "migrationId", "started", "status"]);
     }
   });
 

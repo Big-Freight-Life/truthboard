@@ -80,6 +80,20 @@ The actor comes from `resolveSession` (`convex/identity`, the identity adapter's
 
 Operators: there is deliberately no candidate-data operation for them, and rev 9 operator payloads go through `operatorFields`.
 
+## Schema, indexes and migrations (SC1)
+
+- **One schema per domain:** `convex/identity/schema.ts`, `convex/authz/schema.ts` and `convex/candidate/schema.ts` each export their tables; `convex/schema.ts` composes them with `composeTables`, which refuses a table two domains define (a plain spread would let the later one silently replace it). `convex/schema.test.ts` pins that every authz table is protected and that no other domain defines a protected table. A new domain adds `convex/<domain>/schema.ts` and one line in `convex/schema.ts`.
+- **Every query uses an index:** `findUnindexedQueries` (in `scripts/import-boundary.mjs`, run by the scripts tests) refuses any `db.query(...)` in `convex/` that is not followed directly by `.withIndex(...)` or `.withSearchIndex(...)`. The creation-time index counts, so a deliberate whole-table read (the log chain check, the operator's full company queue) is still possible, but it is written out and reviewable. Test-only setup that defines no Convex function is not checked.
+- **Migrations** live in `migrations.ts`, because only authz may write protected tables:
+  - A migration has an id `YYYY-MM-DD-NN-name` and a `batch(ctx, { cursor, batchSize, dryRun })` that handles one page and returns `{ cursor, done, changed }`. It must be idempotent: skip and do not count a row that is already migrated.
+  - Add it to the end of `MIGRATIONS` (ids unique and in order; `checkRegistry` enforces it) with its own test. Being in the registry also puts it in the run-twice test and the CI check.
+  - Each batch and its record in the protected `migrations` table commit together, so a stopped run resumes from the recorded cursor. A batch that is not done must move the cursor.
+  - A dry run gets a database whose writes throw (`dry_run_write`), so a migration that forgets `dryRun` fails instead of writing.
+  - A finished real run is never run again and writes one audit entry (actor `system`, action `migration.done`). A new dry run always starts from the beginning.
+  - All migration functions are internal. An operator runs them with `npx convex run authz/migrations:runAll '{"dryRun": true}'` (then `false`), or one with `authz/migrations:run`; `authz/migrations:status` lists the records.
+  - CI runs every registered migration twice against the seeded local deployment (`scripts/ci/migrations-twice.sh`): dry run, run, run again (must be skipped), then a fresh dry run (must find nothing left to change).
+- Schema freeze still waits on S6.
+
 ## Known limits (tracked)
 
 - `verifyChain` cannot see removal of the newest entries; it returns `length` so an externally stored checkpoint can (part of the 2B design).
