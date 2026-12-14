@@ -76,6 +76,9 @@ describe("(Z2) operator operations", () => {
       for (const field of ["requestText", "evidence", "candidateName", "candidateId"] as const) {
         expect(() => operatorFields(capability, row, ["status", field])).toThrow("forbidden");
       }
+      // A field on no list is refused too, not only the never-list.
+      expect(() => operatorFields(capability, { status: "open", message: "hello", email: "a@b.example" }, ["message"])).toThrow("forbidden");
+      expect(() => operatorFields(capability, { status: "open", message: "hello", email: "a@b.example" }, ["email"])).toThrow("forbidden");
     }
   });
 
