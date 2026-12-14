@@ -170,15 +170,21 @@ describe("(Z2) operator operations", () => {
       w.t.withIdentity(who(name)).run((ctx) => operatorRead(ctx, { op: "operator.support" }, async (capability) => operatorFields(capability, row, ["_id", "status"])));
     expect(await read("operator")).toEqual({ _id: w.ids.job, status: "open" });
     let ran = false;
-    await expect(
-      w.t.withIdentity(who("admin")).run((ctx) =>
+    const outcome = await w.t
+      .withIdentity(who("admin"))
+      .run((ctx) =>
         operatorRead(ctx, { op: "operator.support" }, async () => {
           ran = true;
           return null;
         }),
-      ),
-    ).rejects.toThrow("forbidden");
+      )
+      .then(
+        () => "resolved",
+        (error: unknown) => String(error),
+      );
+    // Assertions (not a rejected matcher), so the mutation sweep counts a missing check as caught.
     expect(ran).toBe(false);
+    expect(outcome).toContain("forbidden");
     // Type checks only: never called.
     const typeOnly = (ctx: QueryCtx) => {
       // @ts-expect-error a raw row is not an operator payload
