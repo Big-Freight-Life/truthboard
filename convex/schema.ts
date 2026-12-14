@@ -2,6 +2,10 @@ import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
 import { identityProviderValidator } from "./identity/adapter";
 
+const consentPointsValidator = v.object({ age: v.boolean(), score: v.boolean(), reveal: v.boolean(), human: v.boolean() });
+const consentRecordValidator = v.object({ version: v.string(), acceptedAt: v.number(), points: consentPointsValidator });
+const notificationChannels = v.object({ app: v.boolean(), email: v.boolean() });
+
 // PROVISIONAL (Plan 2 section 5): 2A tables only; counsel answers in 2B may change them.
 // Tables marked "stub" exist so authorization denials are testable now; their owning plans extend them.
 export default defineSchema({
@@ -22,7 +26,10 @@ export default defineSchema({
     tokenIdentifier: v.string(),
     userId: v.id("users"),
     createdAt: v.number(),
-  }).index("by_provider_subject", ["provider", "subject"]),
+  })
+    .index("by_provider_subject", ["provider", "subject"])
+    // C4: the candidate's own links, for their data export.
+    .index("by_user", ["userId"]),
 
   // ID1: insert-only record of every verified identity-provider webhook event, so a replay is recognised and ignored.
   // A `user.deleted` row also signs the subject out for good; the deletion slice (S6) consumes these rows.
@@ -39,6 +46,10 @@ export default defineSchema({
 
   companies: defineTable({
     name: v.string(),
+    // C4: core `companyNameKey(name)`, so a candidate's block by typed name finds the company's grants through
+    // `by_name_key`. Whoever creates or renames a company must set it. The candidate gate does not rely on it: it
+    // matches the live `name` on every read.
+    nameKey: v.optional(v.string()),
     website: v.string(),
     domainVerified: v.boolean(),
     // `needs-info` behaves like `unreviewed`: no candidate data, no reveals. Only `approved` unlocks anything.
@@ -55,7 +66,7 @@ export default defineSchema({
     statusBeforeSuspension: v.optional(
       v.union(v.literal("unreviewed"), v.literal("approved"), v.literal("rejected"), v.literal("needs-info")),
     ),
-  }),
+  }).index("by_name_key", ["nameKey"]),
 
   memberships: defineTable({
     companyId: v.id("companies"),
@@ -74,18 +85,53 @@ export default defineSchema({
     status: v.union(v.literal("draft"), v.literal("published"), v.literal("closed")),
   }).index("by_company", ["companyId"]),
 
-  // Stub: Plan 3 owns candidate settings.
+  // Candidate settings (C4 extends the Plan 3 stub). `consent` is the accepted consent text (spec 5 step 2) and
+  // `rightsAttestedAt` the publication-rights attestation (step 3): employers see the candidate only while the consent
+  // is the current version with every point on and rights are attested (core `readyForEmployers`, read by authz's
+  // candidate gate). Self-access never depends on them.
   candidateSettings: defineTable({
     userId: v.id("users"),
     visible: v.boolean(),
     deleted: v.boolean(),
+    consent: v.optional(consentRecordValidator),
+    rightsAttestedAt: v.optional(v.number()),
+  }).index("by_user", ["userId"]),
+
+  // C4: every consent and rights change, for the candidate's history and export. Insert-only.
+  consentHistory: defineTable({
+    candidateId: v.id("users"),
+    kind: v.union(v.literal("consent"), v.literal("rights")),
+    version: v.string(),
+    points: v.optional(consentPointsValidator),
+    at: v.number(),
+  }).index("by_candidate", ["candidateId"]),
+
+  // C4: identity fields (spec 4, 7.5). Read only by the candidate until the reveal slice adds the employer identity
+  // reader behind `employer.identity`.
+  candidateProfiles: defineTable({
+    userId: v.id("users"),
+    name: v.string(),
+    linkedinUrl: v.string(),
+    bio: v.string(),
+    updatedAt: v.number(),
   }).index("by_user", ["userId"]),
 
   // Candidate blocks a company. Never restored automatically on unblock.
   blocks: defineTable({
     candidateId: v.id("users"),
     companyId: v.id("companies"),
-  }).index("by_candidate_company", ["candidateId", "companyId"]),
+    createdAt: v.optional(v.number()),
+  }).index("by_candidate_company", ["candidateId", "companyId"]).index("by_candidate", ["candidateId"]),
+
+  // C4: a block by typed company name, matched on core `companyNameKey` (NFKC, trimmed, case-insensitive) when an
+  // employer reads, so it also covers a company created later. Stored without looking companies up, so blocking can't
+  // tell the candidate which companies exist.
+  nameBlocks: defineTable({
+    candidateId: v.id("users"),
+    name: v.string(),
+    nameKey: v.string(),
+    createdAt: v.number(),
+  }).index("by_candidate_key", ["candidateId", "nameKey"]),
 
   // Stub: Plan 6 owns reveal. Scope is exactly one recruiter, company, job and candidate.
   revealGrants: defineTable({
@@ -229,4 +275,23 @@ export default defineSchema({
     createdAt: v.number(),
     updatedAt: v.number(),
   }).index("by_candidate", ["candidateId"]).index("by_source", ["sourceId"]),
+
+  // C4: a person's notification choices per kind of update (in-app, email), through `self.notifications` (Z2), so
+  // keyed by user. Reveals and other always-sent notices ignore them. NT1 reads them when it delivers.
+  notificationPrefs: defineTable({
+    userId: v.id("users"),
+    prefs: v.object({ updates: notificationChannels, replies: notificationChannels, policy: notificationChannels, invites: notificationChannels }),
+    updatedAt: v.number(),
+  }).index("by_user", ["userId"]),
+
+  // C4: a candidate's request for a human review or a correction. RQ1 routes requests about a job to its employer;
+  // until then every request waits as `open`. The operator will see status and age only, never the detail.
+  candidateRequests: defineTable({
+    candidateId: v.id("users"),
+    type: v.union(v.literal("review"), v.literal("correct")),
+    receiptId: v.optional(v.id("receipts")),
+    detail: v.string(),
+    status: v.literal("open"),
+    createdAt: v.number(),
+  }).index("by_candidate", ["candidateId"]),
 });

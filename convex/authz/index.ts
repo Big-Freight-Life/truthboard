@@ -1,3 +1,4 @@
+import { companyNameKey, readyForEmployers } from "@truthboard/core";
 import type { Id } from "../_generated/dataModel";
 import type { QueryCtx } from "../_generated/server";
 import { resolveSession } from "../identity/resolveSession";
@@ -78,7 +79,8 @@ const allow = <R extends AuthzRequest>(
 
 /**
  * Candidate-level gates for an employer reading one candidate for one job: the candidate exists, is visible
- * and not deleted, does not block the company, and has an allowing eligibility decision. Per-row filters for
+ * and not deleted, has the current consent in force and rights attested (C4), does not block the company by id or by
+ * name, and has an allowing eligibility decision. Per-row filters for
  * list reads must call this for every candidate, on every read.
  */
 export async function candidateGate(
@@ -90,11 +92,22 @@ export async function candidateGate(
   const settings = await ctx.db.query("candidateSettings").withIndex("by_user", (q) => q.eq("userId", scope.candidateId)).unique();
   if (settings?.deleted) return "candidate_deleted";
   if (!settings || !settings.visible) return "candidate_hidden";
+  // C4: hidden until the current consent is accepted with every point on and publication rights are attested.
+  if (!readyForEmployers({ consent: settings?.consent, rightsAttestedAt: settings?.rightsAttestedAt })) return "consent_not_in_force";
   const block = await ctx.db
     .query("blocks")
     .withIndex("by_candidate_company", (q) => q.eq("candidateId", scope.candidateId).eq("companyId", scope.companyId))
     .first();
   if (block) return "candidate_blocks_company";
+  // C4: a block by typed name covers whichever company has that name now, including one created after the block.
+  const company = await ctx.db.get(scope.companyId);
+  const nameKey = company ? companyNameKey(company.name) : "";
+  if (!company || nameKey.length === 0) return "company_not_found";
+  const nameBlock = await ctx.db
+    .query("nameBlocks")
+    .withIndex("by_candidate_key", (q) => q.eq("candidateId", scope.candidateId).eq("nameKey", nameKey))
+    .first();
+  if (nameBlock) return "candidate_blocks_company";
   const eligibility = await ctx.db
     .query("eligibilityDecisions")
     .withIndex("by_pair", (q) => q.eq("candidateId", scope.candidateId).eq("jobId", scope.jobId))

@@ -340,3 +340,16 @@ test('(Z2) the operator payload types and the picker are named only in the contr
     assert.equal(has(file, 'export type OperatorPayload<T> = T; export type OperatorResult<T> = T; export function pickOperatorFields() {}'), false, `${file} home`);
   }
 });
+
+test('C4 tables: profiles, consent history and name blocks are protected; upload tickets are candidate-owned (requests and notification choices are Z2 tables)', () => {
+  for (const table of ['candidateProfiles', 'consentHistory', 'nameBlocks']) {
+    for (const file of ['convex/candidate/x.ts', 'convex/jobs/list.ts']) {
+      assert.ok(findViolations([{ file, text: `ctx.db.query("${table}").collect()` }]).length >= 1, `${file} ${table}`);
+    }
+    assert.deepEqual(findViolations([{ file: 'convex/authz/x.ts', text: `ctx.db.query("${table}").collect()` }]), [], table);
+  }
+  for (const table of ['uploadTickets']) {
+    assert.ok(findViolations([{ file: 'convex/jobs/list.ts', text: `ctx.db.query("${table}").collect()` }]).length >= 1, table);
+    assert.deepEqual(findViolations([{ file: 'convex/candidate/x.ts', text: `ctx.db.query("${table}").collect()` }]), [], table);
+  }
+});

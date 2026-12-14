@@ -86,3 +86,44 @@ describe("e2e seed: the seeded candidate is a stand-in identity like any other",
     }
   });
 });
+
+describe("e2e seed: C4 account state", () => {
+  beforeEach(() => {
+    vi.stubEnv("TRUTHBOARD_E2E_SEED", "1");
+    vi.stubEnv("CONVEX_CLOUD_URL", "http://127.0.0.1:3210");
+  });
+  afterEach(() => vi.unstubAllEnvs());
+  const me = (t: ReturnType<typeof convexTest>) => t.withIdentity({ subject: "e2e-candidate", issuer: STAND_IN_ISSUER });
+  const run = (t: ReturnType<typeof convexTest>, scenario: "default" | "new" | "activity") =>
+    t.mutation(internal.authz.e2eSeed.seedCandidate, { subject: "e2e-candidate", scenario });
+
+  it("seeds an onboarded candidate by default and a not-yet-onboarded one for `new`", async () => {
+    const t = convexTest(schema, modules);
+    await run(t, "default");
+    expect(await me(t).query(api.candidate.account.status, {})).toMatchObject({ onboarded: true, visibleToEmployers: true });
+    await run(t, "new");
+    expect(await me(t).query(api.candidate.account.status, {})).toMatchObject({ onboarded: false, visibleToEmployers: false, profile: null, consent: null });
+  });
+
+  it("clears blocks, requests, notification choices and consent history on every seed", async () => {
+    const t = convexTest(schema, modules);
+    await run(t, "default");
+    await me(t).mutation(api.candidate.blocks.blockName, { name: "Acme" });
+    await me(t).mutation(api.candidate.requests.create, { type: "review", detail: "Please review my evidence." });
+    await me(t).mutation(api.candidate.notifications.save, { prefs: { updates: { app: false, email: false }, replies: { app: true, email: true }, policy: { app: true, email: false }, invites: { app: true, email: true } } });
+    await run(t, "default");
+    expect((await me(t).query(api.candidate.blocks.list, {})).names).toEqual([]);
+    expect(await me(t).query(api.candidate.requests.list, {})).toEqual([]);
+    expect((await me(t).query(api.candidate.notifications.get, {})).updates).toEqual({ app: true, email: true });
+    expect(await me(t).query(api.candidate.account.consentHistory, {})).toEqual([]);
+  });
+
+  it("gives the `activity` candidate an access entry from a seeded company they can block", async () => {
+    const t = convexTest(schema, modules);
+    await run(t, "activity");
+    const log = await me(t).query(api.candidate.activity.accessLog, {});
+    expect(log).toEqual([expect.objectContaining({ companyName: "Northwind Analytics", blocked: false })]);
+    await me(t).mutation(api.candidate.blocks.blockCompany, { companyId: log[0]!.companyId! });
+    expect((await me(t).query(api.candidate.activity.accessLog, {}))[0]!.blocked).toBe(true);
+  });
+});

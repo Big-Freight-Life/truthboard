@@ -92,6 +92,6 @@ test.describe('candidate workspace (stand-in candidate session, seeded receipts)
     await page.getByRole('button', { name: 'Preview as recruiter' }).click();
     await page.getByRole('button', { name: 'My scores' }).click();
     expect(await page.locator('body').evaluate((body) => body.scrollWidth)).toBeLessThanOrEqual(390);
-    await expect(page.getByRole('button', { name: 'Ask for a review' })).toBeDisabled();
+    await expect(page.getByRole('link', { name: 'Ask for a review' })).toHaveAttribute('href', '/candidate/settings/data');
   });
 });
