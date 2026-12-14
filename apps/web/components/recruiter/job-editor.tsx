@@ -183,7 +183,7 @@ function Editor({ job, options }: { job: Job; options: FormOptions | undefined }
           <div className="rc-job-details">
             <div className="rc-field"><label htmlFor="job-employment-type">Employment type</label><select id="job-employment-type" value={form.employmentType} disabled={closed} onChange={(e) => field('employmentType')(e.target.value)}>{(options?.employmentTypes ?? [form.employmentType]).map((x) => <option key={x}>{x}</option>)}</select></div>
             <div className="rc-field"><label htmlFor="job-work-mode">Work arrangement</label><select id="job-work-mode" value={form.workMode} disabled={closed} onChange={(e) => field('workMode')(e.target.value)}>{(options?.workModes ?? [form.workMode]).map((x) => <option key={x}>{x}</option>)}</select></div>
-            <fieldset className="rc-field"><legend>Pay range <em>(optional)</em></legend><div className="rc-pay-range">
+            <fieldset className="rc-field"><legend>Pay range <em>(needed to publish)</em></legend><div className="rc-pay-range">
               <label><span className="rc-sr">Minimum pay in dollars</span><input id="job-pay-min" className="rc-input" type="number" min={0} step={1} placeholder="Minimum" value={form.payMin} disabled={closed} onChange={(e) => field('payMin')(e.target.value)} /></label><span>to</span>
               <label><span className="rc-sr">Maximum pay in dollars</span><input id="job-pay-max" className="rc-input" type="number" min={0} step={1} placeholder="Maximum" value={form.payMax} disabled={closed} onChange={(e) => field('payMax')(e.target.value)} /></label>
             </div></fieldset>

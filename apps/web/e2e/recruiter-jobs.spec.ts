@@ -62,6 +62,8 @@ test.describe('recruiter jobs (J2: jobs, requirements, clarity check, weights)',
     // An empty brief: must-fix items, so Publish is disabled.
     await expect(finding(page, 'Describe the work in more detail').getByText('Required')).toBeVisible();
     await expect(finding(page, 'Add a concrete pay range').getByText('Required')).toBeVisible();
+    // The pay range is needed to publish, so the form doesn't call it optional.
+    await expect(page.getByRole('group', { name: 'Pay range (needed to publish)' })).toBeVisible();
     await expect(publishLine(page)).toHaveText('Resolve the required items before publishing.');
     await expect(page.getByRole('button', { name: 'Publish job' })).toBeDisabled();
 

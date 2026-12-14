@@ -104,6 +104,28 @@ describe("creating a job", () => {
     }
   });
 
+  it("on a single-company instance (IN1), publishing still needs an approved company with a verified domain", async () => {
+    const cases = [
+      { status: "unreviewed", domainVerified: false, expected: "company_not_approved" },
+      { status: "unreviewed", domainVerified: true, expected: "company_not_approved" },
+      { status: "approved", domainVerified: false, expected: "company_domain_unverified" },
+      { status: "suspended", domainVerified: true, expected: "company_not_approved" },
+      { status: "approved", domainVerified: true, expected: "ok" },
+    ] as const;
+    for (const c of cases) {
+      const w = await buildJobsWorld();
+      await w.t.run((ctx) => ctx.db.insert("instanceSettings", { mode: "single", companyId: w.ids.company }));
+      const id = await create(w);
+      await w.t.run((ctx) => ctx.db.patch(w.ids.company, { status: c.status, domainVerified: c.domainVerified }));
+      const label = `${c.status}, verified ${c.domainVerified}`;
+      const decision = await as(w, "recruiter").run((ctx) => authorize(ctx, { op: "employer.jobs", companyId: w.ids.company, access: "publish" }));
+      expect(decision.allowed ? "ok" : decision.reason, label).toBe(c.expected);
+      // The API answers with the opaque code, and publishes nothing.
+      expect(await outcome(publish(w, id)), label).toBe(c.expected === "ok" ? "ok" : "forbidden");
+      expect((await job(w, id)).status, label).toBe(c.expected === "ok" ? "published" : "draft");
+    }
+  });
+
   it("lets a company that isn't approved yet prepare drafts, as spec 6 step 2", async () => {
     const w = await buildJobsWorld("unreviewed");
     expect(await outcome(create(w, "admin"))).toBe("ok");

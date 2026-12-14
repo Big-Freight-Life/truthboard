@@ -107,7 +107,7 @@ function RoleFields({ options, prefix }: { options: FormOptions | undefined; pre
     <div className="rc-field"><label htmlFor={`${prefix}-city`}>City <em>(optional)</em></label><input id={`${prefix}-city`} className="rc-input" name="city" maxLength={options?.limits.city ?? 80} placeholder="e.g. Austin" /></div>
     <div className="rc-field"><label htmlFor={`${prefix}-type`}>Employment type</label><select id={`${prefix}-type`} name="employmentType" defaultValue="Full-time">{(options?.employmentTypes ?? ['Full-time']).map((x) => <option key={x}>{x}</option>)}</select></div>
     <div className="rc-field"><label htmlFor={`${prefix}-mode`}>Work arrangement</label><select id={`${prefix}-mode`} name="workMode" defaultValue="Hybrid">{(options?.workModes ?? ['Hybrid']).map((x) => <option key={x}>{x}</option>)}</select></div>
-    <fieldset className="rc-field"><legend>Pay range <em>(optional)</em></legend><div className="rc-pay-range">
+    <fieldset className="rc-field"><legend>Pay range <em>(needed to publish)</em></legend><div className="rc-pay-range">
       <label><span className="rc-sr">Minimum pay in dollars</span><input className="rc-input" name="payMin" type="number" min={0} step={1} placeholder="Minimum" /></label><span>to</span>
       <label><span className="rc-sr">Maximum pay in dollars</span><input className="rc-input" name="payMax" type="number" min={0} step={1} placeholder="Maximum" /></label>
     </div></fieldset>
