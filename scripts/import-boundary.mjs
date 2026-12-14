@@ -36,6 +36,8 @@ export const PROTECTED = new Set([
   ...Z2_TABLES,
   // C4: the candidate's identity fields, consent history and name blocks.
   'candidateProfiles', 'consentHistory', 'nameBlocks',
+  // J1: team invitations and the company's review history.
+  'invitations', 'companyReviewNotes',
 ]);
 const LOGS = new Set(['auditLog', 'accessLog']);
 // (Z2) Rev 9 operator operations: named only in the contract, authorize and the guards, or as the `op` of an

@@ -9,6 +9,7 @@ import { request, type FullConfig } from '@playwright/test';
 export const ROUTES = [
   '/', '/how-it-works', '/privacy', '/terms', '/support', '/does-not-exist', '/operator',
   '/candidate', '/candidate/onboarding', '/candidate/activity', '/candidate/settings', '/candidate/settings/profile',
+  '/recruiter', '/recruiter/company',
   '/api/health',
 ];
 

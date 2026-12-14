@@ -23,6 +23,15 @@ async function operatorOnly(ctx: MutationCtx, request: RequestFor<"operator.comp
   return decision.capability.actor;
 }
 
+/**
+ * (J1) The operator's note on a decision, as the company sees it in its review history (prototype company.js: the
+ * reviewer's note is shown to the company, "so the company knows why"). The audit log keeps the operator's own record.
+ */
+const REVIEW_LABEL = { approved: "Approved", rejected: "Rejected", "needs-info": "Needs info" } as const;
+async function companyNote(ctx: MutationCtx, companyId: Id<"companies">, action: string, text: string) {
+  await ctx.db.insert("companyReviewNotes", { companyId, from: "operator", action, text, at: Date.now() });
+}
+
 function requireReason(reason: string): string {
   const trimmed = reason.trim();
   if (!trimmed) throw new ConvexError("reason_required");
@@ -86,6 +95,7 @@ export const review = mutation({
     const company = (await ctx.db.get(companyId))!;
     if (company.status !== "unreviewed" && company.status !== "needs-info") throw new ConvexError("invalid_transition");
     await ctx.db.patch(companyId, { status: outcome });
+    await companyNote(ctx, companyId, REVIEW_LABEL[outcome], why);
     await appendAudit(ctx, { actorId: actor.userId, action: `company.review.${outcome}`, targetKind: "company", targetId: companyId, reason: why });
   },
 });
@@ -117,6 +127,7 @@ export const suspend = mutation({
     if (company.status === "suspended") throw new ConvexError("invalid_transition");
     await ctx.db.patch(companyId, { status: "suspended", statusBeforeSuspension: company.status });
     await revokeActiveGrants(ctx, companyId);
+    await companyNote(ctx, companyId, "Suspended", why);
     await appendAudit(ctx, { actorId: actor.userId, action: "company.suspend", targetKind: "company", targetId: companyId, reason: why });
   },
 });
@@ -134,6 +145,7 @@ export const reinstate = mutation({
     if (company.status !== "suspended") throw new ConvexError("invalid_transition");
     await revokeActiveGrants(ctx, companyId);
     await ctx.db.patch(companyId, { status: company.statusBeforeSuspension ?? "needs-info", statusBeforeSuspension: undefined });
+    await companyNote(ctx, companyId, "Reinstated", why);
     await appendAudit(ctx, { actorId: actor.userId, action: "company.reinstate", targetKind: "company", targetId: companyId, reason: why });
   },
 });

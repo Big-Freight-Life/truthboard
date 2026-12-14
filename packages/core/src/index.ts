@@ -11,3 +11,4 @@ export * from "./evidence-summary";
 export * from "./sha256";
 export * from "./consent";
 export * from "./account";
+export * from "./company";

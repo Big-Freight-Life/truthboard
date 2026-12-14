@@ -32,14 +32,16 @@ export function isLoopbackUrl(value: string | undefined): boolean {
 }
 
 /** The stand-in user for this subject: the one its identity link names, or a new candidate with a new link. */
-async function seededUser(ctx: MutationCtx, subject: string): Promise<Id<"users">> {
+async function seededUser(ctx: MutationCtx, subject: string, role: "candidate" | "recruiter" = "candidate"): Promise<Id<"users">> {
   const link = await findLink(ctx, "stand-in", subject);
   if (link) {
-    if (!(await ctx.db.get(link.userId))) throw new Error("the seeded identity has no user; reset the local deployment");
+    const user = await ctx.db.get(link.userId);
+    if (!user) throw new Error("the seeded identity has no user; reset the local deployment");
+    if (user.role !== role) throw new Error("the seeded identity has another role; use another subject");
     return link.userId;
   }
   const now = Date.now();
-  const userId = await ctx.db.insert("users", { role: "candidate", createdAt: now });
+  const userId = await ctx.db.insert("users", { role, createdAt: now });
   await ctx.db.insert("identities", { provider: "stand-in", subject, tokenIdentifier: `${STAND_IN_ISSUER}|${subject}`, userId, createdAt: now });
   return userId;
 }
@@ -80,14 +82,19 @@ async function seedAccess(ctx: MutationCtx, candidateId: Id<"users">) {
   await appendAccess(ctx, { candidateId, actorId, companyId, kind: "evidence-read" });
 }
 
+/** The guards every seeding mutation runs first: opted in, local, and no real issuer beside the stand-in. */
+function assertSeedingAllowed() {
+  if (process.env.TRUTHBOARD_E2E_SEED !== "1") throw new Error("e2e seeding is not enabled on this deployment");
+  // Fail closed: only a local deployment (loopback cloud URL) with no real issuer, where the stand-in is allowed.
+  if (realIssuerConfigured(process.env)) throw new Error("refusing to seed beside a real issuer");
+  assertStandInAllowed(process.env);
+  if (!isLoopbackUrl(process.env.CONVEX_CLOUD_URL)) throw new Error("refusing to seed a non-local deployment");
+}
+
 export const seedCandidate = internalMutation({
   args: { subject: v.string(), scenario: v.union(v.literal("default"), v.literal("full"), v.literal("empty"), v.literal("new"), v.literal("activity")) },
   handler: async (ctx, { subject, scenario }) => {
-    if (process.env.TRUTHBOARD_E2E_SEED !== "1") throw new Error("e2e seeding is not enabled on this deployment");
-    // Fail closed: only a local deployment (loopback cloud URL) with no real issuer, where the stand-in is allowed.
-    if (realIssuerConfigured(process.env)) throw new Error("refusing to seed beside a real issuer");
-    assertStandInAllowed(process.env);
-    if (!isLoopbackUrl(process.env.CONVEX_CLOUD_URL)) throw new Error("refusing to seed a non-local deployment");
+    assertSeedingAllowed();
     const userId = await seededUser(ctx, subject);
     await resetAccount(ctx, userId, scenario !== "new");
     // Start clean every time so each test begins from a known state.
@@ -118,5 +125,78 @@ export const seedCandidate = internalMutation({
     await make(0, "approved");
     for (let i = 1; i <= 3; i++) await make(i, "suggested");
     return { userId, receipts: 4 };
+  },
+});
+
+// ---- J1: company fixtures. Each scenario owns its own domain, so parallel tests never share a company. ----
+
+/** Removes a company this seed made earlier for `domain`, with everything attached to it (local deployment only). */
+async function removeCompanyFor(ctx: MutationCtx, domain: string) {
+  for (const company of await ctx.db.query("companies").withIndex("by_domain", (q) => q.eq("domain", domain)).collect()) {
+    for (const row of await ctx.db.query("memberships").withIndex("by_company_user", (q) => q.eq("companyId", company._id)).collect()) await ctx.db.delete(row._id);
+    for (const row of await ctx.db.query("invitations").withIndex("by_company_status", (q) => q.eq("companyId", company._id)).collect()) await ctx.db.delete(row._id);
+    for (const row of await ctx.db.query("companyReviewNotes").withIndex("by_company", (q) => q.eq("companyId", company._id)).collect()) await ctx.db.delete(row._id);
+    for (const job of await ctx.db.query("jobs").withIndex("by_company", (q) => q.eq("companyId", company._id)).collect()) {
+      for (const row of await ctx.db.query("jobAccess").withIndex("by_job_user", (q) => q.eq("jobId", job._id)).collect()) await ctx.db.delete(row._id);
+      await ctx.db.delete(job._id);
+    }
+    await ctx.db.delete(company._id);
+  }
+}
+
+/** Ends every membership the user holds, so they start as a newcomer. */
+async function leaveCompanies(ctx: MutationCtx, userId: Id<"users">) {
+  for (const row of await ctx.db.query("memberships").withIndex("by_user", (q) => q.eq("userId", userId)).collect()) await ctx.db.delete(row._id);
+}
+
+const FIXTURE_COMPANY = { website: "https://larkspur.example", industry: "Technology", size: "51–200", city: "Austin", state: "TX" };
+
+/**
+ * A recruiter's company state for the J1 tests:
+ * - `newcomer`: no company and nothing pending; any company an earlier run created at `domain` is removed.
+ * - `admin`: Admin of a verified, unsubmitted company at `domain`, with a published and a draft job, a teammate and a
+ *   pending invitation.
+ * - `needs-info`: as `admin`, submitted, and the operator asked a question.
+ * - `invitee`: no company, and an Admin's pending invitation for `email` at a verified company at `domain`.
+ * - `unverified`: Admin of a company at `domain` whose domain is not verified yet.
+ */
+export const seedCompany = internalMutation({
+  args: {
+    subject: v.string(),
+    email: v.string(),
+    domain: v.string(),
+    scenario: v.union(v.literal("newcomer"), v.literal("admin"), v.literal("needs-info"), v.literal("invitee"), v.literal("unverified")),
+  },
+  handler: async (ctx, { subject, email, domain, scenario }) => {
+    assertSeedingAllowed();
+    const userId = await seededUser(ctx, subject, "recruiter");
+    await leaveCompanies(ctx, userId);
+    await removeCompanyFor(ctx, domain);
+    if (scenario === "newcomer") return { userId };
+    const now = Date.now();
+    const name = scenario === "invitee" ? "Harbor Freight Labs" : "Larkspur Labs";
+    const verified = scenario !== "unverified";
+    const companyId = await ctx.db.insert("companies", {
+      name, nameKey: companyNameKey(name), domain, ...FIXTURE_COMPANY, domainVerified: verified, revealQuota: 5, createdAt: now - 86_400_000,
+      status: scenario === "needs-info" ? "needs-info" : "unreviewed",
+      verifyToken: "truthboard-verify=00112233445566778899aabbccddeeff",
+      ...(verified ? { verifiedAt: now - 3_600_000, verifiedMethod: "dns_txt" as const } : {}),
+      ...(scenario === "needs-info" ? { submittedAt: now - 7_200_000 } : {}),
+    });
+    const published = await ctx.db.insert("jobs", { companyId, status: "published" });
+    await ctx.db.insert("jobs", { companyId, status: "draft" });
+    const otherAdmin = await ctx.db.insert("users", { role: "recruiter", createdAt: now });
+    await ctx.db.insert("memberships", { companyId, userId: otherAdmin, role: "admin", status: "active", email: `morgan@${domain}`, joinedAt: now - 86_400_000 });
+    if (scenario === "invitee") {
+      await ctx.db.insert("invitations", { companyId, email, role: "hiring_manager", jobIds: [published], status: "pending", invitedBy: otherAdmin, createdAt: now });
+      return { userId, companyId };
+    }
+    await ctx.db.insert("memberships", { companyId, userId, role: "admin", status: "active", email, joinedAt: now - 86_400_000 });
+    await ctx.db.insert("invitations", { companyId, email: `riley@${domain}`, role: "recruiter", jobIds: [], status: "pending", invitedBy: userId, createdAt: now });
+    if (scenario === "needs-info") {
+      await ctx.db.insert("companyReviewNotes", { companyId, from: "company", action: "Company submitted for review", at: now - 7_200_000 });
+      await ctx.db.insert("companyReviewNotes", { companyId, from: "operator", action: "Needs info", text: "Please link a public page that names your hiring team.", at: now - 3_600_000 });
+    }
+    return { userId, companyId };
   },
 });

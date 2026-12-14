@@ -11,6 +11,15 @@ export const STAND_IN_APPLICATION_ID = "truthboard-stand-in";
 
 const TOKEN_LIFETIME_SECONDS = 3600;
 const SUBJECT = /^[a-z0-9][a-z0-9-]{0,63}$/;
+// (J1) A plain work email for the stand-in's `email` claim: letters, digits and . _ + - only, so it holds no markup.
+const EMAIL = /^[a-z0-9._+-]{1,64}@[a-z0-9-]+(?:\.[a-z0-9-]+)+$/;
+/** The email as the stand-in token carries it (lower-cased), null when none was asked for, or "bad" when malformed. */
+function emailClaim(raw: unknown): string | null | "bad" {
+  if (raw === undefined || raw === null) return null;
+  if (typeof raw !== "string") return "bad";
+  const email = raw.trim().toLowerCase();
+  return email.length <= 254 && EMAIL.test(email) ? email : "bad";
+}
 
 type Env = Record<string, string | undefined>;
 
@@ -21,13 +30,16 @@ const json = (body: unknown, status = 200, headers: Record<string, string> = {})
 
 const base64url = (value: string | Buffer) => Buffer.from(value).toString("base64url");
 
-/** Identity claims only. The role is never minted here; Convex reads it from its own database. */
-function mintToken(subject: string, privateJwk: string): string {
+/**
+ * Identity claims only. The role is never minted here; Convex reads it from its own database. (J1) A local sign-in may
+ * add a work email, marked verified as the real provider marks an email it confirmed.
+ */
+function mintToken(subject: string, privateJwk: string, email: string | null = null): string {
   const jwk = JSON.parse(privateJwk) as Record<string, string>;
   const now = Math.floor(Date.now() / 1000);
   const header = base64url(JSON.stringify({ alg: "ES256", typ: "JWT", kid: jwk.kid }));
   const payload = base64url(
-    JSON.stringify({ iss: STAND_IN_ISSUER, aud: STAND_IN_APPLICATION_ID, sub: subject, iat: now, exp: now + TOKEN_LIFETIME_SECONDS }),
+    JSON.stringify({ iss: STAND_IN_ISSUER, aud: STAND_IN_APPLICATION_ID, sub: subject, iat: now, exp: now + TOKEN_LIFETIME_SECONDS, ...(email ? { email, email_verified: true } : {}) }),
   );
   const signature = sign("sha256", Buffer.from(`${header}.${payload}`), {
     key: createPrivateKey({ key: jwk, format: "jwk" }),
@@ -63,6 +75,8 @@ function quickSignIn(request: Request, env: Env): Response {
   const to = url.searchParams.get("to") ?? "/candidate";
   if (subject === null || !SUBJECT.test(subject)) return json({ error: "bad_subject" }, 400);
   if (!LOCAL_PATH.test(to)) return json({ error: "bad_destination" }, 400);
+  const email = emailClaim(url.searchParams.get("email") ?? undefined);
+  if (email === "bad") return json({ error: "bad_email" }, 400);
   // A link on another site must not be able to sign this browser in. A typed URL or a same-origin navigation signs in
   // directly. A top-level navigation from another site (a link in chat, email or another local app) gets a one-click
   // confirm page instead: no cookie is set until the person clicks, and that click is a same-origin request.
@@ -73,11 +87,11 @@ function quickSignIn(request: Request, env: Env): Response {
   if (site !== "same-origin" && site !== "none") {
     const topLevel = request.headers.get("sec-fetch-mode") === "navigate" && request.headers.get("sec-fetch-dest") === "document";
     if (!topLevel) return json({ error: "cross_site" }, 403);
-    return confirmPage(subject, `${url.pathname}?${new URLSearchParams({ as: subject, to }).toString()}`);
+    return confirmPage(subject, `${url.pathname}?${new URLSearchParams({ as: subject, to, ...(email ? { email } : {}) }).toString()}`);
   }
   const privateJwk = env.TRUTHBOARD_STAND_IN_PRIVATE_JWK;
   if (!privateJwk) return json({ error: "stand_in_key_missing" }, 500);
-  const token = mintToken(subject, privateJwk);
+  const token = mintToken(subject, privateJwk, email);
   return new Response(null, {
     status: 303,
     headers: { ...noStore, Location: to, "Set-Cookie": `${STAND_IN_COOKIE}=${token}; ${cookieAttributes}; Max-Age=${TOKEN_LIFETIME_SECONDS}` },
@@ -100,13 +114,15 @@ export async function handleStandIn(request: Request, env: Env): Promise<Respons
   const site = request.headers.get("sec-fetch-site");
   if (site && site !== "same-origin" && site !== "none") return json({ error: "cross_site" }, 403);
 
-  const body = (await request.json().catch(() => null)) as { subject?: unknown } | null;
+  const body = (await request.json().catch(() => null)) as { subject?: unknown; email?: unknown } | null;
   const subject = body?.subject;
   if (typeof subject !== "string" || !SUBJECT.test(subject)) return json({ error: "bad_subject" }, 400);
+  const email = emailClaim(body?.email);
+  if (email === "bad") return json({ error: "bad_email" }, 400);
 
   const privateJwk = env.TRUTHBOARD_STAND_IN_PRIVATE_JWK;
   if (!privateJwk) return json({ error: "stand_in_key_missing" }, 500);
 
-  const token = mintToken(subject, privateJwk);
+  const token = mintToken(subject, privateJwk, email);
   return json({ ok: true }, 200, { "Set-Cookie": `${STAND_IN_COOKIE}=${token}; ${cookieAttributes}; Max-Age=${TOKEN_LIFETIME_SECONDS}` });
 }

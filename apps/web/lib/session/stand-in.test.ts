@@ -69,6 +69,15 @@ describe("handleStandIn sign-in", () => {
     expect(JSON.stringify(claims)).not.toMatch(/operator|role|admin|sessionType/i);
   });
 
+  test("(J1) adds a verified work email when one is asked for, and refuses a malformed one", async () => {
+    const claims = decode(cookieToken(await handleStandIn(post({ subject: "recruiter-1", email: "Sam@Northwind.Example" }), ENABLED)).split(".")[1]);
+    expect(claims).toMatchObject({ sub: "recruiter-1", email: "sam@northwind.example", email_verified: true });
+    expect(Object.keys(claims).sort()).toEqual(["aud", "email", "email_verified", "exp", "iat", "iss", "sub"]);
+    for (const email of ["", "sam", "sam@", "@x.example", "a b@x.example", "<b>@x.example", 5, `${"a".repeat(250)}@x.example`]) {
+      expect((await handleStandIn(post({ subject: "recruiter-1", email }), ENABLED)).status, String(email)).toBe(400);
+    }
+  });
+
   test("sets an HttpOnly, SameSite=Strict, path-scoped cookie", async () => {
     const cookie = (await handleStandIn(post({ subject: "candidate-1" }), ENABLED)).headers.get("set-cookie") ?? "";
     expect(cookie).toContain(`${STAND_IN_COOKIE}=`);
@@ -140,6 +149,13 @@ describe("handleStandIn quick sign-in (GET ?as=)", () => {
     const [, payload] = cookieToken(response).split(".");
     expect(decode(payload)).toMatchObject({ sub: "candidate-1", iss: STAND_IN_ISSUER, aud: STAND_IN_APPLICATION_ID });
     expect(Object.keys(decode(payload)).sort()).toEqual(["aud", "exp", "iat", "iss", "sub"]);
+  });
+
+  test("(J1) can sign in with a verified work email", async () => {
+    const response = await handleStandIn(quick("as=recruiter-1&to=/recruiter/company&email=sam%40northwind.example"), LOCAL);
+    expect(response.status).toBe(303);
+    expect(decode(cookieToken(response).split(".")[1])).toMatchObject({ sub: "recruiter-1", email: "sam@northwind.example", email_verified: true });
+    expect((await handleStandIn(quick("as=recruiter-1&email=not-an-email"), LOCAL)).status).toBe(400);
   });
 
   test("defaults to /candidate", async () => {

@@ -41,6 +41,24 @@ export function describeIdentityAdapterContract(name: string, makeFixture: () =>
       });
     });
 
+    describe("verified email (J1)", () => {
+      test("returns the token's email, normalized, only when the provider says it is verified", async () => {
+        const { adapter } = await makeFixture();
+        expect(adapter.emails.verified({ email: " Sam@Northwind.Example ", emailVerified: true })).toBe("sam@northwind.example");
+        for (const claims of [
+          { email: "sam@northwind.example", emailVerified: false },
+          { email: "sam@northwind.example" },
+          { email: "sam@northwind.example", emailVerified: "true" },
+          { email: "not-an-email", emailVerified: true },
+          { email: 42, emailVerified: true },
+          { emailVerified: true },
+          {},
+        ]) {
+          expect(adapter.emails.verified(claims as never), JSON.stringify(claims)).toBeNull();
+        }
+      });
+    });
+
     describe("LinkedIn sign-in", () => {
       test("gives only the name and photo of a LinkedIn sign-in: never a profile URL, email or verified flag", async () => {
         const f = await makeFixture();

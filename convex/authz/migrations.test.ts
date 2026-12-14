@@ -53,7 +53,7 @@ async function seed(w: World) {
   return w.t.run(async (ctx) => {
     const ids: Id<"companies">[] = [];
     for (const site of ["https://ONE.example", "https://two.example", "https://Three.example", "https://FOUR.example", "https://five.example"]) {
-      ids.push(await ctx.db.insert("companies", { name: "Seed", website: site, domainVerified: false, status: "unreviewed", revealQuota: 0 }));
+      ids.push(await ctx.db.insert("companies", { name: "Seed", nameKey: "seed", website: site, domainVerified: false, status: "unreviewed", revealQuota: 0 }));
     }
     await ctx.db.insert("jobs", { companyId: ids[0]!, status: "draft" });
     await ctx.db.insert("jobs", { companyId: ids[1]!, status: "draft" });
@@ -160,9 +160,9 @@ describe("(SC1) dry run, resume, record and audit", () => {
     };
     const writes: ((db: MutationCtx["db"], id: Id<"companies">) => Promise<unknown>)[] = [
       (db, id) => db.patch(id, { website: "x" }),
-      (db, id) => db.replace(id, { name: "x", website: "x", domainVerified: false, status: "unreviewed", revealQuota: 0 }),
+      (db, id) => db.replace(id, { name: "x", nameKey: "x", website: "x", domainVerified: false, status: "unreviewed", revealQuota: 0 }),
       (db, id) => db.delete(id),
-      (db) => db.insert("companies", { name: "x", website: "x", domainVerified: false, status: "unreviewed", revealQuota: 0 }),
+      (db) => db.insert("companies", { name: "x", nameKey: "x", website: "x", domainVerified: false, status: "unreviewed", revealQuota: 0 }),
     ];
     const w = await buildWorld();
     await seed(w);

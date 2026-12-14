@@ -10,8 +10,10 @@
 
 import type * as authz_candidate from "../authz/candidate.js";
 import type * as authz_candidateAccount from "../authz/candidateAccount.js";
+import type * as authz_companies from "../authz/companies.js";
 import type * as authz_contract from "../authz/contract.js";
 import type * as authz_e2eSeed from "../authz/e2eSeed.js";
+import type * as authz_employer from "../authz/employer.js";
 import type * as authz_guards from "../authz/guards.js";
 import type * as authz_index from "../authz/index.js";
 import type * as authz_instance from "../authz/instance.js";
@@ -48,12 +50,16 @@ import type * as candidate_requests from "../candidate/requests.js";
 import type * as candidate_sourceLimits from "../candidate/sourceLimits.js";
 import type * as candidate_sources from "../candidate/sources.js";
 import type * as candidate_validation from "../candidate/validation.js";
+import type * as employer_company from "../employer/company.js";
+import type * as employer_domainCheck from "../employer/domainCheck.js";
+import type * as employer_domainCheckLogic from "../employer/domainCheckLogic.js";
 import type * as identity_adapter from "../identity/adapter.js";
 import type * as identity_adapterFor from "../identity/adapterFor.js";
 import type * as identity_authProviders from "../identity/authProviders.js";
 import type * as identity_resolveSession from "../identity/resolveSession.js";
 import type * as identity_session from "../identity/session.js";
 import type * as identity_standInAdapter from "../identity/standInAdapter.js";
+import type * as identity_verifiedEmail from "../identity/verifiedEmail.js";
 import type * as identity_webhooks from "../identity/webhooks.js";
 import type * as schemaCompose from "../schemaCompose.js";
 
@@ -66,8 +72,10 @@ import type {
 declare const fullApi: ApiFromModules<{
   "authz/candidate": typeof authz_candidate;
   "authz/candidateAccount": typeof authz_candidateAccount;
+  "authz/companies": typeof authz_companies;
   "authz/contract": typeof authz_contract;
   "authz/e2eSeed": typeof authz_e2eSeed;
+  "authz/employer": typeof authz_employer;
   "authz/guards": typeof authz_guards;
   "authz/index": typeof authz_index;
   "authz/instance": typeof authz_instance;
@@ -104,12 +112,16 @@ declare const fullApi: ApiFromModules<{
   "candidate/sourceLimits": typeof candidate_sourceLimits;
   "candidate/sources": typeof candidate_sources;
   "candidate/validation": typeof candidate_validation;
+  "employer/company": typeof employer_company;
+  "employer/domainCheck": typeof employer_domainCheck;
+  "employer/domainCheckLogic": typeof employer_domainCheckLogic;
   "identity/adapter": typeof identity_adapter;
   "identity/adapterFor": typeof identity_adapterFor;
   "identity/authProviders": typeof identity_authProviders;
   "identity/resolveSession": typeof identity_resolveSession;
   "identity/session": typeof identity_session;
   "identity/standInAdapter": typeof identity_standInAdapter;
+  "identity/verifiedEmail": typeof identity_verifiedEmail;
   "identity/webhooks": typeof identity_webhooks;
   schemaCompose: typeof schemaCompose;
 }>;

@@ -239,3 +239,59 @@ export function createEgressClient(dependencies: EgressDependencies = production
     } finally { clearTimeout(timer); }
   };
 }
+
+// ---- DNS TXT lookup (J1: company domain verification). The only DNS-record read outside address pinning. ----
+
+export interface TxtResolverLike {
+  resolveTxt(hostname: string): Promise<string[][]>;
+  cancel(): void;
+}
+export interface TxtOptions { timeoutMs?: number; factory?: () => TxtResolverLike }
+
+const TXT_MAX_RECORDS = 20;
+const TXT_MAX_RECORD_LENGTH = 2048;
+const TXT_LABEL = /^(?!-)[a-z0-9_-]{1,63}(?<!-)$/;
+const INTERNAL_SUFFIXES = ["localhost", "local", "internal", "intranet", "lan", "home", "corp", "invalid", "test", "onion"];
+
+function validTxtName(name: string): boolean {
+  if (!name || name.length > 253 || isIP(name) !== 0) return false;
+  const labels = name.toLowerCase().split(".");
+  if (labels.length < 2) return false;
+  if (!labels.every((label) => TXT_LABEL.test(label))) return false;
+  const last = labels.at(-1)!;
+  if (/^\d+$/.test(last)) return false;
+  return !INTERNAL_SUFFIXES.includes(last) && name.toLowerCase() !== "localhost";
+}
+
+/**
+ * The TXT records of one public DNS name, through the system resolver, with a timeout (default 5 s, at most 30 s)
+ * and caps (20 records, 2,048 characters each; longer records are dropped). No record or no such name is an empty
+ * answer. IP literals, malformed names and internal names (localhost, .local, .internal and the like) are refused
+ * before any query. It reads records only: nothing is connected to.
+ */
+export async function resolveTxt(name: string, options: TxtOptions = {}): Promise<string[][]> {
+  const timeoutMs = options.timeoutMs ?? 5_000;
+  if (!Number.isFinite(timeoutMs) || timeoutMs < 1 || timeoutMs > HARD_TIMEOUT_MS) throw new EgressError("invalid_options");
+  if (!validTxtName(name)) throw new EgressError("invalid_url", "not a public DNS name");
+  const resolver = (options.factory ?? (() => new DnsResolver()))();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      resolver.cancel();
+      reject(new EgressError("timeout"));
+    }, timeoutMs);
+  });
+  try {
+    const records = await Promise.race([
+      resolver.resolveTxt(name).catch((error: unknown): string[][] => {
+        const errorCode = (error as NodeJS.ErrnoException).code;
+        if (errorCode === "ENODATA" || errorCode === "ENOTFOUND") return [];
+        throw new EgressError("dns_failed", "DNS lookup failed", { cause: error });
+      }),
+      timeout,
+    ]);
+    return records.filter((chunks) => chunks.join("").length <= TXT_MAX_RECORD_LENGTH).slice(0, TXT_MAX_RECORDS);
+  } finally {
+    clearTimeout(timer);
+  }
+}

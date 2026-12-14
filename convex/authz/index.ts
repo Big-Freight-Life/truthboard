@@ -55,6 +55,8 @@ const ASKED = {
   "self.account": [],
   "public.status": [],
   "public.policyVersions": [],
+  // J1
+  "employer.companySetup": [],
 } as const satisfies { [Op in Operation]: readonly Exclude<keyof RequestFor<Op>, "op">[] };
 
 /** (Z2) Every operation `authorize` knows, for tests that must cover each one (rights.test.ts). */
@@ -247,6 +249,14 @@ export const authorize: Authorize = async (ctx, request) => {
     case "self.policyAcceptance":
     case "self.account":
       return allow(request, actor, { userId: actor.userId });
+
+    // J1: a recruiter with no active membership anywhere sets up a company or joins one by invitation.
+    case "employer.companySetup": {
+      if (actor.role !== "recruiter") return deny("wrong_role");
+      const memberships = await ctx.db.query("memberships").withIndex("by_user", (q) => q.eq("userId", actor.userId)).collect();
+      if (memberships.some((m) => m.status === "active")) return deny("already_member");
+      return allow(request, actor, { userId: actor.userId });
+    }
 
     case "operator.companyMetadata":
     case "operator.manageCompany": {

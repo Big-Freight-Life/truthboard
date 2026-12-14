@@ -74,6 +74,15 @@ export interface IdentityAdapter {
     profile(subject: string): Promise<LinkedInProfile | null>;
   };
 
+  emails: {
+    /**
+     * (J1) The person's email from a token Convex verified, only when the provider marks it verified (it proved the
+     * person controls the address), normalized; otherwise null. Read on the server for one request (work-email domain
+     * checks and invitation acceptance) and never stored as an authority: membership still comes from `memberships`.
+     */
+    verified(claims: { email?: unknown; emailVerified?: unknown }): string | null;
+  };
+
   sso: {
     /** The SSO connection for an email's exact domain, or null. No subdomain or suffix matching. */
     connectionForEmail(email: string): Promise<SsoConnection | null>;

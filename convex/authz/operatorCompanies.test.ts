@@ -11,7 +11,7 @@ const as = (w: World, name: string) => w.t.withIdentity(who(name));
 const fail = (promise: Promise<unknown>) => promise.then(() => "ok", (e) => String(e.data ?? e.message));
 const auditRows = (w: World) => w.t.run((ctx) => ctx.db.query("auditLog").withIndex("by_seq").collect());
 const newCompany = (w: World, status: "unreviewed" | "approved" | "needs-info" | "rejected" | "suspended" = "unreviewed") =>
-  w.t.run((ctx) => ctx.db.insert("companies", { name: "Fresh", website: "https://fresh.example", domainVerified: true, status, revealQuota: 3 }));
+  w.t.run((ctx) => ctx.db.insert("companies", { name: "Fresh", nameKey: "fresh", website: "https://fresh.example", domainVerified: true, status, revealQuota: 3 }));
 const company = (w: World, id: Id<"companies">) => w.t.run((ctx) => ctx.db.get(id));
 
 describe("access control for every operator company function", () => {
@@ -83,7 +83,7 @@ describe("queue and view (operator reads are audited)", () => {
   it("view of a missing company is refused and logs nothing", async () => {
     const w = await buildWorld();
     const gone = await w.t.run(async (ctx) => {
-      const id = await ctx.db.insert("companies", { name: "x", website: "x", domainVerified: false, status: "unreviewed", revealQuota: 0 });
+      const id = await ctx.db.insert("companies", { name: "x", nameKey: "x", website: "x", domainVerified: false, status: "unreviewed", revealQuota: 0 });
       await ctx.db.delete(id);
       return id;
     });

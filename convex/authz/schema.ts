@@ -14,10 +14,26 @@ const notificationChannels = v.object({ app: v.boolean(), email: v.boolean() });
 export const authzTables = {
   companies: defineTable({
     name: v.string(),
-    // C4: core `companyNameKey(name)`, so a candidate's block by typed name finds the company's grants through
-    // `by_name_key`. Whoever creates or renames a company must set it. The candidate gate does not rely on it: it
-    // matches the live `name` on every read.
-    nameKey: v.optional(v.string()),
+    // C4, required since J1: core `companyNameKey(name)`, so a candidate's block by typed name finds the company's
+    // grants through `by_name_key`. Set on every create and rename (authz/companies.ts). The candidate gate does not
+    // rely on it: it matches the live `name` on every read.
+    nameKey: v.string(),
+    // J1: the profile (company.js). Optional only so rows made before J1 (operator tests, seeds) still parse; every
+    // company created through J1 has them.
+    domain: v.optional(v.string()),
+    industry: v.optional(v.string()),
+    size: v.optional(v.string()),
+    city: v.optional(v.string()),
+    state: v.optional(v.string()),
+    createdAt: v.optional(v.number()),
+    // J1 domain verification: the token to publish (TXT at `_truthboard.<domain>` or the well-known file), and how and
+    // when it was confirmed. Only the internal step after a successful egress check sets `domainVerified`.
+    verifyToken: v.optional(v.string()),
+    verifiedAt: v.optional(v.number()),
+    verifiedMethod: v.optional(v.union(v.literal("dns_txt"), v.literal("well_known"))),
+    lastCheckAt: v.optional(v.number()),
+    // J1: when the company asked for operator review (needs a verified domain and a published job).
+    submittedAt: v.optional(v.number()),
     website: v.string(),
     domainVerified: v.boolean(),
     // `needs-info` behaves like `unreviewed`: no candidate data, no reveals. Only `approved` unlocks anything.
@@ -36,7 +52,8 @@ export const authzTables = {
     ),
   })
     .index("by_name_key", ["nameKey"])
-    .index("by_status", ["status"]), // (SC1) the operator review queue for one status
+    .index("by_status", ["status"]) // (SC1) the operator review queue for one status
+    .index("by_domain", ["domain"]), // J1: one company per domain
 
   memberships: defineTable({
     companyId: v.id("companies"),
@@ -45,9 +62,39 @@ export const authzTables = {
     // rows parse; every employer operation refuses it.
     role: v.union(v.literal("admin"), v.literal("recruiter"), v.literal("hiring_manager"), v.literal("viewer")),
     status: v.union(v.literal("active"), v.literal("removed")),
+    // J1: the member's provider-verified work email when they created the company or accepted the invitation, shown on
+    // the team list. A record, never an authority.
+    email: v.optional(v.string()),
+    joinedAt: v.optional(v.number()),
   })
     .index("by_user", ["userId"])
     .index("by_company_user", ["companyId", "userId"]),
+
+  // J1: team invitations (spec 6b): domain-bound to the company's verified domain, with a company role and, for a hiring
+  // manager, the jobs they may act on. Accepted by the invited person (their verified email must match) or cancelled by
+  // an Admin. The identity provider's invitation email arrives in F1; this table is the source of truth.
+  invitations: defineTable({
+    companyId: v.id("companies"),
+    email: v.string(),
+    role: v.union(v.literal("admin"), v.literal("recruiter"), v.literal("hiring_manager")),
+    jobIds: v.array(v.id("jobs")),
+    status: v.union(v.literal("pending"), v.literal("accepted"), v.literal("cancelled")),
+    invitedBy: v.id("users"),
+    createdAt: v.number(),
+    decidedAt: v.optional(v.number()),
+  })
+    .index("by_company_status", ["companyId", "status"])
+    .index("by_email_status", ["email", "status"]),
+
+  // J1: the company's review history as the company sees it: the operator's note on each decision and the company's
+  // replies (company.js "Review history"). Operator-internal fields never land here.
+  companyReviewNotes: defineTable({
+    companyId: v.id("companies"),
+    from: v.union(v.literal("operator"), v.literal("company")),
+    action: v.string(),
+    text: v.optional(v.string()),
+    at: v.number(),
+  }).index("by_company", ["companyId"]),
 
   // Stub: Plan 4 owns jobs.
   jobs: defineTable({
@@ -101,7 +148,10 @@ export const authzTables = {
     name: v.string(),
     nameKey: v.string(),
     createdAt: v.number(),
-  }).index("by_candidate_key", ["candidateId", "nameKey"]),
+  })
+    .index("by_candidate_key", ["candidateId", "nameKey"])
+    // J1: the candidates who blocked a name, when a company is created or renamed to it.
+    .index("by_name_key", ["nameKey"]),
 
   // Stub: Plan 6 owns reveal. Scope is exactly one recruiter, company, job and candidate.
   revealGrants: defineTable({

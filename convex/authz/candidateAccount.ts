@@ -148,7 +148,8 @@ export async function readOwnAccessLog(ctx: QueryCtx, capability: Self) {
 // ---- Blocks ----
 
 /** Revoke every active reveal grant a company holds for this candidate. A later unblock never restores them. */
-async function revokeGrants(ctx: MutationCtx, companyId: Id<"companies">, candidateId: Id<"users">): Promise<void> {
+/** Revoke a candidate's active grants at one company (blocks by id, by name, and a J1 rename into a name block). */
+export async function revokeGrants(ctx: MutationCtx, companyId: Id<"companies">, candidateId: Id<"users">): Promise<void> {
   const grants = await ctx.db.query("revealGrants").withIndex("by_company", (q) => q.eq("companyId", companyId).eq("status", "active")).collect();
   for (const grant of grants) if (grant.candidateId === candidateId) await ctx.db.patch(grant._id, { status: "revoked" });
 }
