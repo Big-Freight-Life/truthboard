@@ -422,6 +422,9 @@ describe("the clarity check", () => {
         "Must be under 30. We hire regardless of age.",
         "Open to people of all ages over twenty.",
         "People of all ages — twenties preferred.",
+        // Only "age" itself can be part of a statement: other age words in the same place still block.
+        "Open to all youthful applicants.",
+        "We hire regardless of race, gender or youthful looks.",
       ]) {
         expect(blocks(s), s).toBe(true);
       }
