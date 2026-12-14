@@ -56,7 +56,7 @@ test.describe('recruiter company page (J1: company, team, domain verification)',
     await expect(dialog.getByLabel('Work email')).toBeFocused();
     // Admins and recruiters see every job: their job boxes are checked and locked.
     await expect(dialog.getByRole('checkbox', { name: 'All current and future jobs' })).toBeChecked();
-    await expect(dialog.getByRole('checkbox', { name: /^Job / }).first()).toBeDisabled();
+    await expect(dialog.getByRole('checkbox', { name: 'Support Automation Engineer' })).toBeDisabled();
     await dialog.getByLabel('Work email').fill('jordan@larkspur.example');
     await dialog.getByLabel('Role').selectOption('hiring_manager');
     await dialog.getByRole('button', { name: 'Send invitation' }).click();

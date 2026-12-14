@@ -4,7 +4,9 @@ import {
   balancedWeights,
   checkJobContent,
   jobFindings,
+  jobLocationLabel,
   nextVersion,
+  personWording,
   publishProblems,
   ratingsOnByDefault,
   suggestRequirements,
@@ -116,14 +118,16 @@ export async function createJob(ctx: MutationCtx, capability: JobDraftCapability
  * Saves the editor's draft. A published job's edits stay in the draft (`dirty`) until Update job; review and every
  * candidate view keep reading the published version. A closed job can't be edited until it is reopened.
  */
-export async function saveJobDraft(ctx: MutationCtx, capability: JobDraftCapability, jobId: Id<"jobs">, input: JobContentInput, spread = false): Promise<void> {
+export async function saveJobDraft(ctx: MutationCtx, capability: JobDraftCapability, jobId: Id<"jobs">, input: JobContentInput, spread = false): Promise<{ updatedAt: number }> {
   const { companyId } = draftCapability(capability);
   const job = await ownJob(ctx, companyId, jobId);
   if (job.status === "closed") fail("job_closed");
   // "Spread evenly", and adding or removing a requirement (prototype changeReqs): the server spreads 100% again.
   const weights = spread ? balancedWeights(input.requirements.map((r) => r.kind)) : null;
   const draft = checked(weights ? { ...input, requirements: input.requirements.map((r, i) => ({ ...r, weight: weights[i]! })) } : input);
-  await ctx.db.patch(jobId, { draft, dirty: job.status === "published", updatedAt: Date.now() });
+  const updatedAt = Date.now();
+  await ctx.db.patch(jobId, { draft, dirty: job.status === "published", updatedAt });
+  return { updatedAt };
 }
 
 /**
@@ -216,7 +220,7 @@ export async function readJobs(ctx: QueryCtx, capability: JobDraftCapability) {
   const rows = [];
   for (const job of jobs) {
     rows.push({
-      id: job._id, title: job.draft.title, status: job.status, dirty: job.dirty, location: job.draft.location, city: job.draft.city,
+      id: job._id, title: job.draft.title, status: job.status, dirty: job.dirty, location: job.draft.location, city: job.draft.city, place: jobLocationLabel(job.draft.location, job.draft.city),
       updatedAt: job.updatedAt, closedAt: job.closedAt ?? null, reveals: job.status === "published" ? await activeReveals(ctx, job._id) : 0,
     });
   }
@@ -234,6 +238,8 @@ export async function readJob(ctx: QueryCtx, capability: JobDraftCapability, job
   const version = job.publishedVersion === undefined
     ? null
     : await ctx.db.query("jobVersions").withIndex("by_job", (q) => q.eq("jobId", jobId).eq("version", job.publishedVersion!)).first();
+  // Up to six, so the page can still offer some after the recruiter dismisses a few (dismissals stay in the page).
+  const suggestions = suggestRequirements(job.draft.description, job.draft.requirements.filter((r) => r.kind === "own"), []);
   return {
     id: job._id,
     status: job.status,
@@ -242,9 +248,12 @@ export async function readJob(ctx: QueryCtx, capability: JobDraftCapability, job
     published: job.status === "published" && version ? version.content : null,
     publishedVersion: job.publishedVersion ?? null,
     findings: jobFindings(job.draft),
+    // Per requirement: the person-wording hit on an own requirement's wording (prototype reqFlag), else null.
+    requirementFlags: job.draft.requirements.map((r) => (r.kind === "own" ? personWording(`${r.name} ${r.evidence}`) : null)),
+    place: jobLocationLabel(job.draft.location, job.draft.city),
     weights: { total: job.draft.requirements.reduce((a, r) => a + r.weight, 0), problem: weightsProblem(job.draft.requirements.map((r) => r.kind), job.draft.requirements.map((r) => r.weight)) },
-    suggestions: suggestRequirements(job.draft.description, job.draft.requirements.filter((r) => r.kind === "own"), []).list.map((l) => ({ key: l.key, name: l.name, evidence: l.evidence })),
-    suggestionsFromDescription: suggestRequirements(job.draft.description, job.draft.requirements.filter((r) => r.kind === "own"), []).fromDescription,
+    suggestions: suggestions.list.map((l) => ({ key: l.key, name: l.name, evidence: l.evidence })),
+    suggestionsFromDescription: suggestions.fromDescription,
     ratingsOn: ratingsOnByDefault(job.draft.location),
     assessedKeys: [] as string[],
     canPublish,

@@ -372,8 +372,8 @@ describe("reading jobs", () => {
     if (home.state !== "jobs") throw new Error(home.state);
     expect(home.jobs.map((j) => j.title).sort()).toEqual(["Second role", "Support Automation Engineer"]);
     const row = home.jobs.find((j) => j.id === id)!;
-    expect(row).toMatchObject({ status: "published", reveals: 1, location: "TX", city: "Austin" });
-    expect(Object.keys(row).sort()).toEqual(["city", "closedAt", "dirty", "id", "location", "reveals", "status", "title", "updatedAt"]);
+    expect(row).toMatchObject({ status: "published", reveals: 1, location: "TX", city: "Austin", place: "Austin, Texas" });
+    expect(Object.keys(row).sort()).toEqual(["city", "closedAt", "dirty", "id", "location", "place", "reveals", "status", "title", "updatedAt"]);
     expect(JSON.stringify(home)).not.toContain(w.ids.candidate);
     expect(home.canPublish).toBe(true);
   });
@@ -393,6 +393,9 @@ describe("reading jobs", () => {
     expect(page).toMatchObject({ status: "draft", dirty: false, published: null, ratingsOn: false, canPublish: true });
     expect(page.findings.map((f) => f.id)).toContain("pay");
     expect(page.assessedKeys).toEqual([]);
+    expect(page.place).toBe("Austin, Colorado");
+    expect(page.requirementFlags).toEqual([null, null, null, null]);
+    expect(page.suggestions.length).toBeGreaterThan(0);
     expect(await outcome(as(w, "rival").query(api.employer.jobs.get, { jobId: id }))).toBe("forbidden");
     expect(await outcome(as(w, "manager").query(api.employer.jobs.get, { jobId: id }))).toBe("forbidden");
   });

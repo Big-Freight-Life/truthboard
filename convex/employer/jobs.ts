@@ -44,7 +44,7 @@ export const save = mutation({
   args: { jobId: v.string(), content, spread: v.optional(v.boolean()) },
   handler: async (ctx, { jobId: raw, content: input, spread }) => {
     const { jobId, capability } = await requireJob(ctx, raw, "draft");
-    await saveJobDraft(ctx, capability, jobId, input, spread ?? false);
+    return saveJobDraft(ctx, capability, jobId, input, spread ?? false);
   },
 });
 

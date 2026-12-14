@@ -4,12 +4,12 @@ import { useAction, useMutation, useQuery } from 'convex/react';
 import type { FunctionReturnType } from 'convex/server';
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { api } from '../../../../convex/_generated/api';
+import { RecruiterFrame } from './frame';
 import {
   METHOD_LABEL, NOTE_FROM, ROLE_LABEL, STAGE_BADGE, companyErrorCode, companyErrorMessage, companySteps, companyStage, dateOf, jobLabel, nameLocked as isNameLocked, profileFromCompany, runForMessage, setupHint, stageLead, stepIndex, verifiedApproval, type CompanyStage, type InstanceMode, type ProfileValues,
 } from '../../lib/recruiter/company-copy';
 import { GETTING_STARTED } from '../../lib/workspace/system-copy';
 import { WsIcon } from '../workspace/icon';
-import { WorkspaceTopBar } from '../workspace/top-bar';
 
 type Home = FunctionReturnType<typeof api.employer.company.home>;
 type AdminHome = Extract<Home, { state: 'admin' }>;
@@ -57,14 +57,8 @@ export function CompanyPage() {
   </Frame>;
 }
 
-/** The recruiter workspace's links (WS1 shell). J2 adds Jobs; later slices add Review, Saved and Compare. */
-const RECRUITER_NAV = [{ id: 'company', label: 'Admin', href: '/recruiter/company' }] as const;
-
 function Frame({ title, lead, children }: { title: string; lead: string; children: ReactNode }) {
-  return <main className="rc-shell">
-    <WorkspaceTopBar area="recruiter" label="Recruiter" items={RECRUITER_NAV} current="company" />
-    <div className="rc-content"><div className="rc-head"><div><h1>{title}</h1>{lead && <p>{lead}</p>}</div></div>{children}</div>
-  </main>;
+  return <RecruiterFrame title={title} lead={lead} current="company">{children}</RecruiterFrame>;
 }
 
 function Stepper({ stage, mode }: { stage: CompanyStage; mode: InstanceMode }) {
