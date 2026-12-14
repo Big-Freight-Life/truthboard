@@ -276,13 +276,13 @@ export default defineSchema({
     updatedAt: v.number(),
   }).index("by_candidate", ["candidateId"]).index("by_source", ["sourceId"]),
 
-  // C4: a candidate's notification choices per kind of update (in-app, email). Reveals and other always-sent notices
-  // ignore them. NT1 reads them when it delivers.
+  // C4: a person's notification choices per kind of update (in-app, email), through `self.notifications` (Z2), so
+  // keyed by user. Reveals and other always-sent notices ignore them. NT1 reads them when it delivers.
   notificationPrefs: defineTable({
-    candidateId: v.id("users"),
+    userId: v.id("users"),
     prefs: v.object({ updates: notificationChannels, replies: notificationChannels, policy: notificationChannels, invites: notificationChannels }),
     updatedAt: v.number(),
-  }).index("by_candidate", ["candidateId"]),
+  }).index("by_user", ["userId"]),
 
   // C4: a candidate's request for a human review or a correction. RQ1 routes requests about a job to its employer;
   // until then every request waits as `open`. The operator will see status and age only, never the detail.

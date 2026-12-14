@@ -50,7 +50,8 @@ async function seededUser(ctx: MutationCtx, subject: string): Promise<Id<"users"
  * `new` scenario) has none of them, so the app sends them to onboarding.
  */
 async function resetAccount(ctx: MutationCtx, userId: Id<"users">, onboarded: boolean) {
-  for (const table of ["blocks", "consentHistory", "notificationPrefs", "candidateRequests"] as const) {
+  for (const row of await ctx.db.query("notificationPrefs").withIndex("by_user", (q) => q.eq("userId", userId)).collect()) await ctx.db.delete(row._id);
+  for (const table of ["blocks", "consentHistory", "candidateRequests"] as const) {
     for (const row of await ctx.db.query(table).withIndex("by_candidate", (q) => q.eq("candidateId", userId)).collect()) await ctx.db.delete(row._id);
   }
   for (const row of await ctx.db.query("nameBlocks").withIndex("by_candidate_key", (q) => q.eq("candidateId", userId)).collect()) await ctx.db.delete(row._id);

@@ -55,7 +55,7 @@ describe("data export", () => {
     expect(exported.excerpts.map((e) => [e.id, e.text])).toEqual([[a.excerptId, "Excerpt alpha"]]);
     expect(exported.receipts.map((r) => [r.id, r.claim])).toEqual([[a.receiptId, "Claim alpha"]]);
     expect(exported.uploads).toEqual([{ createdAt: 11, expiresAt: 12, consumedAt: null }]);
-    expect(exported.requests.map((r) => [r.id, r.type, r.receiptId])).toEqual([[a.requestId, "correct", a.receiptId]]);
+    expect((exported.requests ?? []).map((r) => [r.id, r.type, r.receiptId])).toEqual([[a.requestId, "correct", a.receiptId]]);
     expect(exported.notifications?.policy).toEqual({ app: false, email: true });
 
     // Nothing of the other candidate, of who accessed, or of companies that never touched this candidate.

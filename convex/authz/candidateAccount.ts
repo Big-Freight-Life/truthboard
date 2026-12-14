@@ -2,11 +2,13 @@ import {
   CONSENT_POINTS,
   CONSENT_VERSION,
   MAX_NAME_BLOCKS,
+  MAX_OPEN_REQUESTS,
   companyNameKey,
   companyNameProblem,
   consentInForce,
   profileProblem,
   readyForEmployers,
+  requestProblem,
   visibleText,
   type ConsentPoints,
   type ProfileInput,
@@ -16,6 +18,7 @@ import { internal } from "../_generated/api";
 import type { Doc, Id } from "../_generated/dataModel";
 import { internalMutation, type MutationCtx, type QueryCtx } from "../_generated/server";
 import type { Capability } from "./contract";
+import { requireActor, requireCapability } from "./guards";
 import { accessEntriesFor } from "./logs";
 
 /**
@@ -26,6 +29,11 @@ import { accessEntriesFor } from "./logs";
  */
 type Self = Capability<"candidate.self">;
 const me = (capability: Self) => capability.actor.userId;
+/**
+ * (Z2) Every writer starts here: the capability must be for `candidate.self` and carry an actor, checked at runtime
+ * (`requireCapability`, `requireActor`) before anything is read or written. Returns the candidate to write for.
+ */
+const writer = (capability: Self): Id<"users"> => requireActor(requireCapability(capability, "candidate.self", {})).userId;
 
 async function settingsRow(ctx: QueryCtx, candidateId: Id<"users">) {
   return ctx.db.query("candidateSettings").withIndex("by_user", (q) => q.eq("userId", candidateId)).unique();
@@ -64,9 +72,9 @@ export async function readAccount(ctx: QueryCtx, capability: Self) {
 }
 
 export async function writeProfile(ctx: MutationCtx, capability: Self, input: ProfileInput): Promise<void> {
+  const candidateId = writer(capability);
   const problem = profileProblem(input);
   if (problem) throw new ConvexError(problem);
-  const candidateId = me(capability);
   const fields = { name: visibleText(input.name), linkedinUrl: input.linkedinUrl.trim(), bio: input.bio.trim(), updatedAt: Date.now() };
   const existing = await profileRow(ctx, candidateId);
   if (existing) await ctx.db.patch(existing._id, fields);
@@ -80,9 +88,9 @@ export async function writeProfile(ctx: MutationCtx, capability: Self, input: Pr
  * force, so onboarding can tell the candidate to turn every point on.
  */
 export async function writeConsent(ctx: MutationCtx, capability: Self, input: { version: string; points: ConsentPoints }): Promise<{ consentInForce: boolean }> {
+  const candidateId = writer(capability);
   if (input.version !== CONSENT_VERSION) throw new ConvexError("consent_version_changed");
   const points = Object.fromEntries(CONSENT_POINTS.map((point) => [point, input.points[point] === true])) as ConsentPoints;
-  const candidateId = me(capability);
   const settings = await ensureSettings(ctx, candidateId);
   const at = Date.now();
   await ctx.db.patch(settings._id, { consent: { version: CONSENT_VERSION, acceptedAt: at, points } });
@@ -92,7 +100,7 @@ export async function writeConsent(ctx: MutationCtx, capability: Self, input: { 
 
 /** The publication-rights attestation, the last onboarding step: needs the profile and an in-force consent first. */
 export async function writeRightsAttestation(ctx: MutationCtx, capability: Self): Promise<void> {
-  const candidateId = me(capability);
+  const candidateId = writer(capability);
   const settings = await ensureSettings(ctx, candidateId);
   if (!(await profileRow(ctx, candidateId)) || !consentInForce(settings.consent)) throw new ConvexError("onboarding_incomplete");
   const at = Date.now();
@@ -161,7 +169,7 @@ export async function readOwnBlocks(ctx: QueryCtx, capability: Self) {
  * id, another table's id, a company that never accessed them) is the same `not_found`, so ids can't be probed.
  */
 export async function blockCompany(ctx: MutationCtx, capability: Self, rawCompanyId: string): Promise<void> {
-  const candidateId = me(capability);
+  const candidateId = writer(capability);
   const companyId = ctx.db.normalizeId("companies", rawCompanyId);
   if (!companyId) throw new ConvexError("not_found");
   const seen = (await accessEntriesFor(ctx, candidateId)).some((row) => row.companyId === companyId);
@@ -173,7 +181,7 @@ export async function blockCompany(ctx: MutationCtx, capability: Self, rawCompan
 
 /** Remove the candidate's block on a company. Grants revoked by the block stay revoked. */
 export async function unblockCompany(ctx: MutationCtx, capability: Self, rawCompanyId: string): Promise<void> {
-  const candidateId = me(capability);
+  const candidateId = writer(capability);
   const companyId = ctx.db.normalizeId("companies", rawCompanyId);
   if (!companyId) return;
   const rows = await ctx.db.query("blocks").withIndex("by_candidate_company", (q) => q.eq("candidateId", candidateId).eq("companyId", companyId)).collect();
@@ -187,9 +195,9 @@ export async function unblockCompany(ctx: MutationCtx, capability: Self, rawComp
  * created later is covered too); the scheduled step revokes matching companies' existing grants.
  */
 export async function blockName(ctx: MutationCtx, capability: Self, name: string): Promise<{ status: "blocked" | "already_blocked" }> {
+  const candidateId = writer(capability);
   const problem = companyNameProblem(name);
   if (problem) throw new ConvexError(problem);
-  const candidateId = me(capability);
   const nameKey = companyNameKey(name);
   const existing = await ctx.db.query("nameBlocks").withIndex("by_candidate_key", (q) => q.eq("candidateId", candidateId).eq("nameKey", nameKey)).first();
   if (existing) return { status: "already_blocked" };
@@ -202,7 +210,7 @@ export async function blockName(ctx: MutationCtx, capability: Self, name: string
 }
 
 export async function unblockName(ctx: MutationCtx, capability: Self, nameKey: string): Promise<void> {
-  const candidateId = me(capability);
+  const candidateId = writer(capability);
   const rows = await ctx.db.query("nameBlocks").withIndex("by_candidate_key", (q) => q.eq("candidateId", candidateId).eq("nameKey", nameKey)).collect();
   for (const row of rows) await ctx.db.delete(row._id);
 }
@@ -220,11 +228,52 @@ export const applyNameBlock = internalMutation({
   },
 });
 
+// ---- Requests for human review or correction (Z2: `candidateRequests` is a protected table) ----
+
+async function requestRows(ctx: QueryCtx, candidateId: Id<"users">) {
+  const rows = await ctx.db.query("candidateRequests").withIndex("by_candidate", (q) => q.eq("candidateId", candidateId)).order("desc").collect();
+  return rows.map((row) => ({ id: row._id, type: row.type, receiptId: row.receiptId ?? null, detail: row.detail, status: row.status, createdAt: row.createdAt }));
+}
+
+/** The candidate's own requests, newest first. */
+export async function readOwnRequests(ctx: QueryCtx, capability: Self) {
+  return requestRows(ctx, me(capability));
+}
+
+/**
+ * A request for a person to review a decision or for a correction, optionally about one of the candidate's own
+ * receipts. It waits as `open`; routing to the employer or operator is RQ1's. At most `MAX_OPEN_REQUESTS` open at once.
+ */
+export async function createOwnRequest(
+  ctx: MutationCtx,
+  capability: Self,
+  input: { type: "review" | "correct"; receiptId?: Id<"receipts">; detail: string },
+): Promise<{ id: Id<"candidateRequests"> }> {
+  const candidateId = writer(capability);
+  const problem = requestProblem(input.detail);
+  if (problem) throw new ConvexError(problem);
+  const open = (await ctx.db.query("candidateRequests").withIndex("by_candidate", (q) => q.eq("candidateId", candidateId)).collect()).filter((row) => row.status === "open");
+  if (open.length >= MAX_OPEN_REQUESTS) throw new ConvexError("request_limit");
+  if (input.receiptId) {
+    const receipt = await ctx.db.get(input.receiptId);
+    if (!receipt || receipt.candidateId !== candidateId) throw new ConvexError("not_found");
+  }
+  const id = await ctx.db.insert("candidateRequests", {
+    candidateId,
+    type: input.type,
+    ...(input.receiptId ? { receiptId: input.receiptId } : {}),
+    detail: visibleText(input.detail),
+    status: "open",
+    createdAt: Date.now(),
+  });
+  return { id };
+}
+
 // ---- Export (protected part) ----
 
 /**
  * Every protected row about the candidate, for their export: account, identity links, profile, settings, consent
- * history, blocks, access log and eligibility outcomes. Nothing about anyone else: no actor ids, no recruiter ids, no
+ * history, blocks, access log, requests and eligibility outcomes. Nothing about anyone else: no actor ids, no recruiter ids, no
  * other candidate's rows, and company names only where a row of the candidate's names the company.
  */
 export async function exportProtected(ctx: QueryCtx, capability: Self) {
@@ -248,6 +297,7 @@ export async function exportProtected(ctx: QueryCtx, capability: Self) {
     consentHistory: await readConsentHistory(ctx, candidateId),
     blocks: await readOwnBlocks(ctx, capability),
     accessLog: await readOwnAccessLog(ctx, capability),
+    requests: await requestRows(ctx, candidateId),
     eligibility,
   };
 }

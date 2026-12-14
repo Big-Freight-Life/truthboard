@@ -1,8 +1,21 @@
-import { CONSENT_VERSION, MAX_NAME_BLOCKS } from "@truthboard/core";
+import { CONSENT_VERSION, DEFAULT_NOTIFICATION_PREFS, MAX_NAME_BLOCKS } from "@truthboard/core";
 import { describe, expect, it } from "vitest";
 import { api } from "../_generated/api";
 import type { Id } from "../_generated/dataModel";
+import type { MutationCtx } from "../_generated/server";
+import {
+  blockCompany,
+  blockName,
+  createOwnRequest,
+  unblockCompany,
+  unblockName,
+  writeConsent,
+  writeProfile,
+  writeRightsAttestation,
+} from "./candidateAccount";
+import { Refusal } from "./guards";
 import { authorize } from "./index";
+import { readOwnNotificationPrefs, writeOwnNotificationPrefs } from "./notificationPrefs";
 import { buildWorld, who } from "./world.test-helper";
 
 /**
@@ -314,5 +327,76 @@ describe("review fixes: caps, no global sequence numbers, name blocks shown as b
     await me.mutation(api.candidate.blocks.unblockName, { nameKey: "acme" });
     await me.mutation(api.candidate.blocks.blockCompany, { companyId: w.ids.company });
     expect((await me.query(api.candidate.activity.accessLog, {}))[0]).toMatchObject({ blocked: true, blockedBy: "company" });
+  });
+});
+
+describe("Z2 guards: every C4 writer checks its capability", () => {
+  // A real candidate.self capability from authorize, then the same with another operation or no actor.
+  const capabilities = (w: World) =>
+    as(w, "candidate").run(async (ctx) => {
+      const decision = await authorize(ctx, { op: "candidate.self" });
+      if (!decision.allowed) throw new Error("expected allowed");
+      return decision.capability;
+    });
+  const refusal = (promise: Promise<unknown>) => promise.then(() => "ok", (e) => (e instanceof Refusal ? e.rule : String(e)));
+
+  it("refuses a capability for another operation, or with no actor, before writing anything", async () => {
+    const w = await buildWorld();
+    const real = await capabilities(w);
+    const wrongOp = { ...real, op: "self.account" } as unknown as typeof real;
+    const noActor = { ...real, actor: null } as unknown as typeof real;
+    const profile = { name: "Sam", linkedinUrl: "https://www.linkedin.com/in/sam", bio: "" };
+    const writers: Record<string, (ctx: MutationCtx, c: typeof real) => Promise<unknown>> = {
+      writeProfile: (ctx, c) => writeProfile(ctx, c, profile),
+      writeConsent: (ctx, c) => writeConsent(ctx, c, { version: CONSENT_VERSION, points: ALL_ON }),
+      writeRightsAttestation: (ctx, c) => writeRightsAttestation(ctx, c),
+      blockCompany: (ctx, c) => blockCompany(ctx, c, w.ids.company),
+      unblockCompany: (ctx, c) => unblockCompany(ctx, c, w.ids.company),
+      blockName: (ctx, c) => blockName(ctx, c, "Acme"),
+      unblockName: (ctx, c) => unblockName(ctx, c, "acme"),
+      createOwnRequest: (ctx, c) => createOwnRequest(ctx, c, { type: "review", detail: "Please have a person look." }),
+    };
+    const snapshot = () => w.t.run(async (ctx) => JSON.stringify(await Promise.all(
+      (["candidateSettings", "candidateProfiles", "consentHistory", "blocks", "nameBlocks", "candidateRequests"] as const).map((t) => ctx.db.query(t).collect()),
+    )));
+    const before = await snapshot();
+    for (const [name, write] of Object.entries(writers)) {
+      expect(await refusal(w.t.run((ctx) => write(ctx, wrongOp))), `${name} wrong op`).toBe("wrong_operation");
+      expect(await refusal(w.t.run((ctx) => write(ctx, noActor))), `${name} no actor`).toBe("no_actor");
+    }
+    expect(await snapshot()).toBe(before);
+  });
+});
+
+describe("Z2: notification choices go through self.notifications, keyed by the session's user", () => {
+  const selfNotifications = (w: World, name: string) =>
+    as(w, name).run(async (ctx) => {
+      const decision = await authorize(ctx, { op: "self.notifications" });
+      if (!decision.allowed) throw new Error("expected allowed");
+      return decision.capability;
+    });
+
+  it("reads and writes only the capability's own user's row", async () => {
+    const w = await buildWorld();
+    const mine = await selfNotifications(w, "candidate");
+    const changed = { ...DEFAULT_NOTIFICATION_PREFS, updates: { app: true, email: false } };
+    await w.t.run((ctx) => writeOwnNotificationPrefs(ctx, mine, changed));
+    const rows = await w.t.run((ctx) => ctx.db.query("notificationPrefs").collect());
+    expect(rows.map((r) => r.userId)).toEqual([w.ids.candidate]);
+    expect(await w.t.run((ctx) => readOwnNotificationPrefs(ctx, mine))).toEqual(changed);
+    const theirs = await selfNotifications(w, "candidate2");
+    expect(await w.t.run((ctx) => readOwnNotificationPrefs(ctx, theirs))).toEqual(DEFAULT_NOTIFICATION_PREFS);
+  });
+
+  it("refuses another operation's capability, one with no actor, or one whose user is not its actor", async () => {
+    const w = await buildWorld();
+    const real = await selfNotifications(w, "candidate");
+    const refusal = (promise: Promise<unknown>) => promise.then(() => "ok", (e) => (e instanceof Refusal ? e.rule : String(e)));
+    const write = (c: typeof real) => refusal(w.t.run((ctx) => writeOwnNotificationPrefs(ctx, c, DEFAULT_NOTIFICATION_PREFS)));
+    expect(await write({ ...real, op: "self.account" } as unknown as typeof real)).toBe("wrong_operation");
+    expect(await write({ ...real, actor: null } as unknown as typeof real)).toBe("no_actor");
+    expect(await write({ ...real, userId: w.ids.otherCandidate } as unknown as typeof real)).toBe("not_own_user");
+    expect(await refusal(w.t.run((ctx) => readOwnNotificationPrefs(ctx, { ...real, userId: w.ids.otherCandidate } as unknown as typeof real)))).toBe("not_own_user");
+    expect(await w.t.run((ctx) => ctx.db.query("notificationPrefs").collect())).toEqual([]);
   });
 });
