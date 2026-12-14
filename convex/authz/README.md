@@ -31,6 +31,34 @@ Readers for the new protected tables (`shares`, `comments`, `interviewRounds`, `
 - **Counts (R3, I1):** results and tally readers apply core's small-count suppression and never return a candidate row or which link a candidate used.
 - **Jobs (J2):** the publish path must use `employer.jobs` with `access: "publish"` in the same transaction as the status change.
 
+## Rev 9 operations (Z2)
+
+Every rev 9 slice reads and writes its tables only through these operations (the tables are registered as protected in `scripts/import-boundary.mjs` as `Z2_TABLES`, and land with their slices).
+
+| Operation | Who | Scope the capability carries |
+|---|---|---|
+| `instance.settings`, `operator.aiConfig` (`area`), `operator.support`, `operator.reports`, `operator.dataRequests`, `operator.policies` | operators | none: no candidate, job, company or user |
+| `employer.candidateRequest` | the job's Admins and Recruiters (never a hiring manager), every masked-read check | `jobId`, `candidateId`, derived `companyId`, `via: "review"` |
+| `employer.humanRating` (`give` or `read`) | whoever may see the candidate: Admins and Recruiters by review, hiring managers by share | as comments, plus `access` |
+| `employer.companyDataRequests`, `employer.writingStyle`, `employer.branding`, `employer.email` | Admins of the named company (also while it is suspended: no candidate data) | `companyId`, `companyRole` |
+| `self.notifications`, `self.policyAcceptance`, `self.account` | anyone signed in with a role | `userId`: the caller's, from the session |
+| `public.status`, `public.policyVersions` | anyone, signed in or not; decided before the session is read | nothing: `actor` is `null` |
+
+Guards in `guards.ts`, for the readers and writers:
+
+- **`requireCapability(capability, op, fields)`**: a writer's runtime check, e.g. `{ access: "publish" }`. The types already refuse a weaker capability (`JobPublishCapability`, `JobRequestDecideCapability`, `FeedbackGiveCapability`, `HumanRatingGiveCapability`, or `CapabilityWith<Op, Fields>`); this refuses one that arrives some other way.
+- **`operatorFields(capability, row, fields)`**: every operator payload is built with it. Only fields on `OPERATOR_FIELDS` for that operation (kind, status, dates, age, assignee, company), only plain values, never a name in `OPERATOR_NEVER` (evidence, excerpt text, identity, the candidate's request wording). A slice that needs another field changes `OPERATOR_FIELDS` in the contract, which is security-reviewed; a test refuses any never-name on the list.
+- **`onlyOwnRows(capability, rows)`** for `self.*` readers and **`onlyCompanyRows(capability, rows)`** for employer readers: a backstop after the indexed query on `capability.userId` or `capability.companyId`.
+
+Notes for the rev 9 slices:
+
+- **Interview feedback closes with the job** (`jobOpenForCandidates`), as do comments, shares and human ratings: intended.
+- **Candidate requests (RQ1)** are handled from the masked view; the operator's oversight of employer-routed requests is `operator.dataRequests` through `operatorFields`.
+- **Human ratings (HR1):** `give` lets the writer change only rows whose rater is `capability.actor.userId`; the reader hides teammates' ratings until the caller has rated.
+- **Self rows:** readers query by `capability.userId`, never by an id from the browser. A signed-in person who has not chosen a role yet gets no `self.*` operation.
+- **Writing style** is read by the job description assistant on the server; `employer.writingStyle` is the settings tab.
+- **Rights matrix:** `rights.test.ts` fails if any operation `authorize` knows is never probed, so a new operation must say which roles may use it.
+
 The actor comes from `resolveSession` (`convex/identity`, the identity adapter's token-to-claims step): user id and role only. Nothing here imports or names the identity provider; a repository test enforces it.
 
 ## For code that needs protected data
@@ -42,7 +70,7 @@ The actor comes from `resolveSession` (`convex/identity`, the identity adapter's
 5. Identity fields and source URLs are returned only by a reader that calls `authorize({ op: "employer.identity" })` in the same transaction (Plan 6).
 6. The import-boundary check (`scripts/import-boundary.mjs`) rejects protected table names, aliasing of `ctx.db`, and unchecked table names outside this folder. Test files may name tables only if they define no Convex functions.
 
-Operators: there is deliberately no candidate-data operation for them.
+Operators: there is deliberately no candidate-data operation for them, and rev 9 operator payloads go through `operatorFields`.
 
 ## Known limits (tracked)
 

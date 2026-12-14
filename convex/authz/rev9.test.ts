@@ -23,8 +23,9 @@ const ask = (w: RolesWorld, name: string | null, request: AuthzRequest) =>
 const denied = (reason: DenyReason) => ({ allowed: false, reason });
 const capabilityOf = async (w: RolesWorld, name: string | null, request: AuthzRequest) => {
   const decision = await ask(w, name, request);
-  if (!decision.allowed) throw new Error(`expected an allow, got ${decision.reason}`);
-  return decision.capability;
+  // An assertion, so the mutation sweep counts a wrong denial as caught.
+  expect(decision).toMatchObject({ allowed: true });
+  return (decision as Extract<typeof decision, { allowed: true }>).capability;
 };
 // Fields a caller might slip into any request: none may reach a capability unless the operation defines it.
 const forged = (w: RolesWorld) => ({ candidateId: w.ids.candidate, jobId: w.ids.job, companyId: w.ids.otherCompany, userId: w.ids.admin, role: "operator", via: "review" });
