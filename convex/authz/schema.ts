@@ -211,4 +211,17 @@ export const authzTables = {
     status: v.literal("open"),
     createdAt: v.number(),
   }).index("by_candidate", ["candidateId"]),
+
+  // (SC1) One row per migration and mode (a dry run and the real run are recorded apart). Holds the migration's id,
+  // counts and an opaque resume cursor only: never row contents. Written only by convex/authz/migrations.ts.
+  migrations: defineTable({
+    migrationId: v.string(),
+    dryRun: v.boolean(),
+    status: v.union(v.literal("running"), v.literal("done"), v.literal("failed")),
+    started: v.number(),
+    finished: v.union(v.number(), v.null()),
+    batches: v.number(),
+    changed: v.number(),
+    cursor: v.union(v.string(), v.null()),
+  }).index("by_migration_mode", ["migrationId", "dryRun"]),
 };
