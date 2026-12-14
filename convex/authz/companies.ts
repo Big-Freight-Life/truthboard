@@ -21,10 +21,11 @@ import type { Doc, Id } from "../_generated/dataModel";
 import { internal } from "../_generated/api";
 import { internalMutation, type MutationCtx, type QueryCtx } from "../_generated/server";
 import { verifiedEmail } from "../identity/verifiedEmail";
-import { FORBIDDEN, type Capability } from "./contract";
+import { FORBIDDEN, type Capability, type InstanceMode } from "./contract";
 import { requireActor, requireCapability } from "./guards";
 import { authorize } from "./index";
 import { requireCompanyAdmin } from "./employer";
+import { approveSingleCompany, instanceMode, singleInstanceCompany } from "./instance";
 import { appendAudit } from "./logs";
 
 /**
@@ -142,6 +143,8 @@ export async function createCompany(ctx: MutationCtx, capability: Setup, input: 
   const profile = checkedProfile(input);
   if (!emailMatchesDomain(work, profile.domain)) fail("email_domain_mismatch");
   if (await domainTaken(ctx, profile.domain)) fail("domain_taken");
+  // (IN1) A single-company instance is run for the company that verified its domain here: no second company is set up.
+  if (await singleInstanceCompany(ctx)) fail("instance_has_company");
   const now = Date.now();
   const companyId = await ctx.db.insert("companies", {
     ...profile,
@@ -292,6 +295,8 @@ export async function updateCompanyProfile(ctx: MutationCtx, capability: Setting
 
 export async function submitForReview(ctx: MutationCtx, capability: Settings): Promise<void> {
   const { actorId, companyId } = settingsCompany(capability);
+  // (IN1) A single-company instance has no operator review: its company is approved once its domain is verified.
+  if ((await instanceMode(ctx)) === "single") fail("single_company_instance");
   const company = (await ctx.db.get(companyId))!;
   if (!company.domainVerified) fail("domain_unverified");
   const jobs = await ctx.db.query("jobs").withIndex("by_company", (q) => q.eq("companyId", companyId)).collect();
@@ -379,8 +384,16 @@ export async function removeMember(ctx: MutationCtx, capability: Settings, rawMe
 // ---- The page: what the signed-in recruiter sees ----
 
 export type CompanyHome =
-  | { state: "none"; email: string | null; canCreate: boolean; blocked: "work_email_required" | "free_email_domain" | null; invitations: Awaited<ReturnType<typeof readOwnInvitations>> }
-  | ({ state: "admin" } & Awaited<ReturnType<typeof readCompany>>)
+  | {
+      state: "none";
+      email: string | null;
+      canCreate: boolean;
+      blocked: "work_email_required" | "free_email_domain" | "instance_has_company" | null;
+      /** (IN1) On a single-company instance whose company is set up: that company's name (setup is closed). */
+      runFor: string | null;
+      invitations: Awaited<ReturnType<typeof readOwnInvitations>>;
+    }
+  | ({ state: "admin"; mode: InstanceMode } & Awaited<ReturnType<typeof readCompany>>)
   | { state: "member"; companyName: string; role: Doc<"memberships">["role"] }
   | { state: "forbidden" };
 
@@ -389,8 +402,9 @@ export async function companyHome(ctx: QueryCtx): Promise<CompanyHome> {
   if (setup.allowed) {
     const email = await verifiedEmail(ctx);
     const domain = email ? emailDomain(email) : null;
-    const blocked = !email || !domain ? "work_email_required" : isFreeEmailDomain(domain) ? "free_email_domain" : null;
-    return { state: "none", email, canCreate: blocked === null, blocked, invitations: await readOwnInvitations(ctx, setup.capability, email) };
+    const runFor = await singleInstanceCompany(ctx);
+    const blocked = !email || !domain ? "work_email_required" : isFreeEmailDomain(domain) ? "free_email_domain" : runFor ? "instance_has_company" : null;
+    return { state: "none", email, canCreate: blocked === null, blocked, runFor: runFor?.name ?? null, invitations: await readOwnInvitations(ctx, setup.capability, email) };
   }
   // Anyone else (a candidate, an operator, no session) gets the same bare state and nothing more.
   if (setup.reason !== "already_member") return { state: "forbidden" };
@@ -398,7 +412,7 @@ export async function companyHome(ctx: QueryCtx): Promise<CompanyHome> {
   if (!self.allowed) return { state: "forbidden" };
   const membership = (await ctx.db.query("memberships").withIndex("by_user", (q) => q.eq("userId", self.capability.actor.userId)).collect()).find((m) => m.status === "active")!;
   const settings = await authorize(ctx, { op: "employer.companySettings", companyId: membership.companyId });
-  if (settings.allowed) return { state: "admin", ...(await readCompany(ctx, settings.capability)) };
+  if (settings.allowed) return { state: "admin", mode: await instanceMode(ctx), ...(await readCompany(ctx, settings.capability)) };
   const company = await ctx.db.get(membership.companyId);
   return { state: "member", companyName: company?.name ?? "", role: membership.role };
 }
@@ -432,9 +446,14 @@ export const recordDomainCheck = internalMutation({
     if (company.domainVerified) return;
     if (company.domain !== domain || company.verifyToken !== token) fail("check_stale");
     if (await domainTaken(ctx, domain)) fail("domain_taken");
+    // (IN1) On a single-company instance already run for a company, no other company verifies a domain here. (The
+    // instance company itself is verified, so it returned above.)
+    if (await singleInstanceCompany(ctx)) fail("instance_has_company");
     await ctx.db.patch(companyId, { domainVerified: true, verifiedAt: Date.now(), verifiedMethod: method });
     await appendAudit(ctx, { actorId, action: `company.domain.verified.${method}`, targetKind: "company", targetId: companyId });
     await releaseOtherClaims(ctx, domain);
+    // (IN1) A single-company instance approves the company now, with no operator review.
+    await approveSingleCompany(ctx, (await ctx.db.get(companyId))!);
   },
 });
 

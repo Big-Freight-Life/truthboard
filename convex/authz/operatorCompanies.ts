@@ -144,6 +144,8 @@ export const suspend = mutation({
     const actor = await operatorOnly(ctx, { op: "operator.manageCompany", companyId });
     const why = requireReason(reason);
     const toCompany = messageFor(message);
+    // (IN1) A single-company instance has no suspension by the approval rules: switch to multiple companies first.
+    if (companyApprovalRoute(await instanceMode(ctx)) !== "operator_review") throw new ConvexError("single_company_instance");
     const company = (await ctx.db.get(companyId))!;
     if (company.status === "suspended") throw new ConvexError("invalid_transition");
     await ctx.db.patch(companyId, { status: "suspended", statusBeforeSuspension: company.status });

@@ -139,6 +139,35 @@ describe("switching the mode", () => {
     expect((await company(w, id)).status).toBe("approved");
   });
 
+  it("switching to single records an already-approved, verified company as the instance company, with no new approval", async () => {
+    const w = await buildInstanceWorld();
+    const only = await putCompany(w, "Only", "approved");
+    await setMode(w, "single");
+    expect((await settingsRows(w))[0]).toMatchObject({ mode: "single", companyId: only });
+    expect((await audit(w)).map((a) => a.action)).toEqual(["instance.mode.single"]);
+    expect(await w.t.run((ctx) => ctx.db.query("companyReviewNotes").collect())).toEqual([]);
+  });
+
+  it("a later switch to single clears the earlier instance company when the remaining one is not yet verified", async () => {
+    const w = await buildInstanceWorld();
+    const only = await putCompany(w, "Only", "approved");
+    await setMode(w, "single");
+    await setMode(w, "multiple");
+    expect((await settingsRows(w))[0]).toMatchObject({ mode: "multiple", companyId: only }); // kept on the switch to multiple
+    await w.t.run((ctx) => ctx.db.delete(only));
+    await putCompany(w, "Fresh", "unreviewed", false);
+    await setMode(w, "single");
+    expect((await settingsRows(w))[0]!.companyId).toBeUndefined();
+  });
+
+  it("switching to single never records an approved company whose domain is not verified", async () => {
+    const w = await buildInstanceWorld();
+    await putCompany(w, "Legacy", "approved", false);
+    await setMode(w, "single");
+    expect((await settingsRows(w))[0]!.companyId).toBeUndefined();
+    expect(await w.t.query(api.instance.settings.instance, {})).toMatchObject({ runFor: null });
+  });
+
   it("refuses to write when the setting is ambiguous (more than one row), which reads as multiple", async () => {
     const w = await buildInstanceWorld();
     await w.t.run(async (ctx) => {
@@ -214,6 +243,23 @@ describe("single company: approval once the domain is verified", () => {
     expect(await as(w, "sam").query(api.employer.company.home, {})).toMatchObject({ state: "admin", mode: "single" });
   });
 
+  it("after a switch back to multiple, setup and verification reopen for other companies", async () => {
+    const w = await buildInstanceWorld();
+    await setMode(w, "single");
+    await verify(w, await create(w, "sam"));
+    await setMode(w, "multiple");
+    const acme = await create(w, "ana", ACME);
+    await verify(w, acme, "ana");
+    expect(await company(w, acme)).toMatchObject({ domainVerified: true, status: "unreviewed" });
+  });
+
+  it("on a multiple-company instance, a recruiter with no company can set one up and no company is named", async () => {
+    const w = await buildInstanceWorld();
+    await verify(w, await create(w, "sam"));
+    expect(await as(w, "ana").query(api.employer.company.home, {})).toMatchObject({ state: "none", canCreate: true, blocked: null, runFor: null });
+    expect(await as(w, "sam").query(api.employer.company.home, {})).toMatchObject({ state: "admin", mode: "multiple" });
+  });
+
   it("the operator can't review or suspend a company on a single-company instance; nothing changes and nothing is logged", async () => {
     const w = await buildInstanceWorld();
     await setMode(w, "single");
@@ -241,7 +287,8 @@ describe("the instance name and who the instance is run for (public)", () => {
     const w = await buildInstanceWorld();
     expect(await w.t.query(api.instance.settings.instance, {})).toEqual({ mode: "multiple", instanceName: null, runFor: null });
     await as(w, "operator").mutation(api.instance.settings.setName, { name: "  Northfield Careers " });
-    expect(await w.t.query(api.instance.settings.instance, {})).toMatchObject({ instanceName: "Northfield Careers" });
+    // Naming a fresh instance records the setting but leaves it multiple: the operator chooses the mode.
+    expect(await w.t.query(api.instance.settings.instance, {})).toEqual({ mode: "multiple", instanceName: "Northfield Careers", runFor: null });
     expect(await outcome(as(w, "operator").mutation(api.instance.settings.setName, { name: "x".repeat(61) }))).toBe("instance_name_too_long");
     await as(w, "operator").mutation(api.instance.settings.setName, { name: null });
     expect(await w.t.query(api.instance.settings.instance, {})).toMatchObject({ instanceName: null });
@@ -257,6 +304,27 @@ describe("the instance name and who the instance is run for (public)", () => {
     expect(await w.t.query(api.instance.settings.instance, {})).toEqual({ mode: "single", instanceName: null, runFor: { name: "Northwind Analytics", domain: "northwind.example" } });
     await setMode(w, "multiple");
     expect(await w.t.query(api.instance.settings.instance, {})).toMatchObject({ mode: "multiple", runFor: null });
+  });
+
+  it("names no company, and no name, when the setting is ambiguous (more than one row); setup stays open", async () => {
+    const w = await buildInstanceWorld();
+    const id = await putCompany(w, "Only", "approved");
+    await w.t.run(async (ctx) => {
+      await ctx.db.insert("instanceSettings", { mode: "single", instanceName: "First", companyId: id });
+      await ctx.db.insert("instanceSettings", { mode: "single", instanceName: "Second", companyId: id });
+    });
+    expect(await w.t.query(api.instance.settings.instance, {})).toEqual({ mode: "multiple", instanceName: null, runFor: null });
+    expect(await readSettings(w)).toMatchObject({ mode: "multiple", companyId: null, updatedAt: null });
+    expect(await outcome(create(w, "ana", ACME))).toBe("ok");
+  });
+
+  it("names the instance company only while it is approved", async () => {
+    const w = await buildInstanceWorld();
+    await setMode(w, "single");
+    const id = await create(w);
+    await verify(w, id);
+    await w.t.run((ctx) => ctx.db.patch(id, { status: "suspended" }));
+    expect(await w.t.query(api.instance.settings.instance, {})).toMatchObject({ mode: "single", runFor: null });
   });
 
   it("names no company on a single-company instance with no approved company", async () => {
