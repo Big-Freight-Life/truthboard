@@ -43,3 +43,72 @@ export async function buildWorld() {
   });
   return { t, ids };
 }
+
+/**
+ * (Z1) The small world plus the rev 8 roles on the same company: an Admin, a hiring manager assigned to the job, one
+ * who is not, and an interview round of the job. No share, grant or round assignment exists yet: tests add the ones
+ * they need, so every allow is earned.
+ */
+export async function buildRolesWorld() {
+  const w = await buildWorld();
+  const more = await w.t.run(async (ctx) => {
+    const { company, job, otherCompany } = w.ids;
+    const admin = await insertUser(ctx, "admin", "recruiter");
+    const manager = await insertUser(ctx, "manager", "recruiter");
+    const unassigned = await insertUser(ctx, "unassigned", "recruiter");
+    const otherManager = await insertUser(ctx, "otherManager", "recruiter");
+    await ctx.db.insert("memberships", { companyId: company, userId: admin, role: "admin", status: "active" });
+    await ctx.db.insert("memberships", { companyId: company, userId: manager, role: "hiring_manager", status: "active" });
+    await ctx.db.insert("memberships", { companyId: company, userId: unassigned, role: "hiring_manager", status: "active" });
+    await ctx.db.insert("memberships", { companyId: otherCompany, userId: otherManager, role: "hiring_manager", status: "active" });
+    await ctx.db.insert("jobAccess", { companyId: company, jobId: job, userId: manager, status: "active" });
+    const round = await ctx.db.insert("interviewRounds", { companyId: company, jobId: job, interviewerIds: [] });
+    const otherRound = await ctx.db.insert("interviewRounds", { companyId: otherCompany, jobId: w.ids.otherJob, interviewerIds: [] });
+    return { admin, manager, unassigned, otherManager, round, otherRound };
+  });
+  return { t: w.t, ids: { ...w.ids, ...more } };
+}
+
+export type RolesWorld = Awaited<ReturnType<typeof buildRolesWorld>>;
+
+/** Share the candidate with a hiring manager for the job, as `sharedBy` (default: the recruiter). */
+export async function share(w: RolesWorld, opts: { manager?: Id<"users">; candidate?: Id<"users">; sharedBy?: Id<"users">; status?: "active" | "ended" } = {}) {
+  return w.t.run((ctx) =>
+    ctx.db.insert("shares", {
+      companyId: w.ids.company,
+      jobId: w.ids.job,
+      candidateId: opts.candidate ?? w.ids.candidate,
+      hiringManagerId: opts.manager ?? w.ids.manager,
+      sharedById: opts.sharedBy ?? w.ids.recruiter,
+      status: opts.status ?? "active",
+      createdAt: 1,
+    }),
+  );
+}
+
+/** An active (or revoked) reveal grant for `recruiterId` on the job for the candidate. */
+export async function grant(w: RolesWorld, recruiterId: Id<"users">, opts: { candidate?: Id<"users">; status?: "active" | "revoked" } = {}) {
+  return w.t.run((ctx) =>
+    ctx.db.insert("revealGrants", {
+      recruiterId,
+      companyId: w.ids.company,
+      jobId: w.ids.job,
+      candidateId: opts.candidate ?? w.ids.candidate,
+      status: opts.status ?? "active",
+      createdAt: 1,
+    }),
+  );
+}
+
+/** Assign people to the job's interview round. */
+export async function assignRound(w: RolesWorld, ...interviewers: Id<"users">[]) {
+  await w.t.run((ctx) => ctx.db.patch(w.ids.round, { interviewerIds: interviewers }));
+}
+
+/** Change one person's membership in the company. */
+export async function setMembership(w: RolesWorld, userId: Id<"users">, patch: { role?: "admin" | "recruiter" | "hiring_manager" | "viewer"; status?: "active" | "removed" }) {
+  await w.t.run(async (ctx) => {
+    const m = (await ctx.db.query("memberships").collect()).find((row) => row.userId === userId && row.companyId === w.ids.company)!;
+    await ctx.db.patch(m._id, patch);
+  });
+}

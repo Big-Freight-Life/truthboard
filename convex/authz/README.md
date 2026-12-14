@@ -1,12 +1,35 @@
 # convex/authz
 
-The only code allowed to read protected tables. Status: contract, `authorize`, logs and operator grant are implemented (S3).
+The only code allowed to read protected tables. Status: contract, `authorize`, logs and operator grant are implemented (S3); the rev 8 roles contract, rights matrix and instance mode are implemented (Z1).
 
 - `contract.ts`: the typed contract (operations, `Capability`, `Decision`, `DenyReason`). Build against this.
 - `index.ts`: `authorize` (deny by default) and `candidateGate` (per-candidate checks; list reads must apply it to every row).
 - `logs.ts`: insert-only, hash-chained `auditLog` and `accessLog`; `verifyChain` detects edits, deletions and reordering.
 - `operators.ts`: internal-only, audited operator grant and revoke (run with deploy credentials, never from a browser). The target is named by identity provider and subject and found through the `identities` link (ID1), as the session finds it. Grant refuses a person their identity provider reported deleted (`identity_deleted`); revoke never does, so a deleted person's operator role can always be removed.
-- `operatorCompanies.ts`: operator company queue, view, review, quota, suspend and reinstate. Each authorizes, writes and audits in one transaction.
+- `operatorCompanies.ts`: operator company queue, view, review, quota, suspend and reinstate. Each authorizes, writes and audits in one transaction. Review runs only on a multiple-company instance (`single_company_instance` otherwise).
+- `rights.ts` (Z1): the role-to-rights matrix (spec 6b) that company settings displays. `rights.test.ts` probes `authorize` for every role and right and fails if the matrix and the enforced rules disagree.
+- `instance.ts` (Z1): the instance company mode (`single` or `multiple`, spec 14.1) read by company approval. No recorded mode, or more than one row, means `multiple` (operator review).
+
+## Company roles (Z1, spec 6b)
+
+Memberships carry `admin`, `recruiter` or `hiring_manager`. `viewer` (the dropped Reviewer role) still parses but is refused by every employer operation.
+
+- **Admins and Recruiters** review every published job of their company (per-job access for them is open, spec 13a item 5, so their `jobAccess` rows are ignored). They share, comment, draft and publish jobs (publishing needs an approved, verified company) and see results; Admins also manage settings, see the monthly summary and decide job requests.
+- **Hiring managers** are job-scoped (an active `jobAccess` row). They never get `employer.maskedCandidates`, `employer.maskedCandidate` or `employer.identity`, whoever revealed the person. They see a candidate only through `employer.sharedCandidate`, which needs an active share to them for that job made by someone who is *still* an active Admin or Recruiter, plus every company, job and candidate check. They comment on shared candidates, give interview feedback when assigned to the round, and write job requests (and read their own).
+- **Interview feedback** needs an active reveal grant on the job for the candidate, held by someone who is still an active Admin or Recruiter, and a round of that job. Giving it needs the round assignment; so does reading it for a hiring manager.
+- **Job requests** are decided by any active Admin, unless company settings name an approver who is still an active Admin of this company: then only by them.
+- **Metadata operations** (`employer.jobRequest`, `employer.companySettings`, `employer.jobs` with `access: "draft"`, `employer.resultsSummary`) carry no candidate data and do not require company approval, so an Admin keeps settings while the company is suspended; `employer.jobs` with `access: "publish"` needs an approved, verified company; `employer.results` and `employer.inviteTallies` are counts only, for a published or closed job, and their readers apply small-count suppression (core).
+
+Readers for the new protected tables (`shares`, `comments`, `interviewRounds`, `interviewFeedback`, `jobRequests`, `companySettings`, `revealOks`, `inviteLinks`, `inviteTallies`, `reportTimes`, `jobAccess`, `instanceSettings`) land inside this folder with the slices that own the tables, each taking the matching `Capability`. Several of those tables are stubs today (`jobAccess`, `shares`, `interviewRounds`, `companySettings`, `instanceSettings`); the rest are only registered as protected names.
+
+### Notes for the slices that add readers and writers (Z1 review)
+
+- **A capability records exactly what was authorized.** It echoes the fields its operation's request defines (`access`, `view`, `roundId`, `hiringManagerId`, ids) and nothing else, plus what `authorize` derived (`companyId` from the job, `companyRole`, `via`). A reader or writer must act only within those fields: a `read` capability never writes, an `employer.jobRequest` `read` held by a hiring manager (`companyRole: "hiring_manager"`) shows only that person's own requests, an `ownReferral` tally shows only the caller's own link, and an `employer.share` writer records exactly `capability.hiringManagerId`.
+- **Type each reader by its operation** (`Capability<"employer.sharedCandidate">`), so a share capability can never feed an identity reader.
+- **Interview feedback (IV1):** the see-others'-notes-after-yours rule, tying feedback to the reveal it was given under (a later reveal starts clean), and the round's focus requirements belong in the reader.
+- **Shares (HM1):** a share writer must take the `employer.share` capability, refuse a closed job, and never copy identity, profile, source or link fields into the share.
+- **Counts (R3, I1):** results and tally readers apply core's small-count suppression and never return a candidate row or which link a candidate used.
+- **Jobs (J2):** the publish path must use `employer.jobs` with `access: "publish"` in the same transaction as the status change.
 
 The actor comes from `resolveSession` (`convex/identity`, the identity adapter's token-to-claims step): user id and role only. Nothing here imports or names the identity provider; a repository test enforces it.
 
