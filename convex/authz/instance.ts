@@ -51,7 +51,13 @@ export type InstanceSettingsView = {
   updatedAt: number | null;
 };
 /** (IN1) `public.instance`: the instance name, and the company a single-company instance is run for once approved. */
-export type PublicInstance = { mode: InstanceMode; instanceName: string | null; runFor: { name: string; domain: string | null } | null };
+export type PublicInstance = {
+  mode: InstanceMode;
+  instanceName: string | null;
+  runFor: { name: string; domain: string | null } | null;
+  /** (WS1) Maintenance is on: candidate and employer pages show Maintenance; the status page says so. */
+  maintenance: boolean;
+};
 /** (IN1) `public.status`: the status page's incidents, newest first. Never who posted them. */
 export type PublicIncident = { id: Id<"incidents">; title: string; part: StatusPart; state: IncidentState; detail: string | null; postedAt: number; resolvedAt: number | null };
 export type PublicStatus = { incidents: PublicIncident[] };
@@ -200,6 +206,12 @@ export async function setInstanceName(ctx: MutationCtx, name: string | null): Pr
   });
 }
 
+/** (WS1) Turn maintenance on or off. WS1 contract: refused until the writer lands. */
+export async function setMaintenance(ctx: MutationCtx, on: boolean): Promise<void> {
+  void ctx; void on;
+  throw new ConvexError(FORBIDDEN);
+}
+
 /**
  * (IN1) Post an incident to the public status page. Audited. Not sent to anyone: TODO(NT1) subscribers are told once
  * the notification outbox exists. Nothing pretends to send it.
@@ -250,6 +262,7 @@ export async function publicInstance(ctx: QueryCtx): Promise<PublicInstance> {
     mode,
     instanceName: row?.instanceName ?? null,
     runFor: company?.status === "approved" ? { name: company.name, domain: company.domain ?? null } : null,
+    maintenance: false, // WS1 contract: read from the settings row once the writer lands.
   };
 }
 

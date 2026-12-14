@@ -28,6 +28,7 @@ import type * as authz_operators from "../authz/operators.js";
 import type * as authz_rateLimit from "../authz/rateLimit.js";
 import type * as authz_rateLimitSmoke from "../authz/rateLimitSmoke.js";
 import type * as authz_rights from "../authz/rights.js";
+import type * as authz_workspace from "../authz/workspace.js";
 import type * as candidate_account from "../candidate/account.js";
 import type * as candidate_activity from "../candidate/activity.js";
 import type * as candidate_blocks from "../candidate/blocks.js";
@@ -66,6 +67,7 @@ import type * as identity_verifiedEmail from "../identity/verifiedEmail.js";
 import type * as identity_webhooks from "../identity/webhooks.js";
 import type * as instance_settings from "../instance/settings.js";
 import type * as schemaCompose from "../schemaCompose.js";
+import type * as workspace_shell from "../workspace/shell.js";
 
 import type {
   ApiFromModules,
@@ -94,6 +96,7 @@ declare const fullApi: ApiFromModules<{
   "authz/rateLimit": typeof authz_rateLimit;
   "authz/rateLimitSmoke": typeof authz_rateLimitSmoke;
   "authz/rights": typeof authz_rights;
+  "authz/workspace": typeof authz_workspace;
   "candidate/account": typeof candidate_account;
   "candidate/activity": typeof candidate_activity;
   "candidate/blocks": typeof candidate_blocks;
@@ -132,6 +135,7 @@ declare const fullApi: ApiFromModules<{
   "identity/webhooks": typeof identity_webhooks;
   "instance/settings": typeof instance_settings;
   schemaCompose: typeof schemaCompose;
+  "workspace/shell": typeof workspace_shell;
 }>;
 
 /**

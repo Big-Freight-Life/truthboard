@@ -13,3 +13,4 @@ export * from "./consent";
 export * from "./account";
 export * from "./company";
 export * from "./instance";
+export * from "./workspace";

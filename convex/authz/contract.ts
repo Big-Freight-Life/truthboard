@@ -121,6 +121,11 @@ export type AuthzRequest =
   /** (Z2) Publishing policy versions (RC1). Operator only. */
   | { op: "operator.policies" }
   /**
+   * (WS1) Operator Home: each built queue's open count and the oldest item's age. Counts only, never an item; a queue's
+   * slice registers its row (`OPERATOR_ENUMS["operator.home"].queue`). Operators only.
+   */
+  | { op: "operator.home" }
+  /**
    * (Z2) A candidate's request about a job routed to the employer (RQ1): the job's Admins and Recruiters, with every
    * masked-read check, so masked evidence only and never identity.
    */
@@ -197,7 +202,7 @@ export const DENY_REASONS = [
 export type DenyReason = (typeof DENY_REASONS)[number];
 
 /** (Z2) The rev 9 operator operations. Their payloads go through `operatorFields` (`convex/authz/guards.ts`). */
-export type OperatorOperation = "instance.settings" | "operator.aiConfig" | "operator.support" | "operator.reports" | "operator.dataRequests" | "operator.policies";
+export type OperatorOperation = "instance.settings" | "operator.aiConfig" | "operator.support" | "operator.reports" | "operator.dataRequests" | "operator.policies" | "operator.home";
 /** (Z2) Operations on the caller's own rows. */
 export type SelfOperation = Extract<Operation, `self.${string}`>;
 
@@ -228,6 +233,11 @@ export const OPERATOR_FIELD_KINDS = Object.freeze({
   mode: "enum",
   blocked: "enum",
   companyCount: "number",
+  // WS1: Operator Home's rows: which queue, how many items are open, and the oldest one's age (`ageDays`).
+  queue: "enum",
+  openCount: "number",
+  // WS1: whether the operator turned maintenance on (instance settings).
+  maintenance: "enum",
 } as const);
 export type OperatorField = keyof typeof OPERATOR_FIELD_KINDS;
 export type OperatorEnumField = { [F in OperatorField]: (typeof OPERATOR_FIELD_KINDS)[F] extends "enum" ? F : never }[OperatorField];
@@ -245,6 +255,7 @@ export const OPERATOR_FIELDS: Readonly<Record<OperatorOperation, readonly Operat
   "operator.reports": OPERATOR_BASE_FIELDS,
   "operator.dataRequests": OPERATOR_BASE_FIELDS,
   "operator.policies": OPERATOR_BASE_FIELDS,
+  "operator.home": Object.freeze(["queue", "openCount", "ageDays"] as OperatorField[]),
 });
 
 const values = (...list: string[]) => Object.freeze(list);
@@ -260,6 +271,8 @@ export const OPERATOR_ENUMS: Readonly<Record<OperatorOperation, Readonly<Partial
     mode: values("single", "multiple"),
     // IN1: why the instance can't be switched to single company now (`null` when it can).
     blocked: values("too_many_companies", "company_suspended"),
+    // WS1: maintenance, as the operator set it.
+    maintenance: values("on", "off"),
   }),
   // AG1, JM1
   "operator.aiConfig": Object.freeze({ kind: values("job_description", "criteria", "evidence_gathering", "judgment"), status: values("draft", "live", "archived") }),
@@ -280,6 +293,10 @@ export const OPERATOR_ENUMS: Readonly<Record<OperatorOperation, Readonly<Partial
   }),
   // RC1
   "operator.policies": Object.freeze({ kind: values("privacy_notice", "candidate_terms", "employer_terms"), status: values("draft", "published") }),
+  // WS1: the queues Operator Home counts. Registration point: each queue's slice adds its value here and its count in
+  // `convex/authz/workspace.ts` (`OPERATOR_QUEUES`): requirements (Q1), data requests (DR1), reports (RP1),
+  // fairness flags (B1), candidate requests (RQ1), support (SP1). TODO(Q1, DR1, RP1, B1, RQ1, SP1).
+  "operator.home": Object.freeze({ queue: values("companies") }),
 });
 
 declare const operatorPayloadBrand: unique symbol;

@@ -56,6 +56,7 @@ const OPERATOR_OPS: AuthzRequest[] = [
   { op: "operator.reports" },
   { op: "operator.dataRequests" },
   { op: "operator.policies" },
+  { op: "operator.home" },
 ];
 const SELF_OPS = [{ op: "self.notifications" }, { op: "self.policyAcceptance" }, { op: "self.account" }] as const;
 const PUBLIC_OPS = [{ op: "public.status" }, { op: "public.policyVersions" }, { op: "public.instance" }] as const;
@@ -277,8 +278,12 @@ describe("(Z2) operator operations", () => {
       expect(Object.isFrozen(lists)).toBe(true);
       for (const list of Object.values(lists)) expect(Object.isFrozen(list)).toBe(true);
     }
-    // Every operation's allow-list is all fields with a kind, and every field with a kind is on it.
-    for (const fields of Object.values(OPERATOR_FIELDS)) expect([...fields].sort()).toEqual(Object.keys(OPERATOR_FIELD_KINDS).sort());
+    // Every operation's allow-list is all fields with a kind, and every field with a kind is on it, except (WS1)
+    // Operator Home, which carries counts only: the queue, its open count and the oldest item's age.
+    for (const [op, fields] of Object.entries(OPERATOR_FIELDS)) {
+      if (op === "operator.home") expect([...fields].sort()).toEqual(["ageDays", "openCount", "queue"]);
+      else expect([...fields].sort()).toEqual(Object.keys(OPERATOR_FIELD_KINDS).sort());
+    }
   });
 
   it("operator.aiConfig takes only its two areas", async () => {
