@@ -288,4 +288,22 @@ export const authzTables = {
     // When the bucket will be full again: from then on it is the same as no bucket, and the sweep may delete it.
     fullAt: v.number(),
   }).index("by_key", ["key"]).index("by_full_at", ["fullAt"]),
+
+  // (JOB1) One row per job run: a job and its key (the start of the period it ran for, as an ISO time), when it was
+  // claimed, and its result. The (job, key) pair is claimed once: a re-run of a done key never acts again. Written only
+  // by convex/authz/jobs.ts. Holds counts and error codes only, never data from the rows a job touched.
+  scheduledRuns: defineTable({
+    job: v.string(),
+    key: v.string(),
+    slotAt: v.number(),
+    ranAt: v.number(),
+    status: v.union(v.literal("running"), v.literal("done"), v.literal("failed")),
+    attempts: v.number(),
+    finishedAt: v.union(v.number(), v.null()),
+    steps: v.number(),
+    changed: v.number(),
+    more: v.boolean(),
+    missed: v.number(),
+    error: v.union(v.string(), v.null()),
+  }).index("by_job_key", ["job", "key"]).index("by_job_slot", ["job", "slotAt"]),
 };
