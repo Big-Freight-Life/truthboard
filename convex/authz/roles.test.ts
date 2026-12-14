@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Id } from "../_generated/dataModel";
-import type { AuthzRequest, DenyReason } from "./contract";
+import type { AuthzRequest, Capability, DenyReason } from "./contract";
 import { authorize } from "./index";
 import { assignRound, buildRolesWorld, grant, setMembership, share, who, type RolesWorld } from "./world.test-helper";
 
@@ -191,6 +191,22 @@ describe("employer.interviewFeedback", () => {
     );
     expect(await ask(w, "admin", feedback(w, "give"))).toEqual(denied("no_active_grant"));
   });
+  it("refuses a round that names this job but another company", async () => {
+    const w = await buildRolesWorld();
+    await grant(w, w.ids.recruiter);
+    const forged = await w.t.run((ctx) => ctx.db.insert("interviewRounds", { companyId: w.ids.otherCompany, jobId: w.ids.job, interviewerIds: [w.ids.recruiter] }));
+    expect(await ask(w, "recruiter", feedback(w, "give", forged))).toEqual(denied("round_not_found"));
+  });
+  it("counts a grant only while its holder is still an active Admin or Recruiter of the company", async () => {
+    for (const patch of [{ status: "removed" as const }, { role: "hiring_manager" as const }, { role: "viewer" as const }]) {
+      const w = await buildRolesWorld();
+      await assignRound(w, w.ids.admin);
+      await grant(w, w.ids.recruiter);
+      expect(await allowedFor(w, "admin", feedback(w, "give"))).toBe(true);
+      await setMembership(w, w.ids.recruiter, patch);
+      expect(await ask(w, "admin", feedback(w, "give")), JSON.stringify(patch)).toEqual(denied("no_active_grant"));
+    }
+  });
   it("lets only assigned interviewers give feedback", async () => {
     const w = await buildRolesWorld();
     await grant(w, w.ids.recruiter);
@@ -365,12 +381,26 @@ describe("employer metadata operations", () => {
     expect(await ask(w, "recruiter", req)).toEqual(denied("role_cannot_review"));
     expect(await ask(w, "outsider", req)).toEqual(denied("not_a_member"));
   });
-  it("jobs: Admins and Recruiters", async () => {
+  it("jobs: Admins and Recruiters, for drafts and for publishing", async () => {
     const w = await buildRolesWorld();
-    const req = { op: "employer.jobs", companyId: w.ids.company } as const;
-    for (const [name, expected] of [["admin", true], ["recruiter", true], ["manager", false], ["viewer", false], ["outsider", false]] as const) {
-      expect(await allowedFor(w, name, req), name).toBe(expected);
+    for (const access of ["draft", "publish"] as const) {
+      const req = { op: "employer.jobs", companyId: w.ids.company, access } as const;
+      for (const [name, expected] of [["admin", true], ["recruiter", true], ["manager", false], ["viewer", false], ["outsider", false]] as const) {
+        expect(await allowedFor(w, name, req), `${name} ${access}`).toBe(expected);
+      }
     }
+  });
+  it("jobs: a company that is not approved, or whose domain is unverified, may draft but never publish", async () => {
+    for (const status of ["unreviewed", "needs-info", "rejected", "suspended"] as const) {
+      const w = await buildRolesWorld();
+      await w.t.run((ctx) => ctx.db.patch(w.ids.company, { status }));
+      expect(await allowedFor(w, "recruiter", { op: "employer.jobs", companyId: w.ids.company, access: "draft" }), status).toBe(true);
+      expect(await ask(w, "recruiter", { op: "employer.jobs", companyId: w.ids.company, access: "publish" }), status).toEqual(denied("company_not_approved"));
+    }
+    const w = await buildRolesWorld();
+    await w.t.run((ctx) => ctx.db.patch(w.ids.company, { domainVerified: false }));
+    expect(await allowedFor(w, "admin", { op: "employer.jobs", companyId: w.ids.company, access: "draft" })).toBe(true);
+    expect(await ask(w, "admin", { op: "employer.jobs", companyId: w.ids.company, access: "publish" })).toEqual(denied("company_domain_unverified"));
   });
   it("job results: Admins and Recruiters, for a published or closed job of their own company", async () => {
     const w = await buildRolesWorld();
@@ -410,7 +440,7 @@ describe("employer metadata operations", () => {
     const requests: AuthzRequest[] = [
       { op: "employer.jobRequest", companyId: w.ids.company, access: "read" },
       { op: "employer.companySettings", companyId: w.ids.company },
-      { op: "employer.jobs", companyId: w.ids.company },
+      { op: "employer.jobs", companyId: w.ids.company, access: "draft" },
       { op: "employer.resultsSummary", companyId: w.ids.company },
       { op: "employer.results", jobId: w.ids.job },
       { op: "employer.inviteTallies", jobId: w.ids.job, view: "job" },
@@ -448,12 +478,82 @@ describe("viewer (the dropped Reviewer role) is refused by every employer operat
       feedback(w, "read"),
       ...(["write", "read", "decide"] as const).map((access) => ({ op: "employer.jobRequest" as const, companyId: w.ids.company, access })),
       { op: "employer.companySettings", companyId: w.ids.company },
-      { op: "employer.jobs", companyId: w.ids.company },
+      { op: "employer.jobs", companyId: w.ids.company, access: "draft" },
       { op: "employer.results", jobId: w.ids.job },
       { op: "employer.resultsSummary", companyId: w.ids.company },
       { op: "employer.inviteTallies", jobId: w.ids.job, view: "job" },
       { op: "employer.inviteTallies", jobId: w.ids.job, view: "ownReferral" },
     ];
     for (const request of requests) expect(await ask(w, "viewer", request), JSON.stringify(request)).toEqual(denied("role_cannot_review"));
+  });
+});
+
+describe("a capability records exactly what was authorized", () => {
+  it("echoes every field of the request, so a reader can tell read from decide, give from read and whose share it is", async () => {
+    const w = await buildRolesWorld();
+    await share(w);
+    await grant(w, w.ids.recruiter);
+    await assignRound(w, w.ids.admin, w.ids.manager);
+    const cases: [string, AuthzRequest][] = [
+      ["manager", { op: "employer.jobRequest", companyId: w.ids.company, access: "read" }],
+      ["manager", { op: "employer.jobRequest", companyId: w.ids.company, access: "write" }],
+      ["admin", { op: "employer.jobRequest", companyId: w.ids.company, access: "read" }],
+      ["admin", { op: "employer.jobRequest", companyId: w.ids.company, access: "decide" }],
+      ["admin", feedback(w, "give")],
+      ["admin", feedback(w, "read")],
+      ["manager", feedback(w, "read")],
+      ["admin", { op: "employer.inviteTallies", jobId: w.ids.job, view: "job" }],
+      ["manager", { op: "employer.inviteTallies", jobId: w.ids.job, view: "ownReferral" }],
+      ["recruiter", shareWith(w, w.ids.manager)],
+      ["admin", { op: "employer.jobs", companyId: w.ids.company, access: "draft" }],
+      ["admin", { op: "employer.jobs", companyId: w.ids.company, access: "publish" }],
+      ["admin", { op: "employer.results", jobId: w.ids.job }],
+      ["admin", { op: "employer.resultsSummary", companyId: w.ids.company }],
+      ["admin", { op: "employer.companySettings", companyId: w.ids.company }],
+      ["manager", shared(w)],
+      ["recruiter", comment(w)],
+      ["recruiter", masked(w)],
+    ];
+    for (const [name, request] of cases) {
+      const decision = await ask(w, name, request);
+      expect(decision.allowed, `${name} ${JSON.stringify(request)}`).toBe(true);
+      if (decision.allowed) expect(decision.capability, `${name} ${JSON.stringify(request)}`).toMatchObject(request);
+    }
+  });
+  it("binds the share target: a capability to share with one hiring manager names that hiring manager", async () => {
+    const w = await buildRolesWorld();
+    await w.t.run((ctx) => ctx.db.insert("jobAccess", { companyId: w.ids.company, jobId: w.ids.job, userId: w.ids.unassigned, status: "active" }));
+    for (const target of [w.ids.manager, w.ids.unassigned]) {
+      const decision = await ask(w, "recruiter", shareWith(w, target));
+      expect(decision.allowed && (decision.capability as Capability<"employer.share">).hiringManagerId).toBe(target);
+    }
+  });
+  it("never echoes a field the operation does not define, nor a role or view a caller slipped in", async () => {
+    const w = await buildRolesWorld();
+    await share(w);
+    const forged = { companyRole: "admin", via: "review", candidateId: w.ids.otherCandidate, hiringManagerId: w.ids.unassigned, approved: true, actor: "x" };
+    const jr = await ask(w, "manager", { op: "employer.jobRequest", companyId: w.ids.company, access: "read", ...forged } as AuthzRequest);
+    expect(jr.allowed).toBe(true);
+    if (jr.allowed) {
+      expect(jr.capability.companyRole).toBe("hiring_manager");
+      expect(jr.capability).not.toHaveProperty("candidateId");
+      expect(jr.capability).not.toHaveProperty("hiringManagerId");
+      expect(jr.capability).not.toHaveProperty("approved");
+      expect(jr.capability).not.toHaveProperty("via");
+      expect(jr.capability.actor.userId).toBe(w.ids.manager);
+    }
+    const seen = await ask(w, "manager", { ...shared(w), ...forged, candidateId: w.ids.candidate } as AuthzRequest);
+    expect(seen.allowed && seen.capability.via).toBe("share");
+    expect(seen.allowed && seen.capability).not.toHaveProperty("hiringManagerId");
+  });
+  it("keeps the derived company, never one from the request, for job-scoped operations", async () => {
+    const w = await buildRolesWorld();
+    const forged = await ask(w, "recruiter", { op: "employer.results", jobId: w.ids.job, companyId: w.ids.otherCompany } as AuthzRequest);
+    expect(forged.allowed && forged.capability.companyId).toBe(w.ids.company);
+  });
+  it("keeps the derived company for results", async () => {
+    const w = await buildRolesWorld();
+    const decision = await ask(w, "recruiter", { op: "employer.results", jobId: w.ids.job });
+    expect(decision.allowed && decision.capability.companyId).toBe(w.ids.company);
   });
 });

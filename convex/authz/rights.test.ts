@@ -14,52 +14,83 @@ const holder: Record<MembershipRole, { name: string; id: (w: RolesWorld) => Id<"
   viewer: { name: "viewer", id: (w) => w.ids.viewer },
 };
 
-const allowed = async (w: RolesWorld, name: string, request: AuthzRequest) =>
-  (await w.t.withIdentity(who(name)).run((ctx) => authorize(ctx, request))).allowed;
+const ask = (w: RolesWorld, name: string, request: AuthzRequest) => w.t.withIdentity(who(name)).run((ctx) => authorize(ctx, request));
+const allowed = async (w: RolesWorld, name: string, request: AuthzRequest) => (await ask(w, name, request)).allowed;
+const plain = async (w: RolesWorld, name: string, request: AuthzRequest): Promise<Right> => ((await allowed(w, name, request)) ? "yes" : "no");
 
 /** "yes" if allowed outright; `gated` if denied until `unlock` runs and allowed after; "no" if denied either way. */
-async function probe(w: RolesWorld, name: string, request: AuthzRequest, gated: Right, unlock: () => Promise<unknown>): Promise<Right | "inconsistent"> {
+async function gated(w: RolesWorld, name: string, request: AuthzRequest, gate: Right, unlock: () => Promise<unknown>): Promise<Right> {
   if (await allowed(w, name, request)) return "yes";
   await unlock();
-  return (await allowed(w, name, request)) ? gated : "no";
+  return (await allowed(w, name, request)) ? gate : "no";
+}
+
+/** Every probe behind one right must agree, or the right does not state the real rule. */
+const agree = (results: Right[]): Right | "inconsistent" => (results.every((r) => r === results[0]) ? results[0]! : "inconsistent");
+
+async function setAccess(w: RolesWorld, userId: Id<"users">, status: "active" | "removed") {
+  await w.t.run(async (ctx) => {
+    for (const row of await ctx.db.query("jobAccess").collect()) if (row.userId === userId) await ctx.db.patch(row._id, { status });
+  });
 }
 
 async function observe(role: MembershipRole, right: RightName): Promise<Right | "inconsistent"> {
   const w = await buildRolesWorld();
   const { name } = holder[role];
   const me = holder[role].id(w);
-  // Every holder is assigned to the job, so job assignment never hides a right.
+  // Every holder is assigned to the job, so job assignment never hides a right unless the probe removes it.
   await w.t.run(async (ctx) => {
     for (const userId of [w.ids.admin, w.ids.recruiter, w.ids.viewer]) await ctx.db.insert("jobAccess", { companyId: w.ids.company, jobId: w.ids.job, userId, status: "active" });
   });
   const { job, candidate, company } = w.ids;
+  const feedback = (access: "give" | "read") => ({ op: "employer.interviewFeedback", jobId: job, candidateId: candidate, roundId: w.ids.round, access }) as const;
   switch (right) {
     case "readEvidence": {
-      if (await allowed(w, name, { op: "employer.maskedCandidate", jobId: job, candidateId: candidate })) return "yes";
-      const request = { op: "employer.sharedCandidate", jobId: job, candidateId: candidate } as const;
-      return (await allowed(w, name, request)) ? "inconsistent" : probe(w, name, request, "shared", () => share(w, { manager: me }));
+      const review = agree([
+        await plain(w, name, { op: "employer.maskedCandidates", jobId: job }),
+        await plain(w, name, { op: "employer.maskedCandidate", jobId: job, candidateId: candidate }),
+      ]);
+      if (review !== "no") return review;
+      return gated(w, name, { op: "employer.sharedCandidate", jobId: job, candidateId: candidate }, "shared", () => share(w, { manager: me }));
     }
     case "reveal":
       await grant(w, me);
-      return (await allowed(w, name, { op: "employer.identity", jobId: job, candidateId: candidate })) ? "yes" : "no";
+      return plain(w, name, { op: "employer.identity", jobId: job, candidateId: candidate });
     case "share":
-      return (await allowed(w, name, { op: "employer.share", jobId: job, candidateId: candidate, hiringManagerId: w.ids.manager })) ? "yes" : "no";
+      return plain(w, name, { op: "employer.share", jobId: job, candidateId: candidate, hiringManagerId: w.ids.manager });
     case "comment":
-      return probe(w, name, { op: "employer.comment", jobId: job, candidateId: candidate }, "shared", () => share(w, { manager: me }));
-    case "interviewFeedback":
+      return gated(w, name, { op: "employer.comment", jobId: job, candidateId: candidate }, "shared", () => share(w, { manager: me }));
+    case "giveInterviewFeedback":
+    case "readInterviewFeedback":
       await grant(w, w.ids.recruiter);
       await share(w, { manager: me });
-      return probe(w, name, { op: "employer.interviewFeedback", jobId: job, candidateId: candidate, roundId: w.ids.round, access: "give" }, "assigned", () => assignRound(w, me));
+      return gated(w, name, feedback(right === "giveInterviewFeedback" ? "give" : "read"), "assignedRound", () => assignRound(w, me));
     case "writeJobRequests":
-      return (await allowed(w, name, { op: "employer.jobRequest", companyId: company, access: "write" })) ? "yes" : "no";
+      return plain(w, name, { op: "employer.jobRequest", companyId: company, access: "write" });
+    case "readJobRequests": {
+      const decision = await ask(w, name, { op: "employer.jobRequest", companyId: company, access: "read" });
+      if (!decision.allowed) return "no";
+      // The reader shows a hiring manager only their own requests.
+      return decision.capability.companyRole === "hiring_manager" ? "own" : "yes";
+    }
     case "approveJobRequests":
-      return (await allowed(w, name, { op: "employer.jobRequest", companyId: company, access: "decide" })) ? "yes" : "no";
+      return plain(w, name, { op: "employer.jobRequest", companyId: company, access: "decide" });
     case "manageJobs":
-      return (await allowed(w, name, { op: "employer.jobs", companyId: company })) ? "yes" : "no";
-    case "seeResults":
-      return (await allowed(w, name, { op: "employer.results", jobId: job })) ? "yes" : "no";
+      return agree([
+        await plain(w, name, { op: "employer.jobs", companyId: company, access: "draft" }),
+        await plain(w, name, { op: "employer.jobs", companyId: company, access: "publish" }),
+      ]);
+    case "seeJobResults":
+      return plain(w, name, { op: "employer.results", jobId: job });
+    case "seeResultsSummary":
+      return plain(w, name, { op: "employer.resultsSummary", companyId: company });
+    case "seeInviteTallies":
+      return plain(w, name, { op: "employer.inviteTallies", jobId: job, view: "job" });
+    case "seeOwnReferralCounts":
+      await setAccess(w, me, "removed");
+      return gated(w, name, { op: "employer.inviteTallies", jobId: job, view: "ownReferral" }, "assignedJob", () => setAccess(w, me, "active"));
     case "manageSettings":
-      return (await allowed(w, name, { op: "employer.companySettings", companyId: company })) ? "yes" : "no";
+      return plain(w, name, { op: "employer.companySettings", companyId: company });
   }
 }
 
@@ -73,8 +104,8 @@ describe("roles matrix", () => {
   }
 
   it("matches spec 6b", () => {
-    expect(rightsFor("hiring_manager")).toMatchObject({ readEvidence: "shared", reveal: "no", share: "no", comment: "shared", writeJobRequests: "yes", approveJobRequests: "no", manageJobs: "no", seeResults: "no", manageSettings: "no" });
-    expect(rightsFor("recruiter")).toMatchObject({ approveJobRequests: "no", manageSettings: "no", writeJobRequests: "no" });
+    expect(rightsFor("hiring_manager")).toMatchObject({ readEvidence: "shared", reveal: "no", share: "no", comment: "shared", writeJobRequests: "yes", readJobRequests: "own", approveJobRequests: "no", manageJobs: "no", seeJobResults: "no", seeResultsSummary: "no", manageSettings: "no" });
+    expect(rightsFor("recruiter")).toMatchObject({ approveJobRequests: "no", manageSettings: "no", writeJobRequests: "no", seeResultsSummary: "no" });
     expect(Object.values(rightsFor("viewer")).every((r) => r === "no")).toBe(true);
   });
 

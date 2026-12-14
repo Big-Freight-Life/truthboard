@@ -78,8 +78,12 @@ export type AuthzRequest =
   | { op: "employer.jobRequest"; companyId: Id<"companies">; access: "write" | "read" | "decide" }
   /** (Z1) Company settings, read and write: Admins only. */
   | { op: "employer.companySettings"; companyId: Id<"companies"> }
-  /** (Z1) Create and manage the company's jobs: Admins and Recruiters. */
-  | { op: "employer.jobs"; companyId: Id<"companies"> }
+  /**
+   * (Z1) The company's jobs: Admins and Recruiters. `draft` (create and edit drafts, close) needs only an active
+   * membership, so a company can prepare jobs before approval. `publish` also needs an approved, domain-verified
+   * company (so never a suspended, rejected or unreviewed one).
+   */
+  | { op: "employer.jobs"; companyId: Id<"companies">; access: "draft" | "publish" }
   /** (Z1) Results for one published or closed job (Admins and Recruiters): counts and timings only, no candidate rows. */
   | { op: "employer.results"; jobId: Id<"jobs"> }
   /** (Z1) The company's monthly results summary: Admins only. Counts only. */
@@ -127,8 +131,16 @@ export const DENY_REASONS = [
 ] as const;
 export type DenyReason = (typeof DENY_REASONS)[number];
 
-/** Proof that `authorize` allowed exactly this operation for exactly this scope. Unforgeable by type. */
-export type Capability<Op extends Operation = Operation> = {
+/** The fields of a request other than `op`, per operation. A capability echoes them all (see `Capability`). */
+type AskedFor<Op extends Operation> = Op extends Operation ? Readonly<Omit<RequestFor<Op>, "op">> : never;
+
+/**
+ * Proof that `authorize` allowed exactly this operation for exactly this scope. Unforgeable by type. It echoes every
+ * field of the request that was authorized (access, view, round, share target, ...), so a reader can tell, for
+ * example, a hiring manager's `read` of job requests from an Admin's `decide`, and must act only within it. Fields
+ * derived on the server (`companyId` from the job, `companyRole`, `via`) are set by `authorize`, never by the request.
+ */
+export type Capability<Op extends Operation = Operation> = AskedFor<Op> & {
   readonly [capabilityBrand]: true;
   readonly op: Op;
   readonly actor: Actor;

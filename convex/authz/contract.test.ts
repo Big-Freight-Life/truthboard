@@ -64,6 +64,14 @@ describe("authz contract (types)", () => {
     expectTypeOf<RequestFor<"employer.jobRequest">>().not.toHaveProperty("approved");
   });
 
+  test("(Z1) a capability carries every field of its request", () => {
+    expectTypeOf<Capability<"employer.jobRequest">["access"]>().toEqualTypeOf<"write" | "read" | "decide">();
+    expectTypeOf<Capability<"employer.interviewFeedback">["access"]>().toEqualTypeOf<"give" | "read">();
+    expectTypeOf<Capability<"employer.inviteTallies">["view"]>().toEqualTypeOf<"job" | "ownReferral">();
+    expectTypeOf<Capability<"employer.jobs">["access"]>().toEqualTypeOf<"draft" | "publish">();
+    expectTypeOf<Capability<"employer.share">["hiringManagerId"]>().toEqualTypeOf<RequestFor<"employer.share">["hiringManagerId"]>();
+  });
+
   test("authorize returns a decision typed by the request's operation", () => {
     expectTypeOf<ReturnType<Authorize>>().toBeObject();
     expectTypeOf(FORBIDDEN).toEqualTypeOf<"forbidden">();

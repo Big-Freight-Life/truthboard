@@ -2,29 +2,37 @@ import type { MembershipRole } from "./contract";
 
 /**
  * (Z1, spec 6b) What each company role may do: the single source the read-only roles matrix in company settings (E1)
- * displays. `authorize` enforces these rights; `rights.test.ts` probes `authorize` for every role and right and fails
- * if this table and the enforced rules ever disagree.
+ * displays. `authorize` enforces these rights; `rights.test.ts` probes every operation behind each right for every
+ * role and fails if this table and the enforced rules ever disagree.
  *
  *  - `yes`: allowed on any of the company's jobs (subject to every company, job and candidate check).
  *  - `shared`: only for candidates an Admin or Recruiter shared with this person, on jobs they are assigned to, and
  *    always masked.
- *  - `assigned`: only when assigned to the interview round.
+ *  - `own`: only their own records (job requests they wrote).
+ *  - `assignedRound`: only when assigned to the interview round (a hiring manager also needs the share).
+ *  - `assignedJob`: only on jobs they are assigned to.
  *  - `no`: never.
  *
- * Nothing here can loosen a check: a right only says which role may ask; `authorize` still applies every other rule.
+ * Nothing here can loosen a check: a right only says which role may ask; `authorize` still applies every other rule
+ * (publishing a job, for one, also needs an approved, verified company).
  */
-export type Right = "yes" | "shared" | "assigned" | "no";
+export type Right = "yes" | "shared" | "own" | "assignedRound" | "assignedJob" | "no";
 
 export const RIGHT_NAMES = [
   "readEvidence",
   "reveal",
   "share",
   "comment",
-  "interviewFeedback",
+  "giveInterviewFeedback",
+  "readInterviewFeedback",
   "writeJobRequests",
+  "readJobRequests",
   "approveJobRequests",
   "manageJobs",
-  "seeResults",
+  "seeJobResults",
+  "seeResultsSummary",
+  "seeInviteTallies",
+  "seeOwnReferralCounts",
   "manageSettings",
 ] as const;
 export type RightName = (typeof RIGHT_NAMES)[number];
@@ -35,11 +43,16 @@ const NONE: Rights = Object.freeze({
   reveal: "no",
   share: "no",
   comment: "no",
-  interviewFeedback: "no",
+  giveInterviewFeedback: "no",
+  readInterviewFeedback: "no",
   writeJobRequests: "no",
+  readJobRequests: "no",
   approveJobRequests: "no",
   manageJobs: "no",
-  seeResults: "no",
+  seeJobResults: "no",
+  seeResultsSummary: "no",
+  seeInviteTallies: "no",
+  seeOwnReferralCounts: "no",
   manageSettings: "no",
 });
 
@@ -49,12 +62,17 @@ const MATRIX: Readonly<Record<MembershipRole, Rights>> = Object.freeze({
     reveal: "yes",
     share: "yes",
     comment: "yes",
-    interviewFeedback: "assigned",
+    giveInterviewFeedback: "assignedRound",
+    readInterviewFeedback: "yes",
     writeJobRequests: "no",
+    readJobRequests: "yes",
     // Any active Admin, or only the named approver while they are an active Admin (spec 6b, 6h).
     approveJobRequests: "yes",
     manageJobs: "yes",
-    seeResults: "yes",
+    seeJobResults: "yes",
+    seeResultsSummary: "yes",
+    seeInviteTallies: "yes",
+    seeOwnReferralCounts: "yes",
     manageSettings: "yes",
   }),
   recruiter: Object.freeze({
@@ -62,11 +80,16 @@ const MATRIX: Readonly<Record<MembershipRole, Rights>> = Object.freeze({
     reveal: "yes",
     share: "yes",
     comment: "yes",
-    interviewFeedback: "assigned",
+    giveInterviewFeedback: "assignedRound",
+    readInterviewFeedback: "yes",
     writeJobRequests: "no",
+    readJobRequests: "no",
     approveJobRequests: "no",
     manageJobs: "yes",
-    seeResults: "yes",
+    seeJobResults: "yes",
+    seeResultsSummary: "no",
+    seeInviteTallies: "yes",
+    seeOwnReferralCounts: "yes",
     manageSettings: "no",
   }),
   hiring_manager: Object.freeze({
@@ -74,11 +97,16 @@ const MATRIX: Readonly<Record<MembershipRole, Rights>> = Object.freeze({
     reveal: "no",
     share: "no",
     comment: "shared",
-    interviewFeedback: "assigned",
+    giveInterviewFeedback: "assignedRound",
+    readInterviewFeedback: "assignedRound",
     writeJobRequests: "yes",
+    readJobRequests: "own",
     approveJobRequests: "no",
     manageJobs: "no",
-    seeResults: "no",
+    seeJobResults: "no",
+    seeResultsSummary: "no",
+    seeInviteTallies: "no",
+    seeOwnReferralCounts: "assignedJob",
     manageSettings: "no",
   }),
   // The dropped Reviewer role (spec 13a): nothing.
