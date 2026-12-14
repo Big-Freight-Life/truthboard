@@ -68,6 +68,7 @@ const allow = <R extends AuthzRequest>(
     candidateId?: Id<"users">;
     companyRole?: CompanyRole;
     via?: "review" | "share";
+    userId?: Id<"users">;
   } = {},
 ) => {
   const asked: Record<string, unknown> = {};
@@ -189,7 +190,13 @@ async function namedApproverOtherThan(ctx: QueryCtx, companyId: Id<"companies">,
   return false;
 }
 
+/** (Z2) Public operations: read-only, the same for everyone, so they never look at the session or carry an actor. */
+const PUBLIC_OPS: ReadonlySet<Operation> = new Set<Operation>(["public.status", "public.policyVersions"]);
+
+const allowPublic = <R extends AuthzRequest>(request: R) => ({ allowed: true as const, capability: { op: request.op, actor: null } as unknown as Capability<R["op"], R> });
+
 export const authorize: Authorize = async (ctx, request) => {
+  if (PUBLIC_OPS.has(request.op)) return allowPublic(request);
   const session = await resolveSession(ctx);
   if (session.state === "anonymous") return deny("not_authenticated");
   if (session.state === "needs-role") return deny("needs_role");
@@ -200,7 +207,20 @@ export const authorize: Authorize = async (ctx, request) => {
       return actor.role === "candidate" ? allow(request, actor, { candidateId: actor.userId }) : deny("wrong_role");
 
     case "operator.companyQueue":
+    // Z2: rev 9 operator operations. No candidate, job or company scope; payloads go through operatorFields.
+    case "instance.settings":
+    case "operator.aiConfig":
+    case "operator.support":
+    case "operator.reports":
+    case "operator.dataRequests":
+    case "operator.policies":
       return actor.role === "operator" ? allow(request, actor) : deny("wrong_role");
+
+    // Z2: the caller's own rows, for anyone with a role. The user id comes from the session, never the request.
+    case "self.notifications":
+    case "self.policyAcceptance":
+    case "self.account":
+      return allow(request, actor, { userId: actor.userId });
 
     case "operator.companyMetadata":
     case "operator.manageCompany": {
@@ -215,7 +235,9 @@ export const authorize: Authorize = async (ctx, request) => {
     case "employer.share":
     case "employer.sharedCandidate":
     case "employer.comment":
-    case "employer.interviewFeedback": {
+    case "employer.interviewFeedback":
+    case "employer.candidateRequest":
+    case "employer.humanRating": {
       if (actor.role !== "recruiter") return deny("wrong_role");
       const job = await ctx.db.get(request.jobId);
       if (!job) return deny("job_not_found");
@@ -225,7 +247,12 @@ export const authorize: Authorize = async (ctx, request) => {
       if ("deny" in membership) return deny(membership.deny);
       // Which way this person may see candidates: Admins and Recruiters review; hiring managers see shares only.
       const via = canReview(membership.role) ? "review" : "share";
-      const reviewOnly = request.op === "employer.maskedCandidates" || request.op === "employer.maskedCandidate" || request.op === "employer.identity" || request.op === "employer.share";
+      const reviewOnly =
+        request.op === "employer.maskedCandidates" ||
+        request.op === "employer.maskedCandidate" ||
+        request.op === "employer.identity" ||
+        request.op === "employer.share" ||
+        request.op === "employer.candidateRequest";
       if (reviewOnly && via !== "review") return deny("role_cannot_review");
       if (request.op === "employer.sharedCandidate" && via !== "share") return deny("role_cannot_review");
 
@@ -247,6 +274,9 @@ export const authorize: Authorize = async (ctx, request) => {
         case "employer.maskedCandidate":
         case "employer.sharedCandidate":
         case "employer.comment":
+        // Z2: a routed request is handled from the masked view (review only, above); ratings by review or share.
+        case "employer.candidateRequest":
+        case "employer.humanRating":
           return allow(request, actor, scope);
 
         case "employer.identity": {
@@ -284,7 +314,11 @@ export const authorize: Authorize = async (ctx, request) => {
     case "employer.jobRequest":
     case "employer.companySettings":
     case "employer.jobs":
-    case "employer.resultsSummary": {
+    case "employer.resultsSummary":
+    case "employer.companyDataRequests":
+    case "employer.writingStyle":
+    case "employer.branding":
+    case "employer.email": {
       // Employer metadata: no candidate data, so company approval is not required (a company is set up, and an Admin
       // keeps its settings, before approval and while suspended). Membership and role are still checked on every
       // call. Publishing a job is the exception: it needs an approved, verified company (below).
@@ -297,6 +331,11 @@ export const authorize: Authorize = async (ctx, request) => {
       switch (request.op) {
         case "employer.companySettings":
         case "employer.resultsSummary":
+        // Z2: the rev 9 settings tabs are Admin-only, like the rest of company settings.
+        case "employer.companyDataRequests":
+        case "employer.writingStyle":
+        case "employer.branding":
+        case "employer.email":
           return role === "admin" ? allow(request, actor, scope) : deny("role_cannot_review");
         case "employer.jobs": {
           if (!canReview(role)) return deny("role_cannot_review");
