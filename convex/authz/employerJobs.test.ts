@@ -326,6 +326,13 @@ describe("closing and reopening", () => {
     expect(await outcome(close(w, id))).toBe("invalid_transition");
     await ok(publish(w, id));
     expect(await outcome(as(w, "recruiter").mutation(api.employer.jobs.close, { jobId: id, reason: "bored" as never }))).not.toBe("ok");
+    // The writer checks the reason itself too, not only the API's argument validator.
+    const direct = await as(w, "recruiter").run(async (ctx) => {
+      const cap = await authorize(ctx, { op: "employer.jobs", companyId: w.ids.company, access: "draft" });
+      if (!cap.allowed) throw new Error("setup");
+      return closeJob(ctx, cap.capability as never, id, "bored" as never).then(() => "ok", (e) => String(e.data ?? e.message));
+    });
+    expect(direct).toBe("invalid_request");
     expect((await job(w, id)).status).toBe("published");
   });
 
