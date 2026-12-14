@@ -202,6 +202,12 @@ test('only convex/candidate/validation.ts may write a non-null receipt validatio
   assert.deepEqual(findViolations([{ file: 'convex/candidate/receipts.ts', text: 'return { id: row._id, validation: row.validation };' }]), []);
   // but a computed or constructed record is not
   assert.ok(findViolations([{ file: 'convex/candidate/receipts.ts', text: 'return { id: row._id, validation: makeValidation(row) };' }]).length >= 1);
+
+  // the candidate schema may define the column with a validator, but only there and only as a `v.<name>(...)` call
+  const column = 'export const t = { receipts: defineTable({ validation: v.union(v.null(), v.object({ receiptId: v.string() })) }) };';
+  assert.deepEqual(findViolations([{ file: 'convex/candidate/schema.ts', text: column }]), []);
+  assert.ok(findViolations([{ file: 'convex/candidate/receipts.ts', text: column }]).some((v) => v.rule.includes('validation')));
+  assert.ok(findViolations([{ file: 'convex/candidate/schema.ts', text: 'const r = { validation: makeValidation(row) };' }]).some((v) => v.rule.includes('validation')));
 });
 
 test('deployed Convex module paths use only letters, digits and underscores (Convex rejects anything else)', async () => {

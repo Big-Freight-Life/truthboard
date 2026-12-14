@@ -21,7 +21,7 @@ export const Z2_TABLES = Object.freeze([
   'userPrefs', // WS1
 ]);
 
-const PROTECTED = new Set([
+export const PROTECTED = new Set([
   'companies', 'memberships', 'jobs', 'candidateSettings', 'blocks', 'revealGrants', 'eligibilityDecisions', 'auditLog', 'accessLog',
   // Z1 (rev 8): employer workflow tables. Some land with later slices; they are registered now so no slice can create
   // or read them outside convex/authz.
@@ -43,9 +43,9 @@ const OPERATOR_OP_HOMES = new Set(['convex/authz/contract.ts', 'convex/authz/ind
 export const OPERATOR_PAYLOAD_NAMES = Object.freeze(['OperatorPayload', 'OperatorResult', 'pickOperatorFields']);
 const OPERATOR_PAYLOAD_HOMES = new Set(['convex/authz/contract.ts', 'convex/authz/guards.ts']);
 // Tables owned by the candidate domain (convex/candidate): reachable only from there and from convex/authz.
-const CANDIDATE_OWNED = new Set(['sources', 'excerpts', 'receipts', 'uploadTickets']);
+export const CANDIDATE_OWNED = new Set(['sources', 'excerpts', 'receipts', 'uploadTickets']);
 // Tables owned by the identity adapter (convex/identity, ID1): reachable only from there and from convex/authz.
-const IDENTITY_OWNED = new Set(['identities', 'webhookEvents']);
+export const IDENTITY_OWNED = new Set(['identities', 'webhookEvents']);
 const CANDIDATE_VALIDATOR_TABLES = new Set([...CANDIDATE_OWNED, 'users', '_storage']);
 const PUBLIC_BUILDERS = new Set(['query', 'mutation', 'action']);
 const BY_ID_METHODS = new Set(['get', 'patch', 'replace', 'delete']);
@@ -174,7 +174,7 @@ export function findViolations(sources) {
       if (inCandidate && ts.isCallExpression(node) && isPublicBuilderCall(node, builderNames) && !callsRequireCandidate(node)) {
         report('public candidate function does not call requireCandidate');
       }
-      if (inCandidate && normalized !== CANDIDATE_VALIDATION_FILE && isNonNullValidationWrite(node)) {
+      if (inCandidate && normalized !== CANDIDATE_VALIDATION_FILE && isNonNullValidationWrite(node, normalized === CANDIDATE_SCHEMA_FILE)) {
         report('receipt validation record written outside convex/candidate/validation.ts');
       }
       if (isLogs && ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && LOG_MUTATIONS.has(node.expression.name.text)) {
@@ -215,6 +215,7 @@ function isStorageMetadataRead(dbAccess) {
   return ts.isCallExpression(call) && call.expression === get && call.arguments.length === 2 && isLiteral(call.arguments[0]) && call.arguments[0].text === '_storage';
 }
 
+const CANDIDATE_SCHEMA_FILE = 'convex/candidate/schema.ts';
 const CANDIDATE_VALIDATION_FILE = 'convex/candidate/validation.ts';
 
 /**
@@ -243,7 +244,7 @@ function isPublicBuilderCall(call, { names, namespaces }) {
 }
 
 /** `validation: <anything but null>` or a shorthand `validation` in an object literal: a write of the trust record. */
-function isNonNullValidationWrite(node) {
+function isNonNullValidationWrite(node, inSchemaFile) {
   if (ts.isShorthandPropertyAssignment(node)) return node.name.text === 'validation';
   if (!ts.isPropertyAssignment(node)) return false;
   const name = ts.isIdentifier(node.name) || ts.isStringLiteral(node.name) ? node.name.text : null;
@@ -252,7 +253,11 @@ function isNonNullValidationWrite(node) {
   const init = node.initializer;
   const isNull = init.kind === ts.SyntaxKind.NullKeyword;
   const isCopyOfExisting = ts.isPropertyAccessExpression(init) && init.name.text === 'validation';
-  return !isNull && !isCopyOfExisting;
+  // In the candidate schema file only, a field definition (`validation: v.union(...)`) describes the column; a
+  // validator is never a stored record. Elsewhere a call on something named `v` could still build a record.
+  const isValidatorDefinition = inSchemaFile && ts.isCallExpression(init) && ts.isPropertyAccessExpression(init.expression) &&
+    ts.isIdentifier(init.expression.expression) && init.expression.expression.text === 'v';
+  return !isNull && !isCopyOfExisting && !isValidatorDefinition;
 }
 
 /** A real call to requireCandidate(...) anywhere inside the function definition; comments and strings do not count. */
