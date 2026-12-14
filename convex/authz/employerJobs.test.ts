@@ -357,6 +357,30 @@ describe("closing and reopening", () => {
       expect((await job(w, id)).status).toBe("draft");
     });
 
+    it("a close step still pending after a reopen ends only reveals made before that close", async () => {
+      const w = await buildJobsWorld();
+      const id = await create(w);
+      await ok(publish(w, id));
+      const early = await w.t.run(async (ctx) => {
+        const ids = [];
+        for (let i = 0; i < CLOSE_PAGE + 1; i++) {
+          const c = await insertUser(ctx, `c${i}`, "candidate");
+          ids.push(await ctx.db.insert("revealGrants", { recruiterId: w.ids.recruiter, companyId: w.ids.company, jobId: id, candidateId: c, status: "active", createdAt: 1 }));
+        }
+        return ids;
+      });
+      await ok(close(w, id));
+      const closedAt = (await job(w, id)).closedAt!;
+      // The one reveal the first page left ends another way (the candidate withdrew it), so the job can reopen while
+      // the close's next step is still scheduled.
+      await w.t.run((ctx) => ctx.db.patch(early[CLOSE_PAGE]!, { status: "revoked" }));
+      await ok(reopen(w, id));
+      await ok(publish(w, id));
+      const fresh = await w.t.run((ctx) => ctx.db.insert("revealGrants", { recruiterId: w.ids.recruiter, companyId: w.ids.company, jobId: id, candidateId: w.ids.candidate, status: "active", createdAt: closedAt + 1 }));
+      await w.t.finishAllScheduledFunctions(vi.runAllTimers);
+      expect((await w.t.run((ctx) => ctx.db.get(fresh)))!.status).toBe("active");
+    });
+
     it("refuses to reopen while a share made before the close is still active", async () => {
       const w = await buildJobsWorld();
       const id = await create(w);
