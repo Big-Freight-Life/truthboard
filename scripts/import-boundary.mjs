@@ -31,6 +31,7 @@ export const PROTECTED = new Set([
   'migrations',
   // RL1: rate-limit buckets (hashed keys). Only convex/authz/rateLimit.ts reads and writes them.
   'rateBuckets',
+  // JOB1: the job run record. Only convex/authz/jobs.ts reads and writes it (and the TEST-ONLY jobsSmoke.ts, locally).
   'scheduledRuns',
   // Z2 (rev 9): every table the rev 9 slices add for protected data. They land with their slices; registering them
   // now means each slice reads and writes them only through convex/authz and the operations Z2 adds.

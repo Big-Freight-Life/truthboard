@@ -18,6 +18,7 @@ import type * as authz_guards from "../authz/guards.js";
 import type * as authz_index from "../authz/index.js";
 import type * as authz_instance from "../authz/instance.js";
 import type * as authz_jobs from "../authz/jobs.js";
+import type * as authz_jobsSmoke from "../authz/jobsSmoke.js";
 import type * as authz_logs from "../authz/logs.js";
 import type * as authz_migrationSmoke from "../authz/migrationSmoke.js";
 import type * as authz_migrations from "../authz/migrations.js";
@@ -82,6 +83,7 @@ declare const fullApi: ApiFromModules<{
   "authz/index": typeof authz_index;
   "authz/instance": typeof authz_instance;
   "authz/jobs": typeof authz_jobs;
+  "authz/jobsSmoke": typeof authz_jobsSmoke;
   "authz/logs": typeof authz_logs;
   "authz/migrationSmoke": typeof authz_migrationSmoke;
   "authz/migrations": typeof authz_migrations;

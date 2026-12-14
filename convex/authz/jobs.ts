@@ -2,6 +2,7 @@ import { ConvexError, v } from "convex/values";
 import { internal } from "../_generated/api";
 import type { Doc, Id } from "../_generated/dataModel";
 import { internalAction, internalMutation, type MutationCtx } from "../_generated/server";
+import { SMOKE_JOB, SMOKE_JOB_NAME, jobSmokeEnabled } from "./jobsSmoke";
 import { appendAudit } from "./logs";
 import { sweepFullBuckets } from "./rateLimit";
 
@@ -18,7 +19,9 @@ import { sweepFullBuckets } from "./rateLimit";
  *    after the scheduler was down covers the gap. The run records how many periods were missed.
  *  - A failed run (a step threw) is recorded as failed with an error code and may be claimed again in the same period.
  *    A run whose runner died stays "running" until its lease expires, then may be claimed again; the old runner's
- *    later steps are refused (each step carries the attempt number it was claimed with).
+ *    later steps are refused (each step carries the attempt number it was claimed with). A reclaimed run keeps the
+ *    steps and changes of earlier attempts (they committed), and the job is told how many steps the run has done, so
+ *    the audit entry counts the whole run, and a job must pick up where the run left off (its acts are idempotent).
  *  - Every run that finishes or fails writes one audit entry, actor "system", with counts only.
  *  - A blocked job (the purge until S6) refuses to run at all: no row, no audit entry, nothing touched. It is never
  *    scheduled in crons.ts.
@@ -32,8 +35,11 @@ export type ActiveJob = {
   everyMs: number;
   /** At most this many steps per run; the rest waits for the next period. */
   maxSteps: number;
-  /** One step: one transaction. Acts on everything due as of `asOf`, and says whether more is left. */
-  step: (ctx: MutationCtx, run: { asOf: number }) => Promise<JobStepResult>;
+  /**
+   * One step: one transaction. Acts on everything due as of `asOf`, and says whether more is left. `steps` is how many
+   * steps this run has already done, across attempts.
+   */
+  step: (ctx: MutationCtx, run: { asOf: number; steps: number }) => Promise<JobStepResult>;
 };
 export type BlockedJob = { status: "blocked"; description: string; blockedOn: string };
 export type Job = ActiveJob | BlockedJob;
@@ -45,11 +51,16 @@ export const MIN_PERIOD_MS = 60_000;
 export const MAX_STEPS = 100;
 /** A run still "running" after this long is taken to have died, and may be claimed again. */
 export const LEASE_MS = 30 * 60_000;
+/** An error code is a short ConvexError code: anything longer, or not lower-case, is recorded as "error". */
+export const ERROR_CODE = /^[a-z][a-z0-9_]{0,31}$/;
 
 const HOUR = 3_600_000;
 
 /**
- * The jobs, by name. Register a job only once its target exists; no placeholder entries.
+ * The jobs, by name, frozen. Register a job only once its target exists; no placeholder entries.
+ *
+ * TODO(scheduled-runs.prune): a retention task for `scheduledRuns` (about 8,800 rows a year per hourly job), added by
+ * the first job or slice that needs the table kept small. Until then rows are kept.
  *
  * Registration points for the jobs other slices add (each adds its entry here, a cron in convex/crons.ts, and a
  * time-travel test in jobs.test.ts):
@@ -61,7 +72,7 @@ const HOUR = 3_600_000;
  *  - TODO(JM1): the AI-change notice fan-out.
  *  - TODO(AC1): the 14-day company closure.
  */
-export const JOBS: Record<string, Job> = {
+export const JOBS: Readonly<Record<string, Job>> = Object.freeze({
   "rate-limit.sweep": {
     status: "active",
     description: "Delete rate-limit buckets that are full again (RL1): a full bucket is the same as no bucket.",
@@ -79,7 +90,28 @@ export const JOBS: Record<string, Job> = {
     description: "Purge the restricted archive after 4 years (S6).",
     blockedOn: "S6",
   },
-};
+});
+
+/** TEST ONLY: jobs a test registers for itself through `registerTestJob`. Empty outside vitest. */
+const testJobs: Record<string, Job> = {};
+
+/** TEST ONLY: registers a job for one test and returns its removal. Refused outside vitest, so a deployment never has one. */
+export function registerTestJob(name: string, job: Job): () => void {
+  if (process.env.VITEST !== "true") throw new ConvexError("job_test_hook_refused");
+  if (Object.prototype.hasOwnProperty.call(JOBS, name)) throw new ConvexError("job_test_hook_refused");
+  testJobs[name] = job;
+  return () => {
+    delete testJobs[name];
+  };
+}
+
+/**
+ * The jobs this deployment runs: `JOBS`, plus the TEST-ONLY concurrency smoke job on a local deployment that opts in
+ * (jobsSmoke.ts), plus jobs a test registered. Production runs `JOBS` only.
+ */
+export function registry(env: Record<string, string | undefined> = process.env): Readonly<Record<string, Job>> {
+  return { ...testJobs, ...(jobSmokeEnabled(env) ? { [SMOKE_JOB_NAME]: SMOKE_JOB } : {}), ...JOBS };
+}
 
 /** Refuses a malformed job table: a bad name, period, step cap or blocking slice. */
 export function checkJobs(jobs: Record<string, Job>): void {
@@ -94,7 +126,8 @@ export function checkJobs(jobs: Record<string, Job>): void {
 
 /** The active job by name; refuses an unknown job and a blocked one. */
 function activeJob(name: string): ActiveJob {
-  const job = Object.prototype.hasOwnProperty.call(JOBS, name) ? JOBS[name] : undefined;
+  const jobs = registry();
+  const job = Object.prototype.hasOwnProperty.call(jobs, name) ? jobs[name] : undefined;
   if (job === undefined) throw new ConvexError("job_unknown");
   if (job.status !== "active") throw new ConvexError("job_blocked");
   checkJobs({ [name]: job });
@@ -113,9 +146,10 @@ export async function claimRun(ctx: MutationCtx, name: string, now: number): Pro
   const previous = await ctx.db.query("scheduledRuns").withIndex("by_job_slot", (q) => q.eq("job", name).lt("slotAt", slotAt)).order("desc").first();
   const missed = previous === null ? 0 : Math.round((slotAt - previous.slotAt) / job.everyMs) - 1;
   const attempt = (existing?.attempts ?? 0) + 1;
-  const fields = { ranAt: now, status: "running" as const, attempts: attempt, finishedAt: null, steps: 0, changed: 0, more: false, missed, error: null };
+  const fields = { ranAt: now, status: "running" as const, attempts: attempt, finishedAt: null, more: false, missed, error: null };
+  // A reclaimed run keeps the steps and changes its earlier attempts committed.
   const runId = existing === null
-    ? await ctx.db.insert("scheduledRuns", { job: name, key, slotAt, ...fields })
+    ? await ctx.db.insert("scheduledRuns", { job: name, key, slotAt, steps: 0, changed: 0, ...fields })
     : (await ctx.db.patch(existing._id, fields), existing._id);
   return { runId, attempt, asOf: now, maxSteps: job.maxSteps };
 }
@@ -131,10 +165,16 @@ function summary(run: Doc<"scheduledRuns">): string {
   return `slot ${run.key}; attempt ${run.attempts}; steps ${run.steps}; changed ${run.changed}`;
 }
 
+/** An audit reason never over appendAudit's limit, so recording a run can never fail on its own length. */
+export const MAX_REASON = 128;
+function clip(reason: string): string {
+  return reason.length <= MAX_REASON ? reason : reason.slice(0, MAX_REASON);
+}
+
 /** A short error code for the record: a ConvexError's code, or "error". Never the error's text. */
 export function errorCode(error: unknown): string {
   const data = (error as { data?: unknown } | null)?.data;
-  return typeof data === "string" && /^[a-z][a-z0-9_]{0,63}$/.test(data) ? data : "error";
+  return typeof data === "string" && ERROR_CODE.test(data) ? data : "error";
 }
 
 export const claim = internalMutation({
@@ -146,7 +186,7 @@ export const step = internalMutation({
   args: { runId: v.id("scheduledRuns"), attempt: v.number() },
   handler: async (ctx, { runId, attempt }): Promise<{ more: boolean }> => {
     const run = await currentRun(ctx, runId, attempt);
-    const result: unknown = await activeJob(run.job).step(ctx, { asOf: run.ranAt });
+    const result: unknown = await activeJob(run.job).step(ctx, { asOf: run.ranAt, steps: run.steps });
     const { changed, more } = (result ?? {}) as Partial<JobStepResult>;
     if (!Number.isInteger(changed) || (changed as number) < 0 || typeof more !== "boolean") throw new ConvexError("job_bad_result");
     await ctx.db.patch(runId, { steps: run.steps + 1, changed: run.changed + (changed as number), more });
@@ -161,7 +201,7 @@ export const finish = internalMutation({
     await ctx.db.patch(runId, { status: "done", finishedAt: Date.now() });
     await appendAudit(ctx, {
       actorId: "system", action: "job.run", targetKind: "job", targetId: run.job,
-      reason: `${summary(run)}; more ${run.more}; missed ${run.missed}`,
+      reason: clip(`${summary(run)}; more ${run.more}; missed ${run.missed}`),
     });
   },
 });
@@ -174,7 +214,7 @@ export const fail = internalMutation({
     if (run === null || run.status !== "running" || run.attempts !== attempt) return;
     const code = errorCode({ data: error });
     await ctx.db.patch(runId, { status: "failed", finishedAt: Date.now(), error: code });
-    await appendAudit(ctx, { actorId: "system", action: "job.failed", targetKind: "job", targetId: run.job, reason: `${summary(run)}; error ${code}` });
+    await appendAudit(ctx, { actorId: "system", action: "job.failed", targetKind: "job", targetId: run.job, reason: clip(`${summary(run)}; error ${code}`) });
   },
 });
 
@@ -206,7 +246,7 @@ export const catchUp = internalAction({
   args: {},
   handler: async (ctx): Promise<{ job: string; ran: boolean }[]> => {
     const results = [];
-    for (const [name, job] of Object.entries(JOBS)) {
+    for (const [name, job] of Object.entries(registry())) {
       if (job.status !== "active") continue;
       const { ran } = await ctx.runAction(internal.authz.jobs.tick, { job: name });
       results.push({ job: name, ran });

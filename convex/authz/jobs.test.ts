@@ -6,7 +6,10 @@ import crons from "../crons";
 import schema from "../schema";
 import { modules } from "../test.setup";
 import * as jobs from "./jobs";
-import { checkJobs, JOBS, LEASE_MS, MAX_STEPS, type ActiveJob, type Job } from "./jobs";
+import { readFileSync } from "node:fs";
+import { REAL_ISSUER_ENV } from "../identity/authProviders";
+import { checkJobs, ERROR_CODE, JOBS, LEASE_MS, MAX_REASON, MAX_STEPS, registerTestJob, registry, type ActiveJob, type Job } from "./jobs";
+import { jobSmokeEnabled, SMOKE_JOB, SMOKE_JOB_NAME, SMOKE_STEPS } from "./jobsSmoke";
 import { takeTokens } from "./rateLimit";
 
 const HOUR = 3_600_000;
@@ -35,13 +38,8 @@ const outcome = (p: Promise<unknown>) =>
     },
   );
 
-/** Registers a job for one test only. */
-function withJob(name: string, job: Job): () => void {
-  JOBS[name] = job;
-  return () => {
-    delete JOBS[name];
-  };
-}
+/** Registers a job for one test only, through the runner's test-only hook. */
+const withJob = (name: string, job: Job): (() => void) => registerTestJob(name, job);
 
 /** A test job that counts its acts in companies' revealQuota, `perStep` per step, `steps` steps per run. */
 function countingJob(company: () => string, opts: { steps?: number; maxSteps?: number; fail?: () => boolean } = {}): ActiveJob {
@@ -73,6 +71,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   vi.useRealTimers();
+  vi.unstubAllEnvs();
 });
 
 describe("(JOB1) the job table", () => {
@@ -81,6 +80,31 @@ describe("(JOB1) the job table", () => {
     expect(Object.keys(JOBS).sort()).toEqual(["archive.purge", "rate-limit.sweep"]);
     expect(JOBS["rate-limit.sweep"]).toMatchObject({ status: "active", everyMs: HOUR });
     expect(JOBS["archive.purge"]).toEqual({ status: "blocked", description: expect.any(String), blockedOn: "S6" });
+  });
+
+  it("the job table is frozen; tests add jobs only through a hook that refuses outside vitest and never replaces a real job", () => {
+    expect(Object.isFrozen(JOBS)).toBe(true);
+    expect(() => {
+      (JOBS as Record<string, Job>)["evil.job"] = JOBS["rate-limit.sweep"]!;
+    }).toThrow();
+    expect(Object.keys(JOBS)).not.toContain("evil.job");
+    expect(() => registerTestJob("rate-limit.sweep", JOBS["archive.purge"]!)).toThrow("job_test_hook_refused");
+    vi.stubEnv("VITEST", "");
+    expect(() => registerTestJob("test.outside", JOBS["rate-limit.sweep"]!)).toThrow("job_test_hook_refused");
+    vi.unstubAllEnvs();
+    const done = registerTestJob("test.inside", JOBS["rate-limit.sweep"]!);
+    expect(Object.keys(registry({}))).toContain("test.inside");
+    done();
+    expect(Object.keys(registry({})).sort()).toEqual(["archive.purge", "rate-limit.sweep"]);
+  });
+
+  it("the runner's numbers are as documented", () => {
+    expect(LEASE_MS).toBe(30 * 60_000);
+    expect(MAX_STEPS).toBe(100);
+    expect(MAX_REASON).toBe(128);
+    expect(JOBS["rate-limit.sweep"]).toMatchObject({ everyMs: HOUR, maxSteps: 50 });
+    expect(ERROR_CODE.test("a" + "b".repeat(31))).toBe(true);
+    expect(ERROR_CODE.test("a" + "b".repeat(32))).toBe(false);
   });
 
   it("refuses a malformed job", () => {
@@ -147,7 +171,7 @@ describe("(JOB1) the runner", () => {
     }
   });
 
-  it("ticks at the same moment act once", async () => {
+  it("concurrent ticks act once (convex-test runs mutations one at a time, so this checks the claim logic only; Convex's OCC on the claim is the real guarantee, checked on the local backend by scripts/ci/job-concurrency.sh)", async () => {
     const t = world();
     const company = await addCompany(t);
     const done = withJob("test.count", countingJob(() => company));
@@ -278,6 +302,40 @@ describe("(JOB1) the runner", () => {
     }
   });
 
+  it("a run that crashed mid-way is reclaimed after its lease and finishes the work once, counting every attempt's steps", async () => {
+    const t = world();
+    const company = await addCompany(t);
+    // Two units of work on one target, recorded on the target itself, so a step after a crash picks up where it was.
+    const done = withJob("test.work", {
+      status: "active", description: "TEST", everyMs: HOUR, maxSteps: 5,
+      step: async (ctx, { steps }) => {
+        const id = ctx.db.normalizeId("companies", company)!;
+        const row = (await ctx.db.get(id))!;
+        if (row.revealQuota >= 2) return { changed: 0, more: false };
+        await ctx.db.patch(id, { revealQuota: row.revealQuota + 1 });
+        return { changed: 1, more: row.revealQuota + 1 < 2 && steps < 10 };
+      },
+    });
+    try {
+      const first = (await t.mutation(internal.authz.jobs.claim, { job: "test.work" }))!;
+      expect(await t.mutation(internal.authz.jobs.step, { runId: first.runId, attempt: 1 })).toEqual({ more: true });
+      // The runner dies here. After the lease, the next tick takes the run over and finishes it.
+      clock.at(T0 + LEASE_MS);
+      expect(await tick(t, "test.work")).toEqual({ ran: true, steps: 1, more: false });
+      expect(await acts(t, company)).toBe(2);
+      const [run] = await runs(t);
+      expect(run).toMatchObject({ status: "done", attempts: 2, steps: 2, changed: 2 });
+      expect((await audit(t)).map((e) => e.reason)).toEqual(["slot 2027-01-01T00:00:00.000Z; attempt 2; steps 2; changed 2; more false; missed 0"]);
+      // Nothing left to do: no further act in this period or the next.
+      expect(await tick(t, "test.work")).toMatchObject({ ran: false });
+      clock.at(T0 + HOUR);
+      await tick(t, "test.work");
+      expect(await acts(t, company)).toBe(2);
+    } finally {
+      done();
+    }
+  });
+
   it("a done run takes no more steps and is never finished twice", async () => {
     const t = world();
     const company = await addCompany(t);
@@ -349,6 +407,19 @@ describe("(JOB1) the runner", () => {
       clock.at(Date.now() + HOUR);
     }
     expect(JSON.stringify(await runs(t)) + JSON.stringify(await audit(t))).not.toMatch(/jane/i);
+    // A code too long for the record (and the audit entry's 128 characters) is recorded as "error", and the failure is
+    // still recorded with its audit entry rather than rolled back.
+    const long = withJob("test.long", { status: "active", description: "TEST", everyMs: HOUR, maxSteps: 1, step: async () => { throw new ConvexError("a" + "b".repeat(60)); } });
+    try {
+      await outcome(tick(t, "test.long"));
+      const run = (await runs(t)).find((r) => r.job === "test.long")!;
+      expect(run).toMatchObject({ status: "failed", error: "error" });
+      const entry = (await audit(t)).filter((e) => e.targetId === "test.long");
+      expect(entry.map((e) => e.action)).toEqual(["job.failed"]);
+      expect(entry[0]!.reason!.length).toBeLessThanOrEqual(MAX_REASON);
+    } finally {
+      long();
+    }
     // A ConvexError's own code is kept.
     const done = withJob("test.coded", { status: "active", description: "TEST", everyMs: HOUR, maxSteps: 1, step: async () => { throw new ConvexError("target_missing"); } });
     try {
@@ -356,6 +427,56 @@ describe("(JOB1) the runner", () => {
       expect((await runs(t)).at(-1)!.error).toBe("target_missing");
     } finally {
       done();
+    }
+  });
+});
+
+describe("(JOB1) the real-backend concurrency check", () => {
+  const local = () => {
+    vi.stubEnv("TRUTHBOARD_JOB_SMOKE", "1");
+    vi.stubEnv("CONVEX_CLOUD_URL", "http://127.0.0.1:3210");
+  };
+
+  it("the smoke job is registered only on a local deployment that opts in, with no real issuer", async () => {
+    const env = { TRUTHBOARD_JOB_SMOKE: "1", CONVEX_CLOUD_URL: "http://127.0.0.1:3210" };
+    expect(jobSmokeEnabled(env)).toBe(true);
+    expect(registry(env)[SMOKE_JOB_NAME]).toBe(SMOKE_JOB);
+    for (const bad of [
+      {},
+      { ...env, TRUTHBOARD_JOB_SMOKE: "true" },
+      { ...env, CONVEX_CLOUD_URL: "https://happy-animal-123.convex.cloud" },
+      { ...env, CONVEX_CLOUD_URL: undefined },
+      { ...env, [REAL_ISSUER_ENV]: "https://issuer.example.com" },
+    ]) {
+      expect(jobSmokeEnabled(bad), JSON.stringify(bad)).toBe(false);
+      expect(Object.keys(registry(bad)), JSON.stringify(bad)).not.toContain(SMOKE_JOB_NAME);
+    }
+    const t = world();
+    expect(await outcome(tick(t, SMOKE_JOB_NAME))).toBe("job_unknown");
+    for (const call of [
+      t.mutation(internal.authz.jobsSmoke.reset, {}),
+      t.query(internal.authz.jobsSmoke.runs, {}),
+      t.action(internal.authz.jobsSmoke.burst, { ticks: 1 }),
+    ]) expect(await outcome(call)).toBe("job_smoke_disabled");
+  });
+
+  it("a burst runs the smoke job once with exactly its steps (sequentially here; scripts/ci/job-concurrency.sh runs it on the real backend)", async () => {
+    local();
+    const t = world();
+    const result = await t.action(internal.authz.jobsSmoke.burst, { ticks: 5 });
+    expect(result).toEqual({ ran: 1, skipped: 4, failed: 0, runs: [{ key: "2027-01-01T00:00:00.000Z", status: "done", attempts: 1, steps: SMOKE_STEPS, changed: SMOKE_STEPS }] });
+    // A second burst in the same hour starts over, not as already done.
+    expect((await t.action(internal.authz.jobsSmoke.burst, { ticks: 2 })).ran).toBe(1);
+    for (const ticks of [1, 51, 2.5]) expect(await outcome(t.action(internal.authz.jobsSmoke.burst, { ticks })), String(ticks)).toBe("job_smoke_ticks");
+    const script = readFileSync(new URL("../../scripts/ci/job-concurrency.sh", import.meta.url), "utf8");
+    expect(/^steps=(\d+)/m.exec(script)?.[1]).toBe(String(SMOKE_STEPS));
+  });
+
+  it("the smoke functions are internal", async () => {
+    const smoke = await import("./jobsSmoke");
+    for (const fn of [smoke.reset, smoke.runs, smoke.burst] as unknown as { isInternal?: boolean; isPublic?: boolean }[]) {
+      expect(fn.isInternal).toBe(true);
+      expect(fn.isPublic).not.toBe(true);
     }
   });
 });
