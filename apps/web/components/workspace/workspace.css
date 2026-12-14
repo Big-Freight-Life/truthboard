@@ -1,0 +1,77 @@
+/* WS1: the workspace shell and system pages, ported from prototype/styles.css (.top, .nav, .nav-more, .menu, .seg,
+   .desk-only, .sys-page, .oh-*, .gs-*) with the prototype's token values written out. */
+.top{position:sticky;top:0;z-index:20;height:60px;display:flex;align-items:center;gap:36px;padding:0 32px;border-bottom:1px solid var(--line);font-family:var(--sans)}
+.top::before{content:"";position:absolute;inset:0;z-index:-1;background:rgba(255,255,255,.94);backdrop-filter:saturate(1.4) blur(14px)}
+.top .nav{display:flex;gap:4px;height:100%}
+.top .nav a{text-decoration:none;position:relative;background:none;border:0;padding:0 16px;color:var(--mute);font-weight:550;font-size:14.5px;display:flex;align-items:center;gap:7px;transition:color .15s;white-space:nowrap}
+.top .nav a:hover,.top .nav a.active{color:var(--ink)}
+.top .nav a.active::after{content:"";position:absolute;left:8px;right:8px;bottom:-1px;height:2px;background:var(--ink)}
+.top-right{margin-left:auto;display:flex;align-items:center;gap:10px}
+.seg{display:flex;padding:3px;background:var(--line-2);border-radius:8px}
+.seg a{padding:5px 12px;border-radius:4px;font-weight:550;font-size:13.5px;color:var(--mute);text-decoration:none;white-space:nowrap}
+.seg a.active{background:#fff;color:var(--ink);box-shadow:0 1px 2px rgba(16,21,28,.12)}
+.avatar{position:relative;display:grid;place-items:center;width:34px;height:34px;border-radius:9999px;border:0;background:var(--brand);color:#fff;font-weight:650;font-size:12.5px;cursor:pointer}
+.menu-wrap{position:relative}
+.menu{position:absolute;right:0;top:calc(100% + 10px);min-width:236px;padding:8px;background:#fff;border:1px solid var(--line);border-radius:12px;box-shadow:0 16px 40px rgba(12,18,24,.16);z-index:30}
+.menu-head{padding:8px 10px 10px;border-bottom:1px solid var(--line-2);margin-bottom:6px}
+.menu-head strong{display:block;font-size:14px}
+.menu-head span{font-size:12.5px;color:var(--mute)}
+.menu a,.menu button,.menu .menu-preview{display:block;width:100%;text-align:left;padding:9px 10px;border:0;background:none;border-radius:4px;font-size:14px;color:var(--ink);text-decoration:none}
+.menu a:hover,.menu button:hover{background:var(--line-2)}
+.menu .menu-preview{color:var(--mute);cursor:default}
+.menu hr{border:0;border-top:1px solid var(--line-2);margin:6px 0}
+.nav-more{position:relative;display:flex;align-items:center;height:100%;margin:0}
+.nav-more summary{list-style:none;cursor:pointer;display:flex;align-items:center;gap:6px;height:100%;padding:0 16px;color:var(--mute);font-weight:550;font-size:14.5px;position:relative;white-space:nowrap}
+.nav-more summary::-webkit-details-marker{display:none}
+.nav-more summary:hover,.nav-more summary.active{color:var(--ink)}
+.nav-more summary.active::after{content:"";position:absolute;left:8px;right:8px;bottom:-1px;height:3px;background:#0F3B31;border-radius:9999px}
+.nav-more summary svg{width:14px;height:14px}
+.nav-more[open] summary svg{transform:rotate(180deg)}
+.nav-more .menu{top:calc(100% + 4px);left:0;right:auto;min-width:200px}
+.top .nav .nav-more .menu a.menu-link{display:block;height:auto;padding:8px 12px;font-size:14px;color:var(--ink)}
+.top .nav .nav-more .menu a.menu-link.active{font-weight:600;background:var(--line-2)}
+.top .nav .nav-more .menu a.menu-link.active::after{display:none}
+
+/* Employer and operator workspaces are desktop only (1024px and up); candidates stay phone-friendly. */
+.desk-only{display:none}
+@media (max-width:1023px){
+ .desk-only{display:grid;justify-items:start;gap:12px;max-width:520px;margin:0 auto;padding:48px 24px;min-height:100vh;align-content:center;font-family:var(--sans)}
+ .desk-only h1{margin:0;font-size:24px;line-height:32px;font-weight:600}
+ .desk-only p{margin:0;color:#3A4452}
+ .desk-only~*{display:none!important}
+}
+
+/* System pages */
+.sys-page{max-width:560px;margin:0 auto}
+.sys-page .sys-ico{display:inline-grid;place-items:center;width:48px;height:48px;margin-bottom:16px;border-radius:9999px;background:#F4F5F6;color:#3A4452}
+.sys-page .sys-ico svg{width:24px;height:24px}
+.sys-page h1{font-size:28px;line-height:36px}
+.sys-actions{justify-content:center;margin:24px 0 16px}
+.sys-cols{display:grid;grid-template-columns:1fr 1fr;gap:16px;text-align:left;margin:24px 0}
+.sys-cols h2{font-size:16px;margin:0 0 8px}
+.sys-ticks{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.sys-ticks li{display:flex;gap:8px;align-items:flex-start}
+.sys-ticks svg{flex:none;width:16px;height:16px;margin-top:3px;color:#3A4452}
+
+/* Operator Home */
+.oh-list{list-style:none;margin:0 0 24px;padding:0;display:grid;gap:8px}
+.oh-row{display:grid;grid-template-columns:minmax(160px,1.4fr) minmax(80px,.6fr) minmax(120px,1fr) 16px;align-items:center;gap:16px;padding:16px 24px;border:1px solid #E3E6EB;border-radius:8px;background:#fff;color:#10151C;text-decoration:none}
+.oh-row:hover{border-color:#C9CFD8;background:#FAFBFC}
+.oh-row:focus-visible{outline:2px solid #1B8A6F;outline-offset:2px}
+.oh-n{color:#3A4452}
+.oh-n b{color:#10151C;font-weight:600}
+.oh-age{color:#667085;font-size:12px}
+.oh-go{width:16px;height:16px;color:#667085}
+
+/* Getting started (Admin) */
+.gs-bar{height:6px;margin:12px 0;border-radius:9999px;background:#F4F5F6;overflow:hidden}
+.gs-bar span{display:block;height:100%;background:#0F3B31}
+.gs-steps{list-style:none;margin:0;padding:0;display:grid;gap:2px}
+.gs-steps a{display:flex;align-items:center;gap:12px;padding:8px;border-radius:4px;color:#10151C;text-decoration:none}
+.gs-steps a:hover{background:#FAFBFC}
+.gs-steps li.done a{color:#667085}
+.gs-steps .tick{display:inline-grid;place-items:center;width:20px;height:20px;border:1px solid #C9CFD8;border-radius:9999px}
+.gs-steps li.done .tick{border-color:transparent;background:#0F3B31;color:#fff}
+.gs-steps .tick svg{width:12px;height:12px}
+.gs-go{width:16px;height:16px;margin-left:auto;color:#667085}
+@media (max-width:720px){.sys-cols{grid-template-columns:1fr}}

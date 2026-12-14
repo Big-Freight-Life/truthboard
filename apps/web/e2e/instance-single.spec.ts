@@ -28,7 +28,10 @@ test('switching to single company names the company on the landing and hides com
     const nav = page.getByRole('navigation', { name: 'Operator' });
     await expect(nav.getByRole('link', { name: 'Instance' })).toBeVisible();
     await expect(nav.getByRole('link', { name: 'Companies' })).toHaveCount(0);
+    // (WS1) Operator Home lists no Companies queue; the Companies page, by its address, says it isn't used here.
     await page.goto('/operator');
+    await expect(page.getByRole('heading', { name: 'No queues yet' })).toBeVisible();
+    await page.goto('/operator/companies');
     await expect(page.getByText('Not used on a single-company instance.')).toBeVisible();
     await expect(page.getByText(`${RUN_FOR}. It was approved automatically once its domain was verified.`)).toBeVisible();
 

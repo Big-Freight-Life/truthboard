@@ -7,7 +7,7 @@ import { request, type FullConfig } from '@playwright/test';
  * the same route modules.
  */
 export const ROUTES = [
-  '/', '/how-it-works', '/privacy', '/terms', '/support', '/status', '/does-not-exist', '/operator', '/operator/instance',
+  '/', '/how-it-works', '/privacy', '/terms', '/support', '/status', '/does-not-exist', '/operator', '/operator/companies', '/operator/instance', '/check-email',
   '/candidate', '/candidate/onboarding', '/candidate/activity', '/candidate/settings', '/candidate/settings/profile',
   '/recruiter', '/recruiter/company',
   '/api/health',

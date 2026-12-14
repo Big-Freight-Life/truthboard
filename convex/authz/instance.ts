@@ -232,6 +232,14 @@ export async function setMaintenance(ctx: MutationCtx, on: boolean): Promise<voi
   });
 }
 
+/** (WS1) e2e cleanup only (`e2eSeed.endMaintenance`): maintenance off, without an audit entry. */
+export async function endMaintenanceForE2e(ctx: MutationCtx): Promise<boolean> {
+  const row = await settingsForWrite(ctx);
+  if (!row || row.maintenance !== true) return false;
+  await ctx.db.patch(row._id, { maintenance: false, updatedAt: Date.now() });
+  return true;
+}
+
 /**
  * (IN1) Post an incident to the public status page. Audited. Not sent to anyone: TODO(NT1) subscribers are told once
  * the notification outbox exists. Nothing pretends to send it.

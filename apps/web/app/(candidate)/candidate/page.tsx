@@ -1,2 +1,6 @@
 import { CandidateWorkspace } from '../../../components/candidate/candidate-workspace';
-export default function CandidatePage() { return <CandidateWorkspace />; }
+import { workspaceMetadata } from '../../../components/workspace/workspace';
+import { CandidateGate } from './gate';
+
+export const generateMetadata = () => workspaceMetadata('candidate', 'evidence', 'My evidence');
+export default function CandidatePage() { return <CandidateGate page="evidence"><CandidateWorkspace /></CandidateGate>; }

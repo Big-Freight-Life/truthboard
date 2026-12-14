@@ -4,6 +4,7 @@ import { api } from '../../../../convex/_generated/api';
 import { useQuery } from 'convex/react';
 import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, type ReactNode } from 'react';
+import { AccountMenu } from '../workspace/top-bar';
 
 export type AccountStatus = {
   profile: { name: string; linkedinUrl: string; bio: string } | null;
@@ -47,7 +48,7 @@ type Section = 'evidence' | 'activity' | 'settings';
 /** The candidate top bar for the account pages, matching the evidence workspace's. */
 export function CandidateTopBar({ current }: { current: Section }) {
   const link = (section: Section, href: string, label: string) => <a href={href} aria-current={current === section ? 'page' : undefined}>{label}</a>;
-  return <header className="candidate-top"><a className="candidate-brand" href="/">truthboard</a><nav aria-label="Candidate navigation">{link('evidence', '/candidate', 'My evidence')}{link('activity', '/candidate/activity', 'Activity')}</nav><a className="candidate-avatar" href="/candidate/settings/profile" aria-label="Account settings" aria-current={current === 'settings' ? 'page' : undefined}>C</a></header>;
+  return <header className="candidate-top"><a className="candidate-brand" href="/">truthboard</a><nav aria-label="Candidate navigation">{link('evidence', '/candidate', 'My evidence')}{link('activity', '/candidate/activity', 'Activity')}</nav><AccountMenu extra={<a role="menuitem" href="/candidate/settings/profile">Settings</a>} /></header>;
 }
 
 export function CandidatePage({ current, title, lead, children }: { current: Section; title: string; lead: string; children: ReactNode }) {

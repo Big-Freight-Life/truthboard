@@ -127,7 +127,8 @@ test.describe('recruiter company page (J1: company, team, domain verification)',
     seedCandidate('empty', 'e2e-rc-candidate');
     await signInAsCandidate(page, 'e2e-rc-candidate');
     await page.goto('/recruiter/company');
-    await expect(page.getByRole('heading', { name: 'Recruiter session required' })).toBeVisible();
+    await expect(page).toHaveTitle('Truthboard · Access denied');
+    await expect(page.getByText('Admin needs the Admin role. You’re signed in as a candidate.')).toBeVisible();
     await expect(page.getByRole('button', { name: 'Create company' })).toHaveCount(0);
   });
 });

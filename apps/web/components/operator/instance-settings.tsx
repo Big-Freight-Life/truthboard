@@ -5,12 +5,12 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { api } from '../../../../convex/_generated/api';
 import type { Id } from '../../../../convex/_generated/dataModel';
 import {
-  MODE_COPY, NEW_INCIDENT_STATES, UNVERIFIED_COPY, PART_LABEL, STATE_LABEL, STATUS_PARTS, SUBPROCESSOR_SENDING_OFF, instanceErrorCode, instanceErrorMessage, modeLabel, singleBlockedText, whoText,
+  MAINTENANCE_COPY, MODE_COPY, NEW_INCIDENT_STATES, UNVERIFIED_COPY, PART_LABEL, STATE_LABEL, STATUS_PARTS, SUBPROCESSOR_SENDING_OFF, instanceErrorCode, instanceErrorMessage, modeLabel, singleBlockedText, whoText,
   type InstanceMode, type SingleModeBlock,
 } from '../../lib/operator/instance-copy';
 import { OperatorHeader } from './operator-header';
 
-type Settings = { mode: InstanceMode; blocked: SingleModeBlock | null; companyCount: number; companyId: string | null; updatedAt: number | null };
+type Settings = { mode: InstanceMode; blocked: SingleModeBlock | null; companyCount: number; companyId: string | null; updatedAt: number | null; maintenance: 'on' | 'off' };
 
 const when = (at: number) => new Date(at).toLocaleString('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' });
 
@@ -62,6 +62,7 @@ export function InstanceSettings() {
           <ModeForm settings={settings} runFor={instance.runFor} onSaved={load} />
           {settings.mode === 'single' && !instance.runFor && <UnverifiedCompanies onRejected={load} />}
           <NameForm current={instance.instanceName} onSaved={load} />
+          <MaintenanceForm on={settings.maintenance === 'on'} onSaved={load} />
           <Incidents />
           <SubprocessorNotices />
         </div> : <p role="status">Loading…</p>}
@@ -91,11 +92,27 @@ function ModeForm({ settings, runFor, onSaved }: { settings: Settings; runFor: {
         </label>;
       })}
     </div>
-    <p className="muted-copy inst-who">{whoText(settings.mode, runFor, settings.companyCount)}{settings.mode === 'multiple' && <> <a className="operator-link" href="/operator">Open company review</a></>}</p>
+    <p className="muted-copy inst-who">{whoText(settings.mode, runFor, settings.companyCount)}{settings.mode === 'multiple' && <> <a className="operator-link" href="/operator/companies">Open company review</a></>}</p>
     {singleOff && <p className="muted-copy" id="inst-single-why">{singleBlockedText(settings.blocked!, settings.companyCount)}</p>}
     {lines('inst-error')}
     <div className="operator-row-end"><button className="operator-button primary" type="submit" disabled={busy || choice === settings.mode}>Save</button></div>
   </form>;
+}
+
+/**
+ * (WS1) Maintenance: while it is on, every candidate and employer page shows Maintenance from the server-side gate. This
+ * workspace and the public pages, including the status page, stay open so it can be ended here.
+ */
+function MaintenanceForm({ on, onSaved }: { on: boolean; onSaved: () => Promise<void> }) {
+  const setMaintenance = useMutation(api.instance.settings.setMaintenance);
+  const { busy, run, lines } = useFeedback();
+  const toggle = () => void run(() => setMaintenance({ on: !on }), on ? 'Maintenance ended.' : 'Maintenance started.').then((ok) => { if (ok) void onSaved(); });
+  return <section className="operator-sheet" aria-labelledby="inst-maint-heading">
+    <h2 id="inst-maint-heading">Maintenance</h2>
+    <p className="muted-copy">{MAINTENANCE_COPY[on ? 'on' : 'off']}</p>
+    {lines('inst-maint-error')}
+    <div className="operator-row-end"><button className={`operator-button${on ? ' primary' : ''}`} type="button" disabled={busy} onClick={toggle}>{on ? 'End maintenance' : 'Start maintenance'}</button></div>
+  </section>;
 }
 
 type Waiting = { id: Id<'companies'>; name: string; website: string };

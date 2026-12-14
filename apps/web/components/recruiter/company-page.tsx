@@ -7,6 +7,9 @@ import { api } from '../../../../convex/_generated/api';
 import {
   METHOD_LABEL, NOTE_FROM, ROLE_LABEL, STAGE_BADGE, companyErrorCode, companyErrorMessage, companySteps, companyStage, dateOf, jobLabel, nameLocked as isNameLocked, profileFromCompany, runForMessage, setupHint, stageLead, stepIndex, verifiedApproval, type CompanyStage, type InstanceMode, type ProfileValues,
 } from '../../lib/recruiter/company-copy';
+import { GETTING_STARTED } from '../../lib/workspace/system-copy';
+import { WsIcon } from '../workspace/icon';
+import { WorkspaceTopBar } from '../workspace/top-bar';
 
 type Home = FunctionReturnType<typeof api.employer.company.home>;
 type AdminHome = Extract<Home, { state: 'admin' }>;
@@ -54,9 +57,12 @@ export function CompanyPage() {
   </Frame>;
 }
 
+/** The recruiter workspace's links (WS1 shell). J2 adds Jobs; later slices add Review, Saved and Compare. */
+const RECRUITER_NAV = [{ id: 'company', label: 'Admin', href: '/recruiter/company' }] as const;
+
 function Frame({ title, lead, children }: { title: string; lead: string; children: ReactNode }) {
   return <main className="rc-shell">
-    <header className="rc-top"><a className="rc-brand" href="/">truthboard</a><nav aria-label="Recruiter"><a href="/recruiter/company" aria-current="page">Admin</a></nav></header>
+    <WorkspaceTopBar area="recruiter" label="Recruiter" items={RECRUITER_NAV} current="company" />
     <div className="rc-content"><div className="rc-head"><div><h1>{title}</h1>{lead && <p>{lead}</p>}</div></div>{children}</div>
   </main>;
 }
@@ -127,6 +133,7 @@ function AdminView({ home, stage }: { home: AdminHome; stage: CompanyStage }) {
   const lastNote = [...company.reviewHistory].reverse().find((n) => n.from === 'operator');
   return <div className="rc-split">
     <section className="rc-stack">
+      <GettingStarted steps={home.gettingStarted.steps} dismissed={home.gettingStarted.dismissed} />
       <ProfileForm company={company} stage={stage} />
       {company.verified ? <VerifiedCard company={company} mode={home.mode} /> : <VerifyCard company={company} />}
       {company.verified && stage === 'unverified' && home.mode === 'multiple' && <SubmitCard company={company} />}
@@ -137,6 +144,31 @@ function AdminView({ home, stage }: { home: AdminHome; stage: CompanyStage }) {
     </section>
     <aside className="rc-rail"><Team home={home} />{home.mode === 'multiple' && <ReviewRail />}</aside>
   </div>;
+}
+
+/**
+ * (WS1) Getting started (prototype system.js `gsChecklist`): the Admin's setup steps, read from the company on the server.
+ * Hidden once every step is done, or when this Admin dismisses it (saved for them; Undo brings it back).
+ */
+function GettingStarted({ steps, dismissed }: { steps: AdminHome['gettingStarted']['steps']; dismissed: boolean }) {
+  const save = useMutation(api.workspace.shell.setGettingStarted);
+  const [undo, setUndo] = useState(false);
+  const { busy, run, lines } = useFeedback();
+  const done = steps.filter((step) => step.done).length;
+  if (dismissed) {
+    if (!undo) return null;
+    return <p className="rc-saved gs-undo" role="status">Checklist hidden. <button className="rc-btn small quiet" type="button" disabled={busy} onClick={() => void run(() => save({ dismissed: false }), null).then(() => setUndo(false))}>Undo</button></p>;
+  }
+  if (done === steps.length) return null;
+  return <section className="rc-sheet gs" aria-label="Getting started">
+    <div className="rc-row between"><div><h2>Getting started</h2><p className="rc-fine">{done} of {steps.length} done</p></div><button className="rc-btn small quiet" type="button" disabled={busy} onClick={() => void run(() => save({ dismissed: true }), null).then(() => setUndo(true))}>Dismiss</button></div>
+    <div className="gs-bar" role="progressbar" aria-label="Setup progress" aria-valuemin={0} aria-valuemax={steps.length} aria-valuenow={done}><span style={{ width: `${Math.round((done / steps.length) * 100)}%` }} /></div>
+    <ol className="gs-steps">{steps.map((step) => {
+      const copy = GETTING_STARTED[step.id];
+      return <li key={step.id} className={step.done ? 'done' : undefined}><a href={copy.href} data-step={step.id}><span className="tick">{step.done && <WsIcon name="check" />}</span><span>{copy.label}</span>{step.done ? <span className="rc-sr">(done)</span> : <WsIcon name="arrow" className="gs-go" />}</a></li>;
+    })}</ol>
+    {lines('gs-error')}
+  </section>;
 }
 
 function ProfileForm({ company, stage }: { company: Company; stage: CompanyStage }) {
