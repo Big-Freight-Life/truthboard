@@ -257,7 +257,7 @@ function Team({ home }: { home: AdminHome }) {
   const { busy, run, lines } = useFeedback();
   const [inviting, setInviting] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
-  const access = (role: string, jobIds: readonly string[]) => role !== 'hiring_manager' ? 'All jobs' : jobIds.map(jobLabel).join(', ') || 'No jobs';
+  const access = (role: string, jobIds: readonly string[]) => role !== 'hiring_manager' ? 'All jobs' : jobIds.map((id) => jobLabel(id, jobs)).join(', ') || 'No jobs';
   return <section className="rc-rail-card rc-team" aria-labelledby="team-heading">
     <div className="rc-row between"><div><h2 id="team-heading">Team</h2><p className="rc-fine">Manage team roles and job access. Invite colleagues to review evidence with your organization.</p></div><button ref={trigger} type="button" className="rc-btn" onClick={() => setInviting(true)} disabled={!company.verified} aria-describedby={company.verified ? undefined : 'team-verify-first'}>+ Invite teammate</button></div>
     {!company.verified && <p id="team-verify-first" className="rc-fine">Verify your domain to invite teammates.</p>}
@@ -306,7 +306,7 @@ function InviteDialog({ company, jobs, onClose }: { company: Company; jobs: Admi
         <fieldset className="rc-field rc-jobs"><legend>Job access</legend>
           {!scoped && <p className="rc-fine">Admins and recruiters see every job.</p>}
           <label className="rc-check"><input type="checkbox" checked={!scoped} disabled readOnly /> All current and future jobs</label>
-          {jobs.map((job) => <label className="rc-check" key={job.id}><input type="checkbox" name="jobIds" value={job.id} checked={!scoped || jobIds.includes(job.id)} disabled={!scoped} onChange={() => toggle(job.id)} /> {jobLabel(job.id)}{job.status === 'draft' ? ' (draft)' : ''}</label>)}
+          {jobs.map((job) => <label className="rc-check" key={job.id}><input type="checkbox" name="jobIds" value={job.id} checked={!scoped || jobIds.includes(job.id)} disabled={!scoped} onChange={() => toggle(job.id)} /> {jobLabel(job.id, jobs)}{job.status === 'draft' ? ' (draft)' : ''}</label>)}
           {scoped && !jobs.length && <p className="rc-fine">Create a job before inviting a hiring manager.</p>}
         </fieldset>
         {lines('invite-error')}

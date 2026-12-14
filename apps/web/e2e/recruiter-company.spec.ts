@@ -62,14 +62,14 @@ test.describe('recruiter company page (J1: company, team, domain verification)',
     await dialog.getByRole('button', { name: 'Send invitation' }).click();
     await expect(problem(page)).toHaveText('Choose at least one job for a hiring manager.');
     await dialog.getByLabel('Work email').fill('jordan@elsewhere.example');
-    await dialog.getByRole('checkbox', { name: /^Job \w+$/ }).check();
+    await dialog.getByRole('checkbox', { name: 'Support Automation Engineer' }).check();
     await dialog.getByRole('button', { name: 'Send invitation' }).click();
     await expect(problem(page)).toHaveText('Use a work email at larkspur.example.');
     await dialog.getByLabel('Work email').fill('jordan@larkspur.example');
     await dialog.getByRole('button', { name: 'Send invitation' }).click();
     await expect(dialog).toHaveCount(0);
     const jordan = page.locator('.rc-member').filter({ hasText: 'jordan@larkspur.example' });
-    await expect(jordan).toContainText(/Hiring manager · Job \w+ · Pending acceptance/);
+    await expect(jordan).toContainText('Hiring manager · Support Automation Engineer · Pending acceptance');
 
     await page.getByRole('button', { name: 'Cancel invite for riley@larkspur.example' }).click();
     await expect(page.getByText('riley@larkspur.example')).toHaveCount(0);

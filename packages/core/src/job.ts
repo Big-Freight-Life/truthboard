@@ -424,3 +424,17 @@ export function suggestRequirements(
   const list = (matched.length ? matched : REQUIREMENT_LIBRARY.filter((l) => l.common && fresh(l))).slice(0, 6);
   return { fromDescription: matched.length > 0, list };
 }
+
+// ---------- the reviewer gate for own requirements (spec 6a, 8.5 C1) ----------
+
+/**
+ * The prerequisite the runtime compliance gate (8.1a, `decideEligibility`) requires of a job in a live jurisdiction:
+ * every own requirement approved by an accountable reviewer. Core requirements never need review. Until OR1 records
+ * reviews, no own requirement is reviewed, so a job with one is not eligible where the gate is live (S6 wires it).
+ */
+export const OWN_REQUIREMENTS_REVIEWED = "own_requirements_reviewed";
+
+/** The own requirements of a job version with no review of their exact wording (keys are wording-based). */
+export function unreviewedOwnRequirements(content: Pick<JobContent, "requirements">, reviewedKeys: ReadonlySet<string>): string[] {
+  return content.requirements.filter((r) => r.kind === "own" && !reviewedKeys.has(r.key)).map((r) => r.key);
+}

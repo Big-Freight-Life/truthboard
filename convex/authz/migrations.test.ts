@@ -11,6 +11,7 @@ import { appendAccess } from "./logs";
 import { INSTANCE_DEFAULT_MODE_MIGRATION } from "./instance";
 import { SMOKE_COMPANY_NAMES, SMOKE_MIGRATION, SMOKE_WEBSITE } from "./migrationSmoke";
 import { buildWorld } from "./world.test-helper";
+import { jobRowFields, starterDraft } from "./employerJobs";
 
 type World = Awaited<ReturnType<typeof buildWorld>>;
 
@@ -56,8 +57,8 @@ async function seed(w: World) {
     for (const site of ["https://ONE.example", "https://two.example", "https://Three.example", "https://FOUR.example", "https://five.example"]) {
       ids.push(await ctx.db.insert("companies", { name: "Seed", nameKey: "seed", website: site, domainVerified: false, status: "unreviewed", revealQuota: 0 }));
     }
-    await ctx.db.insert("jobs", { companyId: ids[0]!, status: "draft" });
-    await ctx.db.insert("jobs", { companyId: ids[1]!, status: "draft" });
+    await ctx.db.insert("jobs", { companyId: ids[0]!, status: "draft", ...jobRowFields(starterDraft("Test job"), 1) });
+    await ctx.db.insert("jobs", { companyId: ids[1]!, status: "draft", ...jobRowFields(starterDraft("Test job"), 1) });
     return ids;
   });
 }

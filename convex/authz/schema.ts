@@ -5,6 +5,31 @@ const consentPointsValidator = v.object({ age: v.boolean(), score: v.boolean(), 
 const consentRecordValidator = v.object({ version: v.string(), acceptedAt: v.number(), points: consentPointsValidator });
 const notificationChannels = v.object({ app: v.boolean(), email: v.boolean() });
 const policyKindValidator = v.union(v.literal("candidate"), v.literal("employer"));
+// J2: a job's content (core `JobContent`), as the draft and as each published version. Checked by core
+// `checkJobContent` on every write: the core four come first with their library wording, own requirements carry the
+// key computed from their wording, weights are whole percents.
+const jobRequirementValidator = v.object({
+  key: v.string(),
+  kind: v.union(v.literal("core"), v.literal("own")),
+  name: v.string(),
+  evidence: v.string(),
+  weight: v.number(),
+  justification: v.union(v.string(), v.null()),
+});
+export const jobContentValidator = v.object({
+  title: v.string(),
+  description: v.string(),
+  location: v.string(),
+  city: v.string(),
+  employmentType: v.string(),
+  workMode: v.string(),
+  payMin: v.union(v.number(), v.null()),
+  payMax: v.union(v.number(), v.null()),
+  payPeriod: v.union(v.literal("year"), v.literal("hour")),
+  openings: v.number(),
+  minSamples: v.number(),
+  requirements: v.array(jobRequirementValidator),
+});
 
 /**
  * (SC1) The protected tables: reachable only from convex/authz (the import boundary's protected set). Composed into
@@ -101,11 +126,34 @@ export const authzTables = {
     at: v.number(),
   }).index("by_company", ["companyId"]),
 
-  // Stub: Plan 4 owns jobs.
+  // J2 (was the Plan 4 stub): a company's job. `draft` is what the editor works on. While published, review, the invite
+  // page and every candidate view read `publishedVersion` (a `jobVersions` row) and edits change only the draft
+  // (`dirty`) until the recruiter updates the job. Closing ends every reveal and share made for the job; reopening
+  // makes a draft, and earlier reveals do not come back. Written only by convex/authz/employerJobs.ts.
   jobs: defineTable({
     companyId: v.id("companies"),
     status: v.union(v.literal("draft"), v.literal("published"), v.literal("closed")),
+    draft: jobContentValidator,
+    dirty: v.boolean(),
+    publishedVersion: v.optional(v.number()),
+    createdAt: v.number(),
+    updatedAt: v.number(),
+    closedAt: v.optional(v.number()),
+    closeReason: v.optional(v.union(v.literal("filled"), v.literal("other"))),
   }).index("by_company", ["companyId"]),
+
+  // J2: one row per publish or update of a job, insert-only. `findings` are the suggestion ids the recruiter left open
+  // when publishing (spec 6a stores findings and resolutions with the job version; must-fix findings never publish).
+  // Evaluations key on (job, version) (spec 7.2).
+  jobVersions: defineTable({
+    jobId: v.id("jobs"),
+    companyId: v.id("companies"),
+    version: v.number(),
+    content: jobContentValidator,
+    findings: v.array(v.string()),
+    publishedAt: v.number(),
+    publishedBy: v.id("users"),
+  }).index("by_job", ["jobId", "version"]),
 
   // Candidate settings (C4 extends the Plan 3 stub). `consent` is the accepted consent text (spec 5 step 2) and
   // `rightsAttestedAt` the publication-rights attestation (step 3): employers see the candidate only while the consent
@@ -170,7 +218,9 @@ export const authzTables = {
     .index("by_scope", ["recruiterId", "companyId", "jobId", "candidateId"])
     .index("by_company", ["companyId", "status"])
     // Z1: interview feedback needs an active grant on the job for the candidate, whoever revealed.
-    .index("by_job_candidate", ["jobId", "candidateId", "status"]),
+    .index("by_job_candidate", ["jobId", "candidateId", "status"])
+    // J2: closing a job ends every reveal made for it.
+    .index("by_job", ["jobId", "status"]),
 
   // Z1 stub (J1 extends): which jobs a member is assigned to. Only hiring managers are job-scoped today (spec 6b);
   // whether Admins and Recruiters get per-job access is open (spec 13a item 5), so authz ignores their rows.
@@ -191,7 +241,10 @@ export const authzTables = {
     sharedById: v.id("users"),
     status: v.union(v.literal("active"), v.literal("ended")),
     createdAt: v.number(),
-  }).index("by_manager_job_candidate", ["hiringManagerId", "jobId", "candidateId"]),
+  })
+    .index("by_manager_job_candidate", ["hiringManagerId", "jobId", "candidateId"])
+    // J2: closing a job ends every share made for it.
+    .index("by_job", ["jobId", "status"]),
 
   // Z1 stub (IV1 extends with name, type and focus requirements): an interview round of a job and who interviews.
   interviewRounds: defineTable({
@@ -205,6 +258,8 @@ export const authzTables = {
   companySettings: defineTable({
     companyId: v.id("companies"),
     jobRequestApproverId: v.optional(v.id("users")),
+    // J2 reads it (E1 edits it, spec 6h): samples needed for "Enough evidence" on new jobs, 1 to 4; unset means 2.
+    defaultMinSamples: v.optional(v.number()),
   }).index("by_company", ["companyId"]),
 
   // Z1, IN1: one row at most. No row (or more than one) means `multiple`: an operator reviews every company, until the

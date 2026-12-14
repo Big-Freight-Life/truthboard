@@ -6,6 +6,7 @@ import { internalMutation } from "../_generated/server";
 import { inputsHashFor, viewHashFor } from "../candidate/hashes";
 import { assertStandInAllowed, realIssuerConfigured, STAND_IN_ISSUER } from "../identity/authProviders";
 import { findLink } from "../identity/resolveSession";
+import { jobRowFields, starterDraft } from "./employerJobs";
 import { endMaintenanceForE2e, resetToMultipleForE2e } from "./instance";
 import { appendAccess } from "./logs";
 
@@ -139,6 +140,7 @@ async function removeCompanyFor(ctx: MutationCtx, domain: string) {
     for (const row of await ctx.db.query("companyReviewNotes").withIndex("by_company", (q) => q.eq("companyId", company._id)).collect()) await ctx.db.delete(row._id);
     for (const job of await ctx.db.query("jobs").withIndex("by_company", (q) => q.eq("companyId", company._id)).collect()) {
       for (const row of await ctx.db.query("jobAccess").withIndex("by_job_user", (q) => q.eq("jobId", job._id)).collect()) await ctx.db.delete(row._id);
+      for (const row of await ctx.db.query("jobVersions").withIndex("by_job", (q) => q.eq("jobId", job._id)).collect()) await ctx.db.delete(row._id);
       await ctx.db.delete(job._id);
     }
     await ctx.db.delete(company._id);
@@ -191,9 +193,12 @@ export const seedCompany = internalMutation({
       ...(verified ? { verifiedAt: now - 3_600_000, verifiedMethod: "dns_txt" as const } : {}),
       ...(scenario === "needs-info" || scenario === "approved" ? { submittedAt: now - 7_200_000 } : {}),
     });
-    const published = await ctx.db.insert("jobs", { companyId, status: "published" });
-    await ctx.db.insert("jobs", { companyId, status: "draft" });
     const otherAdmin = await ctx.db.insert("users", { role: "recruiter", createdAt: now });
+    // J2: one published job (with its version 1) and one draft, as real jobs.
+    const live = starterDraft("Support Automation Engineer");
+    const published = await ctx.db.insert("jobs", { companyId, status: "published", ...jobRowFields(live, now - 3_600_000), publishedVersion: 1 });
+    await ctx.db.insert("jobVersions", { jobId: published, companyId, version: 1, content: live, findings: [], publishedAt: now - 3_600_000, publishedBy: otherAdmin });
+    await ctx.db.insert("jobs", { companyId, status: "draft", ...jobRowFields(starterDraft("Warehouse Operations Analyst"), now - 1_800_000) });
     await ctx.db.insert("memberships", { companyId, userId: otherAdmin, role: "admin", status: "active", email: `morgan@${domain}`, joinedAt: now - 86_400_000 });
     if (scenario === "invitee") {
       await ctx.db.insert("invitations", { companyId, email, role: "hiring_manager", jobIds: [published], status: "pending", invitedBy: otherAdmin, createdAt: now, expiresAt: now + INVITE_TTL_MS });

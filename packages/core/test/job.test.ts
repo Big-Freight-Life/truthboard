@@ -17,7 +17,9 @@ import {
   requirementBounds,
   requirementKey,
   suggestRequirements,
+  unreviewedOwnRequirements,
   weightsProblem,
+  OWN_REQUIREMENTS_REVIEWED,
   type JobContent,
   type JobContentInput,
 } from "../src/job";
@@ -406,5 +408,19 @@ describe("requirement suggestions", () => {
 describe("closing", () => {
   it("has exactly two reasons", () => {
     expect([...CLOSE_REASONS]).toEqual(["filled", "other"]);
+  });
+});
+
+describe("the reviewer gate for own requirements (spec 8.5 C1)", () => {
+  it("lists own requirements without a review of their exact wording; core ones never need one", () => {
+    const c = withOwn([own("Queue tooling", "Internal tools that cut repeat queue work.", 10), own("Alert rules", "Rules for what gets flagged.", 10)], [20, 20, 20, 20]);
+    const [a, b] = [c.requirements[4]!.key, c.requirements[5]!.key];
+    expect(unreviewedOwnRequirements(c, new Set())).toEqual([a, b]);
+    expect(unreviewedOwnRequirements(c, new Set([a]))).toEqual([b]);
+    expect(unreviewedOwnRequirements(content(), new Set())).toEqual([]);
+    // A reworded requirement has a new key, so an old review doesn't cover it.
+    const reworded = withOwn([own("Queue tooling", "Tools that cut repeat queue work.", 10), own("Alert rules", "Rules for what gets flagged.", 10)], [20, 20, 20, 20]);
+    expect(unreviewedOwnRequirements(reworded, new Set([a, b]))).toEqual([reworded.requirements[4]!.key]);
+    expect(OWN_REQUIREMENTS_REVIEWED).toBe("own_requirements_reviewed");
   });
 });
