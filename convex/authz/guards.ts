@@ -1,14 +1,9 @@
 import type { Id } from "../_generated/dataModel";
-import type { Capability, CapabilityWith, Operation, RequestFor } from "./contract";
+import type { Capability, CapabilityWith, Operation, OperatorOperation, RequestFor, SelfOperation } from "./contract";
 
 /**
  * (Z2) Guards for readers and writers that hold a capability. Deny-all stubs until the Z2 rules land.
  */
-
-/** Operator operations: their payloads never carry candidate content. */
-export type OperatorOperation = Extract<Operation, `operator.${string}` | "instance.settings">;
-/** The caller's own rows. */
-export type SelfOperation = Extract<Operation, `self.${string}`>;
 
 /** A writer's runtime check that a capability is for `op` with exactly `fields` (e.g. `{ access: "publish" }`). */
 export function requireCapability<Op extends Operation, F extends Partial<Omit<RequestFor<Op>, "op">>>(

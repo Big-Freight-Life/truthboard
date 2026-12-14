@@ -180,6 +180,33 @@ export const DENY_REASONS = [
 ] as const;
 export type DenyReason = (typeof DENY_REASONS)[number];
 
+/** (Z2) The rev 9 operator operations. Their payloads go through `operatorFields` (`convex/authz/guards.ts`). */
+export type OperatorOperation = "instance.settings" | "operator.aiConfig" | "operator.support" | "operator.reports" | "operator.dataRequests" | "operator.policies";
+/** (Z2) Operations on the caller's own rows. */
+export type SelfOperation = Extract<Operation, `self.${string}`>;
+
+/**
+ * (Z2) The only row fields an operator payload may carry, per operation: kind, status, dates, age, assignee and
+ * company. A slice that needs another field changes this list, which is security-owned and reviewed. A name in
+ * `OPERATOR_NEVER` can never be added (a test enforces it).
+ */
+const OPERATOR_BASE_FIELDS = ["_id", "_creationTime", "kind", "type", "topic", "status", "outcome", "createdAt", "updatedAt", "receivedAt", "dueAt", "extendedDueAt", "ageDays", "assigneeId", "routedTo", "companyId"] as const;
+export const OPERATOR_FIELDS: Readonly<Record<OperatorOperation, readonly string[]>> = Object.freeze({
+  "instance.settings": OPERATOR_BASE_FIELDS,
+  "operator.aiConfig": OPERATOR_BASE_FIELDS,
+  "operator.support": OPERATOR_BASE_FIELDS,
+  "operator.reports": OPERATOR_BASE_FIELDS,
+  "operator.dataRequests": OPERATOR_BASE_FIELDS,
+  "operator.policies": OPERATOR_BASE_FIELDS,
+});
+
+/** (Z2) Candidate evidence, excerpt text, identity and a candidate's own words: never in an operator payload. */
+export const OPERATOR_NEVER = Object.freeze([
+  "evidence", "excerpt", "excerpts", "excerptText", "quote", "receipt", "receipts",
+  "identity", "candidateId", "candidateName", "candidateEmail", "candidatePhone", "linkedinUrl", "sourceUrl", "sourceUrls",
+  "requestText", "requestWording", "wording", "words",
+] as const);
+
 /** (Z2) Operations anyone may ask, signed in or not. Read-only; their capability carries no actor. */
 export type PublicOperation = Extract<Operation, `public.${string}`>;
 
