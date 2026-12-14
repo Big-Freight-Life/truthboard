@@ -185,7 +185,7 @@ describe('merge.sh', () => {
 
   describe('a PR that changes CI or the gate', () => {
     const phrase = 'I reviewed the CI and gate changes\n';
-    const cases = { workflow: { '.github/workflows/ci.yml': 'on: push\n' }, gate: { 'scripts/gate/merge-run.sh': 'exit 0\n', f: '2\n' } };
+    const cases = { workflow: { '.github/workflows/ci.yml': 'on: push\n' }, gate: { 'scripts/gate/merge-run.sh': 'exit 0\n', f: '2\n' }, ci: { 'scripts/ci/local-convex.sh': 'exit 0\n', f: '2\n' } };
     for (const [kind, files] of Object.entries(cases)) {
       it(`${kind}: refuses with only the normal confirmation, and lists the touched files`, () => {
         const f = fixture(files);

@@ -73,7 +73,7 @@ sensitive_files() {
   local f
   while IFS= read -r -d '' f; do
     case "$f" in
-      .github/workflows/*|.github/actions/*|scripts/gate/*|scripts/merge.sh|scripts/gate.sh|scripts/review.sh) sensitive+=("$f");;
+      .github/workflows/*|.github/actions/*|scripts/ci/*|scripts/gate/*|scripts/merge.sh|scripts/gate.sh|scripts/review.sh) sensitive+=("$f");;
     esac
   done <"$work/files"
 }
