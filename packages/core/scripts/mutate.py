@@ -448,6 +448,13 @@ M = [
     ("job", "!l.core && !keys.has(", "!keys.has("),
     ("job", "&& !gone.has(l.key)", ""),
     ("job", ".slice(0, 6);\n  return { fromDescription", ".slice(0, 20);\n  return { fromDescription"),
+    # J2 review: bare "age" in an EEO statement is a suggestion; structured pay only; rules read visible text; scale to fit
+    ("job", "ageWords(text).every((w) => BARE_AGE.test(w))", "ageWords(text).some((w) => BARE_AGE.test(w))"),
+    ("job", 'rows.push({ id: "person-age", required: false,', 'rows.push({ id: "person-age", required: true,'),
+    ("job", "  const visible = ruleText(text);\n  for (const [re, what, category] of PERSON_RULES) {\n    const m = visible.match(re);\n    if (m) return", "  const visible = String(text);\n  for (const [re, what, category] of PERSON_RULES) {\n    const m = visible.match(re);\n    if (m) return"),
+    ("job", "  const hasPayRange = c.payMin !== null && c.payMax !== null && c.payMin > 0 && c.payMax >= c.payMin;", "  const hasPayRange = /\\$[\\d,]+/.test(c.description) || (c.payMin !== null && c.payMax !== null && c.payMin > 0 && c.payMax >= c.payMin);"),
+    ("job", "    for (const k of order) if (left-- > 0) out[idx[k]!]! += 1;\n", ""),
+    ("job", "  const ownTarget = Math.round(", "  const ownTarget = Math.floor(1 + "),
 ]
 
 CONVEX_ROOT = pathlib.Path(__file__).resolve().parents[3]
@@ -1418,11 +1425,12 @@ MC = [
     ("convex/authz/e2eSeed.ts", '    assertSeedingAllowed();\n    let restored = 0;', '    let restored = 0;'),
     ("convex/authz/e2eSeed.ts", '      if (company?.status !== "rejected") continue;\n', ""),
     # J2: jobs in convex/authz/employerJobs.ts and the job guards in convex/authz/employer.ts
-    ("convex/authz/employerJobs.ts", '  if (!job || job.companyId !== companyId) return fail("forbidden");', '  if (!job) return fail("forbidden");'),
+    ("convex/authz/employerJobs.ts", "  if (!job || job.companyId !== companyId) return fail(FORBIDDEN);", "  if (!job) return fail(FORBIDDEN);"),
     ("convex/authz/employerJobs.ts", '  const checked = requireCapability(capability, "employer.jobs", { access: "publish" });', '  const checked = requireCapability(capability, "employer.jobs");'),
     ("convex/authz/employerJobs.ts", '  if (job.status === "closed") fail("job_closed");\n', ""),
     ("convex/authz/employerJobs.ts", '  await ctx.db.patch(jobId, { draft, dirty: job.status === "published", updatedAt });', '  await ctx.db.patch(jobId, { draft, dirty: false, updatedAt });'),
-    ("convex/authz/employerJobs.ts", "  const weights = spread ? balancedWeights(", "  const weights = false ? balancedWeights("),
+    ("convex/authz/employerJobs.ts", 'rebalance === "spread" ? balancedWeights(kinds)', 'false ? balancedWeights(kinds)'),
+    ("convex/authz/employerJobs.ts", 'rebalance === "scale" ? scaleWeights(', 'false ? scaleWeights('),
     ("convex/authz/employerJobs.ts", '  if (job.status === "closed" || (updating && !job.dirty)) fail("invalid_transition");', '  if (job.status === "closed") fail("invalid_transition");'),
     ("convex/authz/employerJobs.ts", '  if (job.status === "closed" || (updating && !job.dirty)) fail("invalid_transition");', '  if (updating && !job.dirty) fail("invalid_transition");'),
     ("convex/authz/employerJobs.ts", '  if (publishProblems(job.draft).length > 0) fail("job_not_ready");\n', ""),
@@ -1431,8 +1439,16 @@ MC = [
     ("convex/authz/employerJobs.ts", '  for (const grant of grantPage) await ctx.db.patch(grant._id, { status: "revoked" });\n', ""),
     ("convex/authz/employerJobs.ts", '  for (const share of sharePage) await ctx.db.patch(share._id, { status: "ended" });\n', ""),
     ("convex/authz/employerJobs.ts", '.take(CLOSE_PAGE + 1)).filter((g) => g.createdAt <= closedAt);', ".take(CLOSE_PAGE + 1));"),
-    ("convex/authz/employerJobs.ts", "  if (page.more) await ctx.scheduler.runAfter(0, internal.authz.employerJobs.endJobAccess, { jobId, closedAt: now });", "  if (false) await ctx.scheduler.runAfter(0, internal.authz.employerJobs.endJobAccess, { jobId, closedAt: now });"),
-    ("convex/authz/employerJobs.ts", "    if (page.more) await ctx.scheduler.runAfter(0, internal.authz.employerJobs.endJobAccess, { jobId, closedAt });", "    if (false) await ctx.scheduler.runAfter(0, internal.authz.employerJobs.endJobAccess, { jobId, closedAt });"),
+    ("convex/authz/employerJobs.ts", "  if (page.more) await ctx.scheduler.runAfter(0, internal.authz.employerJobs.endJobAccess, { jobId, closedAt: now,", "  if (false) await ctx.scheduler.runAfter(0, internal.authz.employerJobs.endJobAccess, { jobId, closedAt: now,"),
+    ("convex/authz/employerJobs.ts", "    if (page.more) {\n      await ctx.scheduler.runAfter(", "    if (false) {\n      await ctx.scheduler.runAfter("),
+    ("convex/authz/employerJobs.ts", "steps: steps + 1 };", "steps };"),
+    # J2 review: reopen waits for the close to finish; the first edit after a publish is audited; bounded list; samples
+    ("convex/authz/employerJobs.ts", '  if (grant || share) fail("close_in_progress");', '  if (grant) fail("close_in_progress");'),
+    ("convex/authz/employerJobs.ts", '  if (grant || share) fail("close_in_progress");', '  if (share) fail("close_in_progress");'),
+    ("convex/authz/employerJobs.ts", "  if (firstEdit) await appendAudit(", '  if (job.status === "published") await appendAudit('),
+    ("convex/authz/employerJobs.ts", "value >= MIN_SAMPLES_RANGE[0] && value <= MIN_SAMPLES_RANGE[1];", "value >= MIN_SAMPLES_RANGE[0];"),
+    ("convex/authz/employerJobs.ts", '.order("desc").take(MAX_JOBS_LISTED + 1);', '.order("desc").collect();'),
+    ("convex/authz/employerJobs.ts", '.withIndex("by_company_updated", (q) => q.eq("companyId", companyId)).order("desc")', '.withIndex("by_company_updated", (q) => q.eq("companyId", companyId)).order("asc")'),
     ("convex/authz/employerJobs.ts", '  if (job.status !== "closed") fail("invalid_transition");\n', ""),
     ("convex/authz/employerJobs.ts", '  const draft = await authorize(ctx, { op: "employer.jobs", companyId: membership.companyId, access: "draft" });\n  if (!draft.allowed) return { state: "member", role: membership.role };', '  const draft = await authorize(ctx, { op: "employer.jobs", companyId: membership.companyId, access: "draft" });\n  if (!draft.allowed) return { state: "forbidden" };'),
     ("convex/authz/employer.ts", "  const job = jobId ? await ctx.db.get(jobId) : null;\n  if (!jobId || !job) throw new ConvexError(FORBIDDEN);\n  return { jobId, capability: await requireCompanyJobs(ctx, job.companyId, access) };", "  const job = jobId ? await ctx.db.get(jobId) : null;\n  if (!jobId || !job) throw new ConvexError(FORBIDDEN);\n  return { jobId, capability: await requireCompanyJobs(ctx, job.companyId, \"draft\" as A) };"),

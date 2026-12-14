@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CLOSE_REASON_COPY, STATUS_BADGE, jobErrorMessage, jobLead, plural, publishStatus, weightLine } from './job-copy';
+import { CLOSE_REASON_COPY, STATUS_BADGE, countLabel, jobErrorMessage, jobLead, plural, publishStatus, weightLine } from './job-copy';
 
 describe('job copy', () => {
   it('labels each status as the prototype', () => {
@@ -36,5 +36,11 @@ describe('job copy', () => {
     expect(Object.keys(CLOSE_REASON_COPY)).toEqual(['filled', 'other']);
     expect(plural(1, 'reveal')).toBe('1 reveal');
     expect(plural(2, 'reveal')).toBe('2 reveals');
+    expect(countLabel(3, false)).toBe('3');
+    expect(countLabel(99, true)).toBe('99+');
+  });
+
+  it('explains a reopen refused while the close is still ending access', () => {
+    expect(jobErrorMessage({ data: 'close_in_progress' })).toBe('This job is still closing: earlier reveals and shares are being ended. Try again in a minute.');
   });
 });

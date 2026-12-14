@@ -34,6 +34,9 @@ export const CLOSE_REASON_COPY: Record<'filled' | 'other', readonly [string, str
 
 export const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
+/** A capped count from the server: "99+" when there are more. */
+export const countLabel = (n: number, more: boolean) => `${n}${more ? '+' : ''}`;
+
 export const dateOf = (at: number) => new Date(at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
 
 /** "Total 95% · must be 100% within each range" (prototype weight status). */
@@ -64,6 +67,7 @@ const MESSAGES: Record<string, string> = {
   justification_not_quoted: 'A justification must quote the job description word for word.',
   job_not_ready: 'Resolve the required items before publishing.',
   job_closed: 'This job is closed. Reopen it as a draft to edit it.',
+  close_in_progress: 'This job is still closing: earlier reveals and shares are being ended. Try again in a minute.',
   invalid_transition: 'That isn’t possible for this job right now. Refresh the page.',
   forbidden: 'You can’t do that for this job.',
 };

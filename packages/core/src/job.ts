@@ -5,7 +5,7 @@ import { sha256Hex } from "./sha256";
 
 /**
  * J2: jobs, requirements, the clarity check and weights (spec 6, 6a, 7.2; prototype jobs.js, requirements.js and the
- * job editor in app.js). Pure rules only: the server (convex/authz/jobs.ts) checks every draft and publish with these,
+ * job editor in app.js). Pure rules only: the server (convex/authz/employerJobs.ts) checks every draft and publish with these,
  * and the page shows the same findings. Job text is untrusted input: nothing here interprets it beyond plain matching.
  */
 
@@ -153,10 +153,19 @@ export interface PersonHit {
   category: PersonCategory;
 }
 
+/**
+ * Text as the rules read it: what a person sees (NFKC, so fullwidth letters become plain ones; invisible characters such
+ * as zero-width spaces and soft hyphens removed). Any value is coerced to a string first, so no caller can skip this.
+ * Known limit: lookalike letters from other scripts (a Cyrillic "у" for "y") and spaced-out letters ("y o u n g") are not
+ * caught; people still review what is published.
+ */
+const ruleText = (text: unknown): string => visibleText(String(text ?? ""));
+
 /** The first rule that matches, with the matched word, or null. */
 export function personWording(text: string): PersonHit | null {
+  const visible = ruleText(text);
   for (const [re, what, category] of PERSON_RULES) {
-    const m = text.match(re);
+    const m = visible.match(re);
     if (m) return { word: m[0], what, category };
   }
   return null;
@@ -164,9 +173,10 @@ export function personWording(text: string): PersonHit | null {
 
 /** Every rule that matches, in rule order, one hit per rule. */
 function personHits(text: string): PersonHit[] {
+  const visible = ruleText(text);
   const hits: PersonHit[] = [];
   for (const [re, what, category] of PERSON_RULES) {
-    const m = text.match(re);
+    const m = visible.match(re);
     if (m) hits.push({ word: m[0], what, category });
   }
   return hits;
@@ -317,6 +327,45 @@ export function balancedWeights(kinds: readonly RequirementKind[]): number[] {
   return kinds.map((k) => (k === "own" ? each : base + (extra-- > 0 ? 1 : 0)));
 }
 
+/**
+ * "Scale to fit" (J2 review): the one-click fix for emphasis out of range. Keeps the recruiter's emphasis as close as
+ * the bounds allow (core `normalizeWeights`: scaled to 100%, then the nearest weights within each requirement's range
+ * and the 30% own total), in whole percents. Own and core requirements are rounded as two groups (largest remainder),
+ * so rounding can't push the own total over 30%. Falls back to `balancedWeights` when there is nothing to scale (all
+ * zero, not numbers, or the wrong count).
+ */
+export function scaleWeights(kinds: readonly RequirementKind[], weights: readonly number[]): number[] {
+  const even = balancedWeights(kinds);
+  if (weights.length !== kinds.length || weights.some((w) => typeof w !== "number" || !Number.isFinite(w) || w < 0)) return even;
+  const ownIds = kinds.flatMap((k, i) => (k === "own" ? [`custom_${i}`] : []));
+  const ids: string[] = [];
+  let own = 0;
+  let core = 0;
+  const proposed: Record<string, number> = Object.create(null);
+  kinds.forEach((k, i) => {
+    const id = k === "own" ? ownIds[own++]! : CORE_DIMENSION_IDS[core++]!;
+    ids.push(id);
+    proposed[id] = weights[i]!;
+  });
+  const norm = normalizeWeights(proposed, ownIds.map((id) => ({ id })));
+  if (!norm.ok) return even;
+  const exact = ids.map((id) => norm.weights[id]! * 100);
+  const out = new Array<number>(kinds.length).fill(0);
+  const roundGroup = (idx: number[], target: number) => {
+    const floors = idx.map((i) => Math.floor(exact[i]! + 1e-9));
+    let left = target - floors.reduce((a, b) => a + b, 0);
+    const order = [...idx.keys()].sort((a, b) => (exact[idx[b]!]! - floors[b]!) - (exact[idx[a]!]! - floors[a]!) || a - b);
+    idx.forEach((i, k) => (out[i] = floors[k]!));
+    for (const k of order) if (left-- > 0) out[idx[k]!]! += 1;
+  };
+  const ownIdx = kinds.flatMap((k, i) => (k === "own" ? [i] : []));
+  const coreIdx = kinds.flatMap((k, i) => (k === "core" ? [i] : []));
+  const ownTarget = Math.round(ownIdx.reduce((a, i) => a + exact[i]!, 0));
+  roundGroup(ownIdx, ownTarget);
+  roundGroup(coreIdx, 100 - ownTarget);
+  return weightsProblem(kinds, out) === null ? out : even;
+}
+
 // ---------- clarity check ----------
 
 export interface Finding {
@@ -331,22 +380,33 @@ export interface Finding {
 }
 
 const PROTOTYPE_AGE = /\b(young and energetic|digital native|young)\b/i;
+/** "age" or "aged" on its own names the trait (as an equal-opportunity statement does) without preferring an age. */
+const BARE_AGE = /^(?:ages?|aged)$/i;
+
+/** Every age word in the text, as the rules read it. */
+function ageWords(text: string): string[] {
+  const rule = PERSON_RULES.find(([, , category]) => category === "age")![0];
+  return [...ruleText(text).matchAll(new RegExp(rule.source, "gi"))].map((m) => m[0]);
+}
 const HYPE = /\b(rockstar|ninja|guru)\b/i;
-const PAY_IN_TEXT = /\$[\d,]+\s*(?:to|–|- )\s*\$[\d,]+/;
 const PROOF = /\b(video|repo|walkthrough|write-up|portfolio)\b/i;
 const PROOF_TEXT = "Show us a video, repo or write-up of AI used in real support work.";
 
 /**
  * The description's findings. Age and appearance wording in the title or description is a must-fix; other wording
- * about the person (fit, personality, personal characteristics) is a suggestion, because an equal-opportunity
- * statement names protected traits without preferring one (owner decision 2026-12-14). A pay range is required in
- * every location (owner decision 2026-12-14), as are 40 words.
+ * about the person (fit, personality, personal characteristics), and "age" or "aged" on its own, is a suggestion,
+ * because an equal-opportunity statement names protected traits without preferring one (owner decision 2026-12-14;
+ * review of J2). A pay range is required in every location (owner decision 2026-12-14), as are 40 words. The range is
+ * the structured minimum and maximum candidates are shown: a range written only in the description doesn't count
+ * ("$0 to $0" would), unlike the prototype.
  */
 function descriptionFindings(c: JobContent): Finding[] {
   const rows: Finding[] = [];
   const text = `${c.title}\n${c.description}`;
   for (const hit of personHits(text)) {
-    if (hit.category === "age") {
+    if (hit.category === "age" && ageWords(text).every((w) => BARE_AGE.test(w))) {
+      rows.push({ id: "person-age", required: false, title: "Describe the work, not the person", text: `“${hit.word}” is about age, not the work. If it isn’t part of an equal-opportunity statement, say what the work should show instead.` });
+    } else if (hit.category === "age") {
       const proto = c.description.match(PROTOTYPE_AGE);
       rows.push({ id: "age", required: true, title: "Describe the work, not the person", text: "Replace age-related wording with the skills the role needs.", ...(proto ? { from: proto[0], to: "collaborative" } : {}) });
     } else if (hit.category === "appearance") {
@@ -357,8 +417,7 @@ function descriptionFindings(c: JobContent): Finding[] {
   }
   const hype = c.description.match(HYPE);
   if (hype) rows.push({ id: "hype", required: false, title: "Make the role concrete", text: "A clear role description is more useful than a label.", from: hype[0], to: "skilled" });
-  const fieldRange = c.payMin !== null && c.payMax !== null && c.payMin > 0 && c.payMax >= c.payMin;
-  const hasPayRange = PAY_IN_TEXT.test(c.description) || fieldRange;
+  const hasPayRange = c.payMin !== null && c.payMax !== null && c.payMin > 0 && c.payMax >= c.payMin;
   const partialPay = (c.payMin !== null || c.payMax !== null) && !hasPayRange;
   if (partialPay) rows.push({ id: "pay-range", required: true, title: "Check the pay range", text: "Enter both a minimum and maximum, with the maximum at least as high as the minimum." });
   else if (!hasPayRange) rows.push({ id: "pay", required: true, title: "Add a concrete pay range", text: "Give candidates a real compensation range. Placeholder amounts do not count." });

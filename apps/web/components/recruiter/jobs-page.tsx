@@ -5,7 +5,7 @@ import type { FunctionReturnType } from 'convex/server';
 import { useRouter } from 'next/navigation';
 import { useState, type FormEvent } from 'react';
 import { api } from '../../../../convex/_generated/api';
-import { CLOSE_REASON_COPY, STATUS_BADGE, dateOf, jobErrorMessage, plural, type JobStatus } from '../../lib/recruiter/job-copy';
+import { CLOSE_REASON_COPY, STATUS_BADGE, countLabel, dateOf, jobErrorMessage, plural, type JobStatus } from '../../lib/recruiter/job-copy';
 import { Dialog, RecruiterFrame } from './frame';
 
 type Home = FunctionReturnType<typeof api.employer.jobs.home>;
@@ -37,9 +37,10 @@ export function JobsPage() {
       {home.jobs.length === 0 && <div className="rc-empty"><strong>No jobs yet.</strong><span>Create a job to write its brief and choose its requirements.</span></div>}
       {home.jobs.map((job) => <JobRowView key={job.id} job={job} onClose={() => setClosing(job)} />)}
     </div>
+    {home.jobsMore && <p className="rc-fine">Showing your {home.jobs.length} most recently updated jobs.</p>}
     <p className="rc-fine">Closing a job hides its candidates and ends every reveal made for it. Decisions you recorded stay in your audit log.</p>
     {creating && <NewJobDialog companyId={home.companyId} onClose={() => setCreating(false)} />}
-    {closing && <CloseJobDialog jobId={closing.id} title={closing.title} reveals={closing.reveals} onClose={() => setClosing(null)} />}
+    {closing && <CloseJobDialog jobId={closing.id} title={closing.title} reveals={closing.reveals} revealsMore={closing.revealsMore} onClose={() => setClosing(null)} />}
   </RecruiterFrame>;
 }
 
@@ -50,7 +51,7 @@ function JobRowView({ job, onClose }: { job: JobRow; onClose: () => void }) {
   const when = job.status === 'closed' && job.closedAt !== null ? `Closed ${dateOf(job.closedAt)}` : `Updated ${dateOf(job.updatedAt)}`;
   return <article className={`rc-job-row${job.status === 'closed' ? ' is-closed' : ''}`}>
     <div className="rc-job-main"><h3>{job.title}</h3><p className="rc-job-meta">{job.place} · {when}</p></div>
-    <div className="rc-job-stats"><span><b>{job.reveals}</b> revealed</span></div>
+    <div className="rc-job-stats"><span><b>{countLabel(job.reveals, job.revealsMore)}</b> revealed</span></div>
     <StatusBadge status={job.status} dirty={job.dirty} />
     <div className="rc-row rc-job-actions">
       {job.status === 'closed' && <><a className="rc-btn small" href={href}>View</a><button type="button" className="rc-btn small" onClick={() => { setError(''); reopen({ jobId: job.id }).catch((e) => setError(jobErrorMessage(e))); }}>Reopen</button></>}
@@ -116,7 +117,7 @@ function RoleFields({ options, prefix }: { options: FormOptions | undefined; pre
 }
 
 /** Close (prototype close-job-confirm): what closing does, and why, with no reason pre-chosen. */
-export function CloseJobDialog({ jobId, title, reveals, onClose }: { jobId: string; title: string; reveals: number; onClose: () => void }) {
+export function CloseJobDialog({ jobId, title, reveals, revealsMore, onClose }: { jobId: string; title: string; reveals: number; revealsMore: boolean; onClose: () => void }) {
   const close = useMutation(api.employer.jobs.close);
   const [reason, setReason] = useState<'filled' | 'other' | ''>('');
   const [error, setError] = useState('');
@@ -130,7 +131,7 @@ export function CloseJobDialog({ jobId, title, reveals, onClose }: { jobId: stri
     <p>Closing is how you finish hiring for a role.</p>
     <ul className="rc-ticks">
       <li><span aria-hidden="true">✓</span>Candidates are no longer shown for this job.</li>
-      <li><span aria-hidden="true">✓</span>{reveals ? `${plural(reveals, 'reveal')} end, and ${reveals === 1 ? 'that person is' : 'those people are'} told your access ended.` : 'No one has been revealed, so there is nothing to end.'}</li>
+      <li><span aria-hidden="true">✓</span>{reveals ? `${revealsMore ? `${countLabel(reveals, true)} reveals` : plural(reveals, 'reveal')} end, and ${reveals === 1 && !revealsMore ? 'that person is' : 'those people are'} told your access ended.` : 'No one has been revealed, so there is nothing to end.'}</li>
       <li><span aria-hidden="true">✓</span>Decisions you recorded stay in your audit log.</li>
       <li><span aria-hidden="true">✓</span>You can reopen it as a draft, but earlier reveals don’t come back.</li>
     </ul>

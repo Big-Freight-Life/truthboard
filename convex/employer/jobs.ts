@@ -41,10 +41,10 @@ export const create = mutation({
 });
 
 export const save = mutation({
-  args: { jobId: v.string(), content, spread: v.optional(v.boolean()) },
-  handler: async (ctx, { jobId: raw, content: input, spread }) => {
+  args: { jobId: v.string(), content, rebalance: v.optional(v.union(v.literal("spread"), v.literal("scale"))) },
+  handler: async (ctx, { jobId: raw, content: input, rebalance }) => {
     const { jobId, capability } = await requireJob(ctx, raw, "draft");
-    return saveJobDraft(ctx, capability, jobId, input, spread ?? false);
+    return saveJobDraft(ctx, capability, jobId, input, rebalance ?? null);
   },
 });
 

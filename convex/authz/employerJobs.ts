@@ -1,6 +1,7 @@
 import {
   CORE_REQUIREMENTS,
   DEFAULT_MIN_SAMPLES,
+  MIN_SAMPLES_RANGE,
   balancedWeights,
   checkJobContent,
   jobFindings,
@@ -9,6 +10,7 @@ import {
   personWording,
   publishProblems,
   ratingsOnByDefault,
+  scaleWeights,
   suggestRequirements,
   weightsProblem,
   type CloseReason,
@@ -20,7 +22,7 @@ import { ConvexError, v } from "convex/values";
 import { internal } from "../_generated/api";
 import type { Doc, Id } from "../_generated/dataModel";
 import { internalMutation, type MutationCtx, type QueryCtx } from "../_generated/server";
-import type { Capability, JobDraftCapability, JobPublishCapability } from "./contract";
+import { FORBIDDEN, type Capability, type JobDraftCapability, type JobPublishCapability } from "./contract";
 import { requireActor, requireCapability } from "./guards";
 import { authorize } from "./index";
 import { appendAudit } from "./logs";
@@ -39,6 +41,15 @@ type Jobs = Capability<"employer.jobs">;
 /** Grants and shares ended in one transaction when a job closes; the rest end in scheduled steps. */
 export const CLOSE_PAGE = 100;
 
+/** The Jobs list shows at most this many jobs, the most recently updated first (`jobsMore` says when there are more). */
+export const MAX_JOBS_LISTED = 200;
+
+/** Active reveals are counted up to this many; beyond it the page shows "99+" (`revealsMore`). */
+export const REVEAL_COUNT_CAP = 99;
+
+/** How the server rebalances emphasis on a save: "Spread evenly", or "Scale to fit" (keeps the proportions in range). */
+export type Rebalance = "spread" | "scale";
+
 const fail = (code: string): never => {
   throw new ConvexError(code);
 };
@@ -56,7 +67,7 @@ function publishCapability(capability: Jobs) {
 /** The job, only if it belongs to the capability's company; anything else is refused like a missing job. */
 async function ownJob(ctx: QueryCtx, companyId: Id<"companies">, jobId: Id<"jobs">): Promise<Doc<"jobs">> {
   const job = await ctx.db.get(jobId);
-  if (!job || job.companyId !== companyId) return fail("forbidden");
+  if (!job || job.companyId !== companyId) return fail(FORBIDDEN);
   return job!;
 }
 
@@ -77,6 +88,11 @@ export function starterDraft(title: string, minSamples = DEFAULT_MIN_SAMPLES): J
     title, description: "", location: "TX", city: "", employmentType: "Full-time", workMode: "Hybrid", payMin: null, payMax: null, payPeriod: "year", openings: 1, minSamples,
     requirements: CORE_REQUIREMENTS.map((c, i) => ({ kind: "core" as const, key: c.key, weight: balancedWeights(["core", "core", "core", "core"])[i]! })),
   });
+}
+
+/** A company's stored default for samples needed counts only if it is in range (1 to 4); otherwise the default applies. */
+function validMinSamples(value: number | undefined): value is number {
+  return value !== undefined && Number.isInteger(value) && value >= MIN_SAMPLES_RANGE[0] && value <= MIN_SAMPLES_RANGE[1];
 }
 
 export interface NewJobInput {
@@ -100,12 +116,15 @@ export interface NewJobInput {
  */
 export async function createJob(ctx: MutationCtx, capability: JobDraftCapability, input: NewJobInput): Promise<{ jobId: Id<"jobs"> }> {
   const { actorId, companyId } = draftCapability(capability);
+  // TODO(RL1): wire the RL1 rate limiter here once its callers land (one bucket per user and per company).
+  // TODO(J2 follow-up): cap the number of jobs a company can hold (drafts and open jobs) once the limit is decided; until
+  // then the Jobs list reads at most MAX_JOBS_LISTED of them.
   const settings = await ctx.db.query("companySettings").withIndex("by_company", (q) => q.eq("companyId", companyId)).first();
   const kinds = CORE_REQUIREMENTS.map(() => "core" as const);
   const weights = balancedWeights(kinds);
   const draft = checked({
     ...input,
-    minSamples: settings?.defaultMinSamples ?? DEFAULT_MIN_SAMPLES,
+    minSamples: validMinSamples(settings?.defaultMinSamples) ? settings!.defaultMinSamples! : DEFAULT_MIN_SAMPLES,
     requirements: CORE_REQUIREMENTS.map((c, i) => ({ kind: "core" as const, key: c.key, weight: weights[i]! })),
   });
   const now = Date.now();
@@ -116,17 +135,24 @@ export async function createJob(ctx: MutationCtx, capability: JobDraftCapability
 
 /**
  * Saves the editor's draft. A published job's edits stay in the draft (`dirty`) until Update job; review and every
- * candidate view keep reading the published version. A closed job can't be edited until it is reopened.
+ * candidate view keep reading the published version. A closed job can't be edited until it is reopened. The first
+ * edit after a publish is audited (later saves before the update are not: nothing reaches a candidate until then).
  */
-export async function saveJobDraft(ctx: MutationCtx, capability: JobDraftCapability, jobId: Id<"jobs">, input: JobContentInput, spread = false): Promise<{ updatedAt: number }> {
-  const { companyId } = draftCapability(capability);
+export async function saveJobDraft(
+  ctx: MutationCtx, capability: JobDraftCapability, jobId: Id<"jobs">, input: JobContentInput, rebalance: Rebalance | null = null,
+): Promise<{ updatedAt: number }> {
+  const { actorId, companyId } = draftCapability(capability);
   const job = await ownJob(ctx, companyId, jobId);
   if (job.status === "closed") fail("job_closed");
-  // "Spread evenly", and adding or removing a requirement (prototype changeReqs): the server spreads 100% again.
-  const weights = spread ? balancedWeights(input.requirements.map((r) => r.kind)) : null;
+  // "Spread evenly" (and adding or removing a requirement, prototype changeReqs) or "Scale to fit": the server sets
+  // the emphasis, so it is always within range.
+  const kinds = input.requirements.map((r) => r.kind);
+  const weights = rebalance === "spread" ? balancedWeights(kinds) : rebalance === "scale" ? scaleWeights(kinds, input.requirements.map((r) => r.weight)) : null;
   const draft = checked(weights ? { ...input, requirements: input.requirements.map((r, i) => ({ ...r, weight: weights[i]! })) } : input);
   const updatedAt = Date.now();
+  const firstEdit = job.status === "published" && !job.dirty;
   await ctx.db.patch(jobId, { draft, dirty: job.status === "published", updatedAt });
+  if (firstEdit) await appendAudit(ctx, { actorId, action: "job.edit", targetKind: "job", targetId: jobId, reason: `draft after version ${job.publishedVersion}` });
   return { updatedAt };
 }
 
@@ -180,7 +206,7 @@ export async function closeJob(ctx: MutationCtx, capability: JobDraftCapability,
   const now = Date.now();
   await ctx.db.patch(jobId, { status: "closed", dirty: false, closedAt: now, closeReason: reason, updatedAt: now });
   const page = await endAccessPage(ctx, jobId, now);
-  if (page.more) await ctx.scheduler.runAfter(0, internal.authz.employerJobs.endJobAccess, { jobId, closedAt: now });
+  if (page.more) await ctx.scheduler.runAfter(0, internal.authz.employerJobs.endJobAccess, { jobId, closedAt: now, grants: page.grants, shares: page.shares, steps: 0 });
   await appendAudit(ctx, {
     actorId, action: "job.close", targetKind: "job", targetId: jobId,
     reason: `${reason}; ${plural(page.grants, "reveal")} and ${plural(page.shares, "share")} ended${page.more ? ", more in steps" : ""}`,
@@ -188,45 +214,69 @@ export async function closeJob(ctx: MutationCtx, capability: JobDraftCapability,
 }
 
 /**
- * Internal: the next page of a close. It runs to the end even if the job was reopened meanwhile, because every reveal
- * and share made up to the close ends with it ("earlier reveals don't come back"); rows made after the close are never
- * touched, so a reopened job's new reveals are safe.
+ * Internal: the next page of a close, with the running counts. Reopen is refused until every reveal and share made up
+ * to the close has ended, so the chain always runs to the end; rows made after the close are never touched. The last
+ * step audits the totals.
  */
 export const endJobAccess = internalMutation({
-  args: { jobId: v.id("jobs"), closedAt: v.number() },
-  handler: async (ctx, { jobId, closedAt }) => {
+  args: { jobId: v.id("jobs"), closedAt: v.number(), grants: v.number(), shares: v.number(), steps: v.number() },
+  handler: async (ctx, { jobId, closedAt, grants, shares, steps }) => {
     const page = await endAccessPage(ctx, jobId, closedAt);
-    if (page.more) await ctx.scheduler.runAfter(0, internal.authz.employerJobs.endJobAccess, { jobId, closedAt });
+    const totals = { grants: grants + page.grants, shares: shares + page.shares, steps: steps + 1 };
+    if (page.more) {
+      await ctx.scheduler.runAfter(0, internal.authz.employerJobs.endJobAccess, { jobId, closedAt, ...totals });
+      return;
+    }
+    await appendAudit(ctx, {
+      actorId: "system", action: "job.close.finished", targetKind: "job", targetId: jobId,
+      reason: `${plural(totals.grants, "reveal")} and ${plural(totals.shares, "share")} ended in all, ${plural(totals.steps, "scheduled step")}`,
+    });
   },
 });
 
-/** Reopen (prototype reopenCurrentJob): a closed job becomes a draft again; earlier reveals do not come back. */
+/**
+ * Reopen (prototype reopenCurrentJob): a closed job becomes a draft again; earlier reveals do not come back. Refused
+ * with `close_in_progress` while the close is still ending reveals or shares.
+ */
 export async function reopenJob(ctx: MutationCtx, capability: JobDraftCapability, jobId: Id<"jobs">): Promise<void> {
   const { actorId, companyId } = draftCapability(capability);
   const job = await ownJob(ctx, companyId, jobId);
   if (job.status !== "closed") fail("invalid_transition");
+  // A close still ending reveals and shares in scheduled steps: reopen once it has finished, so nothing made before
+  // the close can stay active on the reopened job.
+  const closedAt = job.closedAt ?? Number.MAX_SAFE_INTEGER;
+  const grant = await ctx.db.query("revealGrants").withIndex("by_job", (q) => q.eq("jobId", jobId).eq("status", "active")).filter((q) => q.lte(q.field("createdAt"), closedAt)).first();
+  const share = grant ? null : await ctx.db.query("shares").withIndex("by_job", (q) => q.eq("jobId", jobId).eq("status", "active")).filter((q) => q.lte(q.field("createdAt"), closedAt)).first();
+  if (grant || share) fail("close_in_progress");
   await ctx.db.patch(jobId, { status: "draft", dirty: false, closedAt: undefined, closeReason: undefined, updatedAt: Date.now() });
   await appendAudit(ctx, { actorId, action: "job.reopen", targetKind: "job", targetId: jobId });
 }
 
 // ---- Readers ----
 
-async function activeReveals(ctx: QueryCtx, jobId: Id<"jobs">): Promise<number> {
-  return (await ctx.db.query("revealGrants").withIndex("by_job", (q) => q.eq("jobId", jobId).eq("status", "active")).collect()).length;
+/** Active reveals for a job, counted up to REVEAL_COUNT_CAP (a bounded read, whatever the number). */
+async function activeReveals(ctx: QueryCtx, jobId: Id<"jobs">): Promise<{ reveals: number; revealsMore: boolean }> {
+  const n = (await ctx.db.query("revealGrants").withIndex("by_job", (q) => q.eq("jobId", jobId).eq("status", "active")).take(REVEAL_COUNT_CAP + 1)).length;
+  return { reveals: Math.min(n, REVEAL_COUNT_CAP), revealsMore: n > REVEAL_COUNT_CAP };
 }
+const NO_REVEALS = { reveals: 0, revealsMore: false };
 
 /** The company's jobs for the list (prototype jobsPage): metadata and reveal counts only, no candidate. */
+/**
+ * The Jobs list: at most MAX_JOBS_LISTED jobs, the most recently updated first, and whether there are more. Each row
+ * counts its active reveals up to REVEAL_COUNT_CAP, so the read stays bounded however large a company grows.
+ */
 export async function readJobs(ctx: QueryCtx, capability: JobDraftCapability) {
   const { companyId } = draftCapability(capability);
-  const jobs = await ctx.db.query("jobs").withIndex("by_company", (q) => q.eq("companyId", companyId)).collect();
+  const jobs = await ctx.db.query("jobs").withIndex("by_company_updated", (q) => q.eq("companyId", companyId)).order("desc").take(MAX_JOBS_LISTED + 1);
   const rows = [];
-  for (const job of jobs) {
+  for (const job of jobs.slice(0, MAX_JOBS_LISTED)) {
     rows.push({
       id: job._id, title: job.draft.title, status: job.status, dirty: job.dirty, location: job.draft.location, city: job.draft.city, place: jobLocationLabel(job.draft.location, job.draft.city),
-      updatedAt: job.updatedAt, closedAt: job.closedAt ?? null, reveals: job.status === "published" ? await activeReveals(ctx, job._id) : 0,
+      updatedAt: job.updatedAt, closedAt: job.closedAt ?? null, ...(job.status === "published" ? await activeReveals(ctx, job._id) : NO_REVEALS),
     });
   }
-  return rows.sort((a, b) => b.updatedAt - a.updatedAt);
+  return { jobs: rows, more: jobs.length > MAX_JOBS_LISTED };
 }
 
 /**
@@ -262,7 +312,7 @@ export async function readJob(ctx: QueryCtx, capability: JobDraftCapability, job
     closedAt: job.closedAt ?? null,
     closeReason: job.closeReason ?? null,
     updatedAt: job.updatedAt,
-    reveals: job.status === "published" ? await activeReveals(ctx, jobId) : 0,
+    ...(job.status === "published" ? await activeReveals(ctx, jobId) : NO_REVEALS),
   };
 }
 
@@ -270,7 +320,7 @@ export type JobsHome =
   | { state: "forbidden" }
   | { state: "none" }
   | { state: "member"; role: string }
-  | { state: "jobs"; companyId: Id<"companies">; canPublish: boolean; jobs: Awaited<ReturnType<typeof readJobs>> };
+  | { state: "jobs"; companyId: Id<"companies">; canPublish: boolean; jobs: Awaited<ReturnType<typeof readJobs>>["jobs"]; jobsMore: boolean };
 
 /**
  * The Jobs page: the caller's company's jobs for an Admin or Recruiter; `member` for a hiring manager (their jobs
@@ -287,5 +337,6 @@ export async function jobsHome(ctx: QueryCtx): Promise<JobsHome> {
   const draft = await authorize(ctx, { op: "employer.jobs", companyId: membership.companyId, access: "draft" });
   if (!draft.allowed) return { state: "member", role: membership.role };
   const publish = await authorize(ctx, { op: "employer.jobs", companyId: membership.companyId, access: "publish" });
-  return { state: "jobs", companyId: membership.companyId, canPublish: publish.allowed, jobs: await readJobs(ctx, draft.capability) };
+  const list = await readJobs(ctx, draft.capability);
+  return { state: "jobs", companyId: membership.companyId, canPublish: publish.allowed, jobs: list.jobs, jobsMore: list.more };
 }

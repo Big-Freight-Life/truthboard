@@ -37,6 +37,7 @@ const toContent = (f: Form) => ({
 });
 
 const SPREAD = 'Emphasis spread evenly. Adjust it if some requirements matter more.';
+const SCALED = 'Emphasis scaled to fit each range, keeping your proportions where it can.';
 const SAVE_DELAY = 600;
 
 /**
@@ -79,13 +80,13 @@ function Editor({ job, options }: { job: Job; options: FormOptions | undefined }
     setForm(next);
   }, [job.updatedAt, job.draft, synced]);
 
-  const flush = useCallback((spread = false): Promise<boolean> => {
+  const flush = useCallback((rebalance?: 'spread' | 'scale'): Promise<boolean> => {
     if (timer.current) { clearTimeout(timer.current); timer.current = null; }
     const run = chain.current.then(async () => {
       const at = edits.current;
       setSaving(true);
       try {
-        const { updatedAt } = await save({ jobId: job.id, content: toContent(formRef.current), spread });
+        const { updatedAt } = await save({ jobId: job.id, content: toContent(formRef.current), ...(rebalance ? { rebalance } : {}) });
         setError('');
         if (edits.current === at) { dirty.current = false; waitFor.current = updatedAt; setSynced((n) => n + 1); }
         return true;
@@ -100,18 +101,18 @@ function Editor({ job, options }: { job: Job; options: FormOptions | undefined }
 
   useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);
 
-  function edit(change: (f: Form) => Form, how: 'later' | 'now' | 'spread' = 'later') {
+  function edit(change: (f: Form) => Form, how: 'later' | 'now' | 'spread' | 'scale' = 'later') {
     if (closed) return;
     const next = change(formRef.current);
     formRef.current = next;
     setForm(next);
     dirty.current = true;
     edits.current += 1;
-    setNote(how === 'spread' ? SPREAD : '');
+    setNote(how === 'spread' ? SPREAD : how === 'scale' ? SCALED : '');
     if (how === 'later') {
       if (timer.current) clearTimeout(timer.current);
-      timer.current = setTimeout(() => void flush(false), SAVE_DELAY);
-    } else void flush(how === 'spread');
+      timer.current = setTimeout(() => void flush(), SAVE_DELAY);
+    } else void flush(how === 'now' ? undefined : how);
   }
   const field = <K extends keyof Form>(key: K) => (value: Form[K]) => edit((f) => ({ ...f, [key]: value }));
   const setRow = (i: number, patch: Partial<Row>) => edit((f) => ({ ...f, rows: f.rows.map((r, j) => (j === i ? { ...r, ...patch } : r)) }));
@@ -148,7 +149,7 @@ function Editor({ job, options }: { job: Job; options: FormOptions | undefined }
   }
 
   async function doPublish() {
-    if (!(await flush(false))) return;
+    if (!(await flush())) return;
     try { await publish({ jobId: job.id }); setNote(job.status === 'published' ? 'Job updated.' : 'Job published.'); } catch (cause) { setError(jobErrorMessage(cause)); }
   }
   async function doReopen() {
@@ -237,7 +238,10 @@ function Editor({ job, options }: { job: Job; options: FormOptions | undefined }
           <div className="rc-row between rc-req-foot">
             <button type="button" className="rc-btn small" disabled={closed || ownCount >= ownMax} onClick={() => addOwn()}>+ Add your own requirement</button>
             <span id="weight-status" className={weightsOk ? 'rc-fine' : 'rc-error rc-weight-bad'}>{weightLine(job.weights.total, weightsOk)}</span>
-            {!closed && <button type="button" className="rc-link" onClick={() => edit((f) => f, 'spread')}>Spread evenly</button>}
+            {!closed && <span className="rc-row">
+              {!weightsOk && <button type="button" className="rc-btn small" onClick={() => edit((f) => f, 'scale')}>Scale to fit</button>}
+              <button type="button" className="rc-link" onClick={() => edit((f) => f, 'spread')}>Spread evenly</button>
+            </span>}
           </div>
           {!closed && suggestions.length > 0 && <div className="rc-req-sugs">
             <h3>{job.suggestionsFromDescription ? 'Suggested for this role' : 'Common role requirements'}</h3>
@@ -284,6 +288,6 @@ function Editor({ job, options }: { job: Job; options: FormOptions | undefined }
         </div>
       </aside>
     </div>
-    {closing && <CloseJobDialog jobId={job.id} title={job.draft.title} reveals={job.reveals} onClose={() => setClosing(false)} />}
+    {closing && <CloseJobDialog jobId={job.id} title={job.draft.title} reveals={job.reveals} revealsMore={job.revealsMore} onClose={() => setClosing(false)} />}
   </RecruiterFrame>;
 }

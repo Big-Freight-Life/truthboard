@@ -119,14 +119,22 @@ test.describe('recruiter jobs (J2: jobs, requirements, clarity check, weights)',
     await next.getByRole('button', { name: `Dismiss ${dismissed}` }).click();
     await expect(sugs.getByText(dismissed, { exact: true })).toHaveCount(0);
 
-    // Emphasis out of its range: an error on the total line and a must-fix, then one click spreads it evenly.
+    // Emphasis out of its range: an error on the total line and a must-fix, and one click scales it to fit.
+    await expect(page.getByRole('button', { name: 'Scale to fit' })).toHaveCount(0);
     await own.getByRole('spinbutton').fill('40');
     await expect(page.locator('#weight-status')).toHaveText(/must be 100% within each range/);
     await expect(publishLine(page)).toHaveText('Adjust the requirement emphasis before publishing.');
     await expect(page.getByRole('button', { name: 'Publish job' })).toBeDisabled();
-    await page.getByRole('button', { name: 'Spread evenly' }).click();
+    await page.getByRole('button', { name: 'Scale to fit' }).click();
     await expect(page.locator('#weight-status')).toHaveText('Total 100%');
+    await expect(own.getByRole('spinbutton')).toHaveValue('20');
     await expect(publishLine(page)).toHaveText('Ready to publish.');
+    await expect(page.getByRole('button', { name: 'Scale to fit' })).toHaveCount(0);
+
+    // Spread evenly stays available as its own choice.
+    await page.getByRole('button', { name: 'Spread evenly' }).click();
+    await expect(own.getByRole('spinbutton')).toHaveValue('20');
+    await expect(page.locator('#weight-status')).toHaveText('Total 100%');
 
     // Person wording in an own requirement is flagged on the row and blocks publishing.
     await page.getByLabel('Name', { exact: true }).fill('Native English speaker');

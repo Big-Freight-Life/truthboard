@@ -8,6 +8,7 @@ import {
   PERSON_RULES,
   REQUIREMENT_LIBRARY,
   balancedWeights,
+  scaleWeights,
   checkJobContent,
   jobFindings,
   jobLocationLabel,
@@ -234,6 +235,32 @@ describe("requirement keys", () => {
   });
 });
 
+describe("scaling emphasis to fit (the one-click fix for out-of-range weights)", () => {
+  const K4 = ["core", "core", "core", "core"] as const;
+  const K6 = ["core", "core", "core", "core", "own", "own"] as const;
+  it("keeps the recruiter's proportions as far as the bounds allow, in whole percents that publish", () => {
+    // Over 100% in total: scaled down in proportion.
+    expect(scaleWeights([...K4], [30, 30, 20, 30])).toEqual([28, 27, 18, 27]);
+    // One over its range: held at the limit, the rest taken up by the others.
+    expect(scaleWeights([...K4], [60, 20, 10, 10])).toEqual([50, 24, 13, 13]);
+    expect(scaleWeights([...K4], [1, 1, 1, 1])).toEqual([25, 25, 25, 25]);
+    expect(scaleWeights([...K4], [40, 30, 20, 10])).toEqual([40, 30, 20, 10]);
+    const own = scaleWeights([...K6], [10, 10, 10, 10, 40, 40]);
+    expect(weightsProblem([...K6], own)).toBeNull();
+    expect(own.slice(4)).toEqual([15, 15]);
+    for (const w of [[0, 0, 0, 0, 100, 0], [33, 33, 33, 1, 0, 0], [7, 13, 29, 51, 3, 97], [50, 50, 50, 50, 20, 20]]) {
+      const scaled = scaleWeights([...K6], w);
+      expect(weightsProblem([...K6], scaled), w.join()).toBeNull();
+    }
+  });
+
+  it("spreads evenly when there is nothing to scale", () => {
+    expect(scaleWeights([...K4], [0, 0, 0, 0])).toEqual(balancedWeights([...K4]));
+    expect(scaleWeights([...K6], [Number.NaN, 1, 1, 1, 1, 1])).toEqual(balancedWeights([...K6]));
+    expect(scaleWeights([...K4], [25, 25, 25])).toEqual(balancedWeights([...K4]));
+  });
+});
+
 describe("person wording (shared with requests, comments and feedback)", () => {
   it("flags wording about the person, with the category, as the prototype's rules", () => {
     const flagged: [string, string][] = [
@@ -249,6 +276,17 @@ describe("person wording (shared with requests, comments and feedback)", () => {
     ];
     for (const [text, what] of flagged) expect(personWording(text)?.what, text).toBe(what);
     expect(personWording("Young and energetic")?.word).toBe("Young");
+  });
+
+  it("reads text as a person sees it, so zero-width and fullwidth characters can't hide a word", () => {
+    expect(personWording("you\u200Bng and energetic")?.what).toBe("age");
+    expect(personWording("\uFF59\uFF4F\uFF55\uFF4E\uFF47")?.what).toBe("age");
+    expect(personWording("cul\u00ADture fit")?.what).toBe("whether someone fits in");
+    expect(personWording("Nat\u2060ive English speaker")?.what).toBe("a personal characteristic");
+    expect(personWording(42 as never)).toBeNull();
+    // Known limit: lookalike letters from other scripts and spaced-out letters are not caught.
+    expect(personWording("\u0443oung")).toBeNull();
+    expect(personWording("y o u n g")).toBeNull();
   });
 
   it("does not flag work wording that only looks similar", () => {
@@ -338,6 +376,21 @@ describe("the clarity check", () => {
     expect(publishProblems(eeo)).toEqual([]);
   });
 
+  it("lets an equal-opportunity statement name age, while wording that prefers an age still blocks", () => {
+    const eeo = content({ description: `${LONG_DESC} We hire regardless of race, religion, age or disability, and people of all ages are welcome.` });
+    expect(publishProblems(eeo)).toEqual([]);
+    expect(jobFindings(eeo).find((f) => f.id === "person-age")).toMatchObject({ required: false });
+    expect(jobFindings(eeo).find((f) => f.id === "age")).toBeUndefined();
+    // A bare "age" doesn't hide a preference elsewhere in the text.
+    for (const extra of ["We want someone young.", "Recent grads preferred.", "Must be under 30 years old.", "Ideal for millennials."]) {
+      const both = content({ description: `${LONG_DESC} We hire regardless of age. ${extra}` });
+      expect(required(both), extra).toContain("age");
+      expect(jobFindings(both).find((f) => f.id === "person-age"), extra).toBeUndefined();
+    }
+    // In a requirement, any age wording is still a must-fix.
+    expect(required(withOwn([own("Age-appropriate energy", "Someone of the right age.", 10)], [25, 25, 20, 20]))).toContain("req-person-4");
+  });
+
   it("requires a full pay range in every location, Texas included", () => {
     const desc = LONG_DESC.replace(" The pay range is $90,000 to $120,000 a year.", "");
     for (const location of ["TX", "CO", "NYC"]) {
@@ -348,8 +401,11 @@ describe("the clarity check", () => {
     expect(required(content({ description: desc, payMin: 120000, payMax: 90000 }))).toContain("pay-range");
     expect(required(content({ description: desc, payMin: 0, payMax: 0 }))).toContain("pay-range");
     expect(ids(content({ description: desc, payMin: 90000, payMax: 90000 }))).not.toContain("pay");
-    // A concrete range written in the description counts, as in the prototype.
-    expect(ids(content({ payMin: null, payMax: null }))).not.toContain("pay");
+    // Unlike the prototype, a range written only in the description doesn't count: "$0 to $0" would pass. The
+    // structured minimum and maximum are what candidates are shown, so they are required.
+    expect(required(content({ payMin: null, payMax: null }))).toContain("pay");
+    expect(required(content({ description: `${desc} Pay is $0 to $0.`, payMin: null, payMax: null }))).toContain("pay");
+    expect(required(content({ payMin: 0, payMax: 50000 }))).toContain("pay-range");
   });
 
   it("requires at least 40 words, and suggests saying what evidence helps and dropping hype labels", () => {

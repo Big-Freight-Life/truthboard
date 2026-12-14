@@ -140,7 +140,10 @@ export const authzTables = {
     updatedAt: v.number(),
     closedAt: v.optional(v.number()),
     closeReason: v.optional(v.union(v.literal("filled"), v.literal("other"))),
-  }).index("by_company", ["companyId"]),
+  })
+    .index("by_company", ["companyId"])
+    // J2 review: the Jobs list reads a bounded page, most recently updated first.
+    .index("by_company_updated", ["companyId", "updatedAt"]),
 
   // J2: one row per publish or update of a job, insert-only. `findings` are the suggestion ids the recruiter left open
   // when publishing (spec 6a stores findings and resolutions with the job version; must-fix findings never publish).

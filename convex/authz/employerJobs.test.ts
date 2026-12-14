@@ -1,11 +1,11 @@
-import { CORE_REQUIREMENTS, REQUIREMENT_LIBRARY, requirementKey, type JobContentInput } from "@truthboard/core";
+import { CORE_REQUIREMENTS, DEFAULT_MIN_SAMPLES, REQUIREMENT_LIBRARY, requirementKey, type JobContentInput } from "@truthboard/core";
 import { convexTest } from "convex-test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "../_generated/api";
 import type { Id } from "../_generated/dataModel";
 import schema from "../schema";
 import { modules } from "../test.setup";
-import { CLOSE_PAGE, closeJob, createJob, publishJob, readJob, reopenJob, saveJobDraft } from "./employerJobs";
+import { CLOSE_PAGE, MAX_JOBS_LISTED, REVEAL_COUNT_CAP, closeJob, jobRowFields, starterDraft, createJob, publishJob, readJob, reopenJob, saveJobDraft } from "./employerJobs";
 import { authorize } from "./index";
 import { CONSENT_IN_FORCE, insertUser, who } from "./world.test-helper";
 
@@ -93,6 +93,14 @@ describe("creating a job", () => {
     expect((await job(w, await create(w))).draft.minSamples).toBe(3);
   });
 
+  it("falls back to the default samples when the company's stored default is out of range", async () => {
+    for (const stored of [0, 5, 2.5, -1]) {
+      const w = await buildJobsWorld();
+      await w.t.run((ctx) => ctx.db.insert("companySettings", { companyId: w.ids.company, defaultMinSamples: stored }));
+      expect((await job(w, await create(w))).draft.minSamples, String(stored)).toBe(DEFAULT_MIN_SAMPLES);
+    }
+  });
+
   it("lets a company that isn't approved yet prepare drafts, as spec 6 step 2", async () => {
     const w = await buildJobsWorld("unreviewed");
     expect(await outcome(create(w, "admin"))).toBe("ok");
@@ -134,8 +142,19 @@ describe("editing a draft", () => {
     const id = await create(w);
     const draft = await draftOf(w, id);
     const more = { ...draft, requirements: [...draft.requirements.map((r) => ({ ...r, weight: 1 })), { kind: "own" as const, name: "Queue tooling", evidence: "Internal tools that cut repeat queue work.", weight: 99 }] };
-    await ok(as(w, "recruiter").mutation(api.employer.jobs.save, { jobId: id, content: more, spread: true }));
+    await ok(as(w, "recruiter").mutation(api.employer.jobs.save, { jobId: id, content: more, rebalance: "spread" }));
     expect((await job(w, id)).draft.requirements.map((r) => r.weight)).toEqual([20, 20, 20, 20, 20]);
+  });
+
+  it("scales out-of-range emphasis to fit on the server when asked, keeping its proportions (Scale to fit)", async () => {
+    const w = await buildJobsWorld();
+    const id = await create(w);
+    const draft = await draftOf(w, id);
+    const over = { ...draft, requirements: draft.requirements.map((r, i) => ({ ...r, weight: [30, 30, 20, 30][i]! })) };
+    await ok(as(w, "recruiter").mutation(api.employer.jobs.save, { jobId: id, content: over, rebalance: "scale" }));
+    expect((await job(w, id)).draft.requirements.map((r) => r.weight)).toEqual([28, 27, 18, 27]);
+    const page = await as(w, "recruiter").query(api.employer.jobs.get, { jobId: id });
+    expect(page.weights).toEqual({ total: 100, problem: null });
   });
 
   it("refuses a draft that removes, reorders or duplicates a core requirement", async () => {
@@ -228,7 +247,24 @@ describe("publishing", () => {
     expect(all.map((v) => v.version)).toEqual([1, 2]);
     expect(all[0]!.content.title).toBe(NEW_JOB.title);
     expect(all[1]!.content.requirements.map((r) => r.key)).toEqual([...CORE_REQUIREMENTS.map((c) => c.key), requirementKey(lib.name, lib.evidence)]);
-    expect((await audit(w)).map((a) => a.action)).toEqual(["job.create", "job.publish", "job.update"]);
+    expect((await audit(w)).map((a) => a.action)).toEqual(["job.create", "job.publish", "job.edit", "job.update"]);
+  });
+
+  it("audits the first edit after each publish, once, but not the saves of a draft that was never published", async () => {
+    const w = await buildJobsWorld();
+    const id = await create(w);
+    const draft = await draftOf(w, id);
+    await ok(save(w, id, { ...draft, title: "Draft one" }));
+    await ok(publish(w, id));
+    await ok(save(w, id, { ...draft, title: "Edit one" }));
+    await ok(save(w, id, { ...draft, title: "Edit two" }));
+    await ok(publish(w, id));
+    await ok(save(w, id, { ...draft, title: "Edit three" }));
+    const edits = (await audit(w)).filter((a) => a.action === "job.edit");
+    expect(edits).toEqual([
+      { action: "job.edit", targetId: id, reason: "draft after version 1" },
+      { action: "job.edit", targetId: id, reason: "draft after version 2" },
+    ]);
   });
 
   it("refuses to publish a job with nothing new or a closed job", async () => {
@@ -296,9 +332,14 @@ describe("closing and reopening", () => {
       expect(await active()).toBe(CLOSE_PAGE + 5);
       await w.t.finishAllScheduledFunctions(vi.runAllTimers);
       expect(await active()).toBe(0);
+      const done = (await audit(w)).filter((a) => a.action.startsWith("job.close"));
+      expect(done).toEqual([
+        { action: "job.close", targetId: id, reason: "filled; 100 reveals and 0 shares ended, more in steps" },
+        { action: "job.close.finished", targetId: id, reason: "205 reveals and 0 shares ended in all, 2 scheduled steps" },
+      ]);
     });
 
-    it("still ends the earlier reveals if the job is reopened before the steps run, and never a reveal made after the close", async () => {
+    it("refuses to reopen while the close is still ending reveals or shares, then reopens once it has finished", async () => {
       const w = await buildJobsWorld();
       const id = await create(w);
       await ok(publish(w, id));
@@ -309,14 +350,23 @@ describe("closing and reopening", () => {
         }
       });
       await ok(close(w, id));
-      await ok(reopen(w, id));
-      const later = await w.t.run(async (ctx) => {
-        const c = await insertUser(ctx, "after", "candidate");
-        return ctx.db.insert("revealGrants", { recruiterId: w.ids.recruiter, companyId: w.ids.company, jobId: id, candidateId: c, status: "active", createdAt: Date.now() + 60_000 });
-      });
+      expect(await outcome(reopen(w, id))).toBe("close_in_progress");
+      expect((await job(w, id)).status).toBe("closed");
       await w.t.finishAllScheduledFunctions(vi.runAllTimers);
-      const left = await w.t.run(async (ctx) => (await ctx.db.query("revealGrants").withIndex("by_job", (q) => q.eq("jobId", id).eq("status", "active")).collect()).map((g) => g._id));
-      expect(left).toEqual([later]);
+      await ok(reopen(w, id));
+      expect((await job(w, id)).status).toBe("draft");
+    });
+
+    it("refuses to reopen while a share made before the close is still active", async () => {
+      const w = await buildJobsWorld();
+      const id = await create(w);
+      await ok(publish(w, id));
+      await ok(close(w, id));
+      const closedAt = (await job(w, id)).closedAt!;
+      const share = await w.t.run((ctx) => ctx.db.insert("shares", { candidateId: w.ids.candidate, companyId: w.ids.company, jobId: id, hiringManagerId: w.ids.manager, sharedById: w.ids.recruiter, status: "active", createdAt: closedAt }));
+      expect(await outcome(reopen(w, id))).toBe("close_in_progress");
+      await w.t.run((ctx) => ctx.db.patch(share, { status: "ended" }));
+      await ok(reopen(w, id));
     });
   });
 
@@ -424,10 +474,42 @@ describe("reading jobs", () => {
     if (home.state !== "jobs") throw new Error(home.state);
     expect(home.jobs.map((j) => j.title).sort()).toEqual(["Second role", "Support Automation Engineer"]);
     const row = home.jobs.find((j) => j.id === id)!;
-    expect(row).toMatchObject({ status: "published", reveals: 1, location: "TX", city: "Austin", place: "Austin, Texas" });
-    expect(Object.keys(row).sort()).toEqual(["city", "closedAt", "dirty", "id", "location", "place", "reveals", "status", "title", "updatedAt"]);
+    expect(row).toMatchObject({ status: "published", reveals: 1, revealsMore: false, location: "TX", city: "Austin", place: "Austin, Texas" });
+    expect(Object.keys(row).sort()).toEqual(["city", "closedAt", "dirty", "id", "location", "place", "reveals", "revealsMore", "status", "title", "updatedAt"]);
     expect(JSON.stringify(home)).not.toContain(w.ids.candidate);
     expect(home.canPublish).toBe(true);
+    expect(home.jobsMore).toBe(false);
+  });
+
+  it("lists at most MAX_JOBS_LISTED jobs, the most recently updated first, and says when there are more", async () => {
+    const w = await buildJobsWorld();
+    await w.t.run(async (ctx) => {
+      for (let i = 0; i < MAX_JOBS_LISTED + 2; i++) {
+        await ctx.db.insert("jobs", { companyId: w.ids.company, status: "draft", ...jobRowFields(starterDraft(`Role ${i}`), 1_000 + i) });
+      }
+    });
+    const home = await as(w, "recruiter").query(api.employer.jobs.home, {});
+    if (home.state !== "jobs") throw new Error(home.state);
+    expect(home.jobs).toHaveLength(MAX_JOBS_LISTED);
+    expect(home.jobsMore).toBe(true);
+    expect(home.jobs[0]!.title).toBe(`Role ${MAX_JOBS_LISTED + 1}`);
+    expect(home.jobs.at(-1)!.title).toBe("Role 2");
+  });
+
+  it("counts active reveals only up to a cap, so the read stays bounded", async () => {
+    const w = await buildJobsWorld();
+    const id = await create(w);
+    await ok(publish(w, id));
+    await w.t.run(async (ctx) => {
+      for (let i = 0; i < REVEAL_COUNT_CAP + 2; i++) {
+        const c = await insertUser(ctx, `c${i}`, "candidate");
+        await ctx.db.insert("revealGrants", { recruiterId: w.ids.recruiter, companyId: w.ids.company, jobId: id, candidateId: c, status: "active", createdAt: 1 });
+      }
+    });
+    const home = await as(w, "recruiter").query(api.employer.jobs.home, {});
+    if (home.state !== "jobs") throw new Error(home.state);
+    expect(home.jobs[0]).toMatchObject({ reveals: REVEAL_COUNT_CAP, revealsMore: true });
+    expect(await as(w, "recruiter").query(api.employer.jobs.get, { jobId: id })).toMatchObject({ reveals: REVEAL_COUNT_CAP, revealsMore: true });
   });
 
   it("gives hiring managers, other people and candidates no job list", async () => {
