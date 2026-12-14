@@ -53,6 +53,9 @@ export const queue = mutation({
   args: { status: v.optional(status) },
   handler: async (ctx, { status: wanted }) => {
     const actor = await operatorOnly(ctx, { op: "operator.companyQueue" });
+    // (IN1) On a single-company instance an unverified company holds setup, so the operator must be able to reach it to
+    // reject it: every company is listed whether or not it was submitted (a verified one is approved, never waiting).
+    const single = companyApprovalRoute(await instanceMode(ctx)) !== "operator_review";
     // (SC1) Through an index: one status by `by_status`, the whole queue by creation time (oldest first either way).
     const companies = wanted === undefined
       ? await ctx.db.query("companies").withIndex("by_creation_time").collect() // full-read: the operator asked for the whole review queue
@@ -62,7 +65,7 @@ export const queue = mutation({
     // a published job). Approved, rejected and suspended companies are always listed, submitted or not (e.g. approved
     // automatically on a single-company instance), so the operator can always reach Suspend and Reinstate.
     return companies
-      .filter((company) => !AWAITING_REVIEW.has(company.status) || company.submittedAt !== undefined)
+      .filter((company) => !AWAITING_REVIEW.has(company.status) || company.submittedAt !== undefined || single)
       .map((company) => ({
         id: company._id,
         name: company.name,
@@ -107,13 +110,22 @@ export const review = mutation({
     const actor = await operatorOnly(ctx, { op: "operator.manageCompany", companyId });
     const why = requireReason(reason);
     const toCompany = messageFor(message);
-    // A single-company instance has no operator review queue (spec 14.1): its company is approved on domain verification.
-    if (companyApprovalRoute(await instanceMode(ctx)) !== "operator_review") throw new ConvexError("single_company_instance");
     const company = (await ctx.db.get(companyId))!;
+    const single = companyApprovalRoute(await instanceMode(ctx)) !== "operator_review";
+    if (single) {
+      // A single-company instance has no operator review (spec 14.1): its company is approved on domain verification.
+      // (IN1) The one exception: rejecting an unverified company, which would otherwise hold setup for good (a squatter).
+      // The company is told why, so the message is required.
+      if (outcome !== "rejected" || company.domainVerified) throw new ConvexError("single_company_instance");
+      if (!toCompany) throw new ConvexError("message_required");
+    }
     if (company.status !== "unreviewed" && company.status !== "needs-info") throw new ConvexError("invalid_transition");
-    // (J1) Only a company its Admin submitted, with its domain verified, can be reviewed.
-    if (company.submittedAt === undefined) throw new ConvexError("not_submitted");
-    if (!company.domainVerified) throw new ConvexError("domain_unverified");
+    // (J1) Only a company its Admin submitted, with its domain verified, can be reviewed. (IN1) On a single-company
+    // instance only the rejection above reaches here, for an unverified company that was never submitted.
+    if (!single) {
+      if (company.submittedAt === undefined) throw new ConvexError("not_submitted");
+      if (!company.domainVerified) throw new ConvexError("domain_unverified");
+    }
     await ctx.db.patch(companyId, { status: outcome });
     await companyNote(ctx, companyId, REVIEW_LABEL[outcome], toCompany);
     await appendAudit(ctx, { actorId: actor.userId, action: `company.review.${outcome}`, targetKind: "company", targetId: companyId, reason: why });
@@ -144,6 +156,8 @@ export const suspend = mutation({
     const actor = await operatorOnly(ctx, { op: "operator.manageCompany", companyId });
     const why = requireReason(reason);
     const toCompany = messageFor(message);
+    // (IN1) A single-company instance has no suspension by the approval rules: switch to multiple companies first.
+    if (companyApprovalRoute(await instanceMode(ctx)) !== "operator_review") throw new ConvexError("single_company_instance");
     const company = (await ctx.db.get(companyId))!;
     if (company.status === "suspended") throw new ConvexError("invalid_transition");
     await ctx.db.patch(companyId, { status: "suspended", statusBeforeSuspension: company.status });

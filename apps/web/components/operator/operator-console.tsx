@@ -1,10 +1,12 @@
 'use client';
 
-import { useMutation } from 'convex/react';
+import { useMutation, useQuery } from 'convex/react';
 import { useCallback, useEffect, useState } from 'react';
 import { api } from '../../../../convex/_generated/api';
 import type { Id } from '../../../../convex/_generated/dataModel';
 import { operatorErrorMessage } from '../../lib/operator/error-code';
+import { notUsedText } from '../../lib/operator/instance-copy';
+import { OperatorHeader } from './operator-header';
 
 type CompanyRow = {
   id: Id<'companies'>;
@@ -34,7 +36,23 @@ const STATUS_LABEL: Record<CompanyRow['status'], string> = {
   'needs-info': 'Needs info', suspended: 'Suspended',
 };
 
+/**
+ * The Companies page. A single-company instance has no company review queue (instance.js `instNotUsedPage`): a short
+ * page says so rather than "Access denied", since the operator has the role and the page is off by an instance setting.
+ */
 export function OperatorConsole() {
+  const instance = useQuery(api.instance.settings.instance, {});
+  if (instance === undefined) return <main className="operator-page"><OperatorHeader current="companies" /><div className="operator-content"><p role="status">Loading…</p></div></main>;
+  if (instance.mode === 'single') {
+    return <main className="operator-page"><OperatorHeader current="companies" /><div className="operator-content">
+      <div className="operator-title-row"><div><p className="operator-eyebrow">COMPANY OPERATIONS</p><h1>Company review</h1><p className="operator-subtitle">Not used on a single-company instance.</p></div></div>
+      <section className="operator-sheet"><p>{notUsedText(instance.runFor?.name ?? null)}</p><a className="operator-button" href="/operator/instance">Open instance settings</a></section>
+    </div></main>;
+  }
+  return <CompanyReview />;
+}
+
+function CompanyReview() {
   const [filter, setFilter] = useState<CompanyRow['status']>('unreviewed');
   const [companies, setCompanies] = useState<CompanyRow[]>([]);
   const [selected, setSelected] = useState<Id<'companies'> | null>(null);
@@ -109,10 +127,7 @@ export function OperatorConsole() {
   const statusClass = (status: CompanyRow['status']) => `operator-status status-${status.replace('-', '')}`;
 
   return <main className="operator-page">
-    <header className="operator-header">
-      <a className="operator-brand" href="/">truthboard</a>
-      <span className="operator-label">Operator console</span>
-    </header>
+    <OperatorHeader current="companies" />
     <div className="operator-content">
       <div className="operator-title-row"><div><p className="operator-eyebrow">COMPANY OPERATIONS</p><h1>Company review</h1><p className="operator-subtitle">Review employer accounts and manage access limits.</p></div><span className="audit-note">Every read and change is audited</span></div>
       <p className="operator-privacy">Operators see company, job and membership-role metadata only. Candidate data is not available here.</p>

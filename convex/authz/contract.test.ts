@@ -63,6 +63,8 @@ describe("authz contract (types)", () => {
       | "self.account"
       | "public.status"
       | "public.policyVersions"
+      // IN1
+      | "public.instance"
       // J1
       | "employer.companySetup"
     >();
@@ -117,7 +119,7 @@ describe("authz contract (types)", () => {
   });
 
   test("(Z2) public capabilities carry no actor; every other capability carries the verified caller", () => {
-    expectTypeOf<PublicOperation>().toEqualTypeOf<"public.status" | "public.policyVersions">();
+    expectTypeOf<PublicOperation>().toEqualTypeOf<"public.status" | "public.policyVersions" | "public.instance">();
     expectTypeOf<Capability<"public.status">["actor"]>().toEqualTypeOf<null>();
     expectTypeOf<Capability<"self.account">["actor"]>().toEqualTypeOf<Actor>();
     expectTypeOf<Capability<"operator.support">["actor"]>().toEqualTypeOf<Actor>();

@@ -8,6 +8,7 @@ import * as migrations from "./migrations";
 import { checkRegistry, MIGRATIONS, MIGRATION_ID, registry, resetDryRun, runStep, runToEnd, type Migration, type MigrationBatchResult } from "./migrations";
 import { REAL_ISSUER_ENV } from "../identity/authProviders";
 import { appendAccess } from "./logs";
+import { INSTANCE_DEFAULT_MODE_MIGRATION } from "./instance";
 import { SMOKE_COMPANY_NAMES, SMOKE_MIGRATION, SMOKE_WEBSITE } from "./migrationSmoke";
 import { buildWorld } from "./world.test-helper";
 
@@ -470,9 +471,16 @@ describe("(SC1) the migration functions are internal and run the production regi
     const dry = await w.t.action(internal.authz.migrations.run, { migrationId: SMOKE_MIGRATION.id, dryRun: true });
     expect(dry).toMatchObject({ skipped: false, changed: 7 });
     const all = await w.t.action(internal.authz.migrations.runAll, { dryRun: false });
-    expect(all).toEqual([{ migrationId: SMOKE_MIGRATION.id, skipped: false, batches: expect.any(Number), changed: 7 }]);
+    // The production registry runs first (IN1's default mode: this world has no setting yet), then the smoke migration.
+    expect(all).toEqual([
+      { migrationId: INSTANCE_DEFAULT_MODE_MIGRATION.id, skipped: false, batches: 1, changed: 1 },
+      { migrationId: SMOKE_MIGRATION.id, skipped: false, batches: expect.any(Number), changed: 7 },
+    ]);
     const after = await w.t.action(internal.authz.migrations.runAll, { dryRun: true });
-    expect(after).toEqual([{ migrationId: SMOKE_MIGRATION.id, skipped: false, batches: expect.any(Number), changed: 0 }]);
+    expect(after).toEqual([
+      { migrationId: INSTANCE_DEFAULT_MODE_MIGRATION.id, skipped: false, batches: 1, changed: 0 },
+      { migrationId: SMOKE_MIGRATION.id, skipped: false, batches: expect.any(Number), changed: 0 },
+    ]);
     vi.unstubAllEnvs();
     await expectCode(w.t.mutation(internal.authz.migrations.startDryRun, { migrationId: SMOKE_MIGRATION.id }), "unknown_migration");
   });
@@ -498,7 +506,7 @@ describe("(SC1) the migration functions are internal and run the production regi
       await ctx.db.insert("migrations", { migrationId: "2026-12-14-01-other", dryRun: false, status: "done", started: 1, finished: 2, batches: 1, changed: 0, cursor: null }),
     ]);
     const reset = () => w.t.mutation(internal.authz.migrations.resetSmoke, {});
-    const changed = async (dryRun: boolean) => (await w.t.action(internal.authz.migrations.runAll, { dryRun }))[0]!;
+    const changed = async (dryRun: boolean) => (await w.t.action(internal.authz.migrations.runAll, { dryRun })).find((r) => r.migrationId === SMOKE_MIGRATION.id)!;
 
     await importSmoke();
     expect(await changed(true)).toMatchObject({ skipped: false, changed: 3 });

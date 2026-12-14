@@ -1,5 +1,5 @@
 import { CONSENT_POINTS, CONSENT_VERSION, INVITE_TTL_MS, claimHash, companyNameKey } from "@truthboard/core";
-import { v } from "convex/values";
+import { ConvexError, v } from "convex/values";
 import type { Id } from "../_generated/dataModel";
 import type { MutationCtx } from "../_generated/server";
 import { internalMutation } from "../_generated/server";
@@ -32,7 +32,7 @@ export function isLoopbackUrl(value: string | undefined): boolean {
 }
 
 /** The stand-in user for this subject: the one its identity link names, or a new candidate with a new link. */
-async function seededUser(ctx: MutationCtx, subject: string, role: "candidate" | "recruiter" = "candidate"): Promise<Id<"users">> {
+async function seededUser(ctx: MutationCtx, subject: string, role: "candidate" | "recruiter" | "operator" = "candidate"): Promise<Id<"users">> {
   const link = await findLink(ctx, "stand-in", subject);
   if (link) {
     const user = await ctx.db.get(link.userId);
@@ -204,3 +204,72 @@ export const seedCompany = internalMutation({
     return { userId, companyId };
   },
 });
+
+/** (IN1) The fixture companies the operator test needs: two, so single company is unavailable whatever ran before. */
+const INSTANCE_FIXTURES = [
+  { name: "Instance Fixture One", domain: "instance-one.example" },
+  { name: "Instance Fixture Two", domain: "instance-two.example" },
+] as const;
+
+/**
+ * (IN1) An operator for the Instance page tests, and two fixture companies (found through the name key, so seeding
+ * again adds none). It never touches the instance setting: the e2e specs share one deployment and run in parallel,
+ * and every other spec expects a multiple-company instance with operator review.
+ */
+export const seedOperator = internalMutation({
+  args: { subject: v.string() },
+  handler: async (ctx, { subject }) => {
+    assertSeedingAllowed();
+    const userId = await seededUser(ctx, subject, "operator");
+    for (const fixture of INSTANCE_FIXTURES) {
+      const nameKey = companyNameKey(fixture.name);
+      const existing = await ctx.db.query("companies").withIndex("by_name_key", (q) => q.eq("nameKey", nameKey)).first();
+      if (!existing) await ctx.db.insert("companies", { name: fixture.name, nameKey, domain: fixture.domain, website: `https://${fixture.domain}`, domainVerified: true, status: "approved", revealQuota: 5, createdAt: Date.now() });
+    }
+    return { userId };
+  },
+});
+
+const COUNTED = ["unreviewed", "needs-info", "approved", "suspended"] as const;
+const counted = v.union(...COUNTED.map((status) => v.literal(status)));
+
+/**
+ * (IN1) The switch-to-single e2e only: leaves Instance Fixture One (seeded by `seedOperator`) as the only company that
+ * counts, by rejecting every other one, and returns what it changed for `restoreCompanies`. It never touches the
+ * instance setting: the test switches through the Instance page. Its Playwright project runs after every other spec.
+ */
+export const isolateInstanceFixture = internalMutation({
+  args: {},
+  handler: async (ctx) => {
+    assertSeedingAllowed();
+    const keepKey = companyNameKey(INSTANCE_FIXTURES[0].name);
+    const keep = await ctx.db.query("companies").withIndex("by_name_key", (q) => q.eq("nameKey", keepKey)).first();
+    if (!keep || keep.status !== "approved" || !keep.domainVerified) throw new ConvexError("fixture_missing");
+    const changed: { id: Id<"companies">; status: (typeof COUNTED)[number] }[] = [];
+    for (const status of COUNTED) {
+      for (const company of await ctx.db.query("companies").withIndex("by_status", (q) => q.eq("status", status)).take(1000)) {
+        if (company._id === keep._id) continue;
+        await ctx.db.patch(company._id, { status: "rejected" });
+        changed.push({ id: company._id, status });
+      }
+    }
+    return { changed };
+  },
+});
+
+/** (IN1) Puts back what `isolateInstanceFixture` rejected, if still rejected. Local deployment only. */
+export const restoreCompanies = internalMutation({
+  args: { changed: v.array(v.object({ id: v.id("companies"), status: counted })) },
+  handler: async (ctx, { changed }) => {
+    assertSeedingAllowed();
+    let restored = 0;
+    for (const { id, status } of changed) {
+      const company = await ctx.db.get(id);
+      if (company?.status !== "rejected") continue;
+      await ctx.db.patch(id, { status });
+      restored += 1;
+    }
+    return { restored };
+  },
+});
+

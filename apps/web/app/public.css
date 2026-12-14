@@ -166,6 +166,9 @@ h1{font-size:30px;line-height:1.08;font-weight:650;letter-spacing:-.035em}
 .row.centered{justify-content:center}
 .callout{padding:12px 14px;border-radius:12px;background:var(--line-2)}
 .faq summary{cursor:pointer}
+.callout.ok{background:var(--signal-bg)}.callout.warn{background:var(--warn-bg)}
+.status-parts{list-style:none;padding:0;margin:18px 0 0;border:1px solid var(--line);border-radius:14px;overflow:hidden}.status-parts li{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:12px 16px;border-top:1px solid var(--line-2)}.status-parts li:first-child{border-top:0}
+.status-history{list-style:none;padding:0;margin:0;display:grid;gap:12px}.status-history li{display:flex;justify-content:space-between;gap:16px;border-left:2px solid var(--line);padding-left:14px}.status-history h3{font-size:15px;margin:0 0 4px}.status-history p{margin:0;font-size:15px}.status-history time{font-size:13px;color:var(--ink-2);white-space:nowrap}
 .account-preview{cursor:default}
 .account-preview.btn{opacity:.78}
 .footer-link{font-size:14px;color:var(--ink-2)}

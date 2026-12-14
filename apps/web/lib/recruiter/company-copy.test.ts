@@ -1,6 +1,6 @@
 import { ConvexError } from 'convex/values';
 import { describe, expect, it } from 'vitest';
-import { companyErrorCode, companyErrorMessage, companyStage, jobLabel, nameLocked, NOTE_FROM, profileFromCompany, STEP_INDEX } from './company-copy';
+import { companyErrorCode, companyErrorMessage, companySteps, companyStage, jobLabel, nameLocked, NOTE_FROM, profileFromCompany, runForMessage, setupHint, stageLead, STEP_INDEX, stepIndex, verifiedApproval } from './company-copy';
 
 describe('company page copy', () => {
   it('maps the server record to the prototype stage: unverified until verified and submitted', () => {
@@ -46,5 +46,27 @@ describe('company page copy', () => {
 
   it('labels a job by a short id until jobs have titles', () => {
     expect(jobLabel('k57abcdefghijk123456')).toBe('Job 123456');
+  });
+
+  // Ported from prototype/test.mjs (instance.js): a single-company instance's company page never mentions a review.
+  const WAITING = /waiting for approval|submit (it )?for review|in review|operator review|operator approves|approved company|while you wait/i;
+
+  it('single company: three steps, no review, and approval once the domain is verified', () => {
+    expect(companySteps('single')).toEqual(['Create company', 'Verify domain', 'Reveals enabled']);
+    expect(companySteps('multiple')).toEqual(['Create company', 'Verify domain', 'Operator review', 'Reveals enabled']);
+    expect([stepIndex('none', 'single'), stepIndex('unverified', 'single'), stepIndex('approved', 'single')]).toEqual([0, 1, 2]);
+    expect(stepIndex('approved', 'multiple')).toBe(3);
+    for (const stage of ['none', 'unverified', 'approved'] as const) expect(stageLead(stage, 'single'), stage).not.toMatch(WAITING);
+    expect(stageLead('unverified', 'single')).toBe('Verify your domain to start reading evidence.');
+    expect(stageLead('unverified', 'multiple')).toBe('Verify your domain, then submit for review.');
+    for (const line of [verifiedApproval('single'), setupHint('single'), runForMessage('Northwind Analytics'), companyErrorMessage(new Error('instance_has_company')), companyErrorMessage(new Error('single_company_instance'))]) expect(line).not.toMatch(WAITING);
+    expect(verifiedApproval('single')).toMatch(/approved once the domain was verified/);
+    expect(verifiedApproval('multiple')).toBe('Company approval is a separate review by the team that runs this Truthboard.');
+  });
+
+  it('single company: a second company is told who the instance is run for, in operator-neutral words', () => {
+    expect(runForMessage('Northwind Analytics')).toBe('This Truthboard is run for Northwind Analytics. Ask one of its Admins for an invitation.');
+    const BAD = /Truthboard staff|Contact Truthboard|Truthboard operator|pricing|price|pilot|billing|plan\b/i;
+    for (const line of [runForMessage('X'), setupHint('single'), setupHint('multiple'), verifiedApproval('single'), verifiedApproval('multiple'), companyErrorMessage(new Error('instance_has_company'))]) expect(line).not.toMatch(BAD);
   });
 });

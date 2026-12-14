@@ -190,3 +190,63 @@ describe("e2e seed: J1 company fixtures", () => {
     expect(await outcome(seedCompany(t, "admin"))).toMatch(/not enabled/);
   });
 });
+
+describe("e2e seed: IN1 operator", () => {
+  beforeEach(() => {
+    vi.stubEnv("TRUTHBOARD_E2E_SEED", "1");
+    vi.stubEnv("CONVEX_CLOUD_URL", "http://127.0.0.1:3210");
+  });
+  afterEach(() => vi.unstubAllEnvs());
+  const seedOperator = (t: ReturnType<typeof convexTest>, subject = "e2e-operator") => t.mutation(internal.authz.e2eSeed.seedOperator, { subject });
+  const companies = (t: ReturnType<typeof convexTest>) => t.run(async (ctx) => (await ctx.db.query("companies").collect()).map((c) => c.name));
+
+  it("seeds an operator the session resolves, and two fixture companies once; the instance setting is never touched", async () => {
+    const t = convexTest(schema, modules);
+    await seedOperator(t);
+    await seedOperator(t);
+    expect(await companies(t)).toEqual(["Instance Fixture One", "Instance Fixture Two"]);
+    expect(await t.run((ctx) => ctx.db.query("instanceSettings").collect())).toEqual([]);
+    const settings = await t.withIdentity({ subject: "e2e-operator", issuer: STAND_IN_ISSUER }).mutation(api.instance.settings.read, {});
+    expect(settings).toMatchObject({ mode: "multiple", blocked: "too_many_companies", companyCount: 2 });
+  });
+
+  it("refuses an identity seeded with another role, and every gate holds", async () => {
+    const t = convexTest(schema, modules);
+    await seed(t, "e2e-shared");
+    expect(await outcome(seedOperator(t, "e2e-shared"))).toMatch(/another role/);
+    vi.stubEnv("TRUTHBOARD_E2E_SEED", "0");
+    const fresh = convexTest(schema, modules);
+    expect(await outcome(seedOperator(fresh))).toMatch(/not enabled/);
+    vi.stubEnv("TRUTHBOARD_E2E_SEED", "1");
+    vi.stubEnv("CONVEX_CLOUD_URL", "https://happy-animal-123.convex.cloud");
+    expect(await outcome(seedOperator(fresh))).toMatch(/non-local/);
+    expect(await counts(fresh)).toEqual({ users: 0, links: 0 });
+  });
+
+  it("(switch-to-single e2e) isolates Instance Fixture One by rejecting the rest, and restores exactly what it changed", async () => {
+    const t = convexTest(schema, modules);
+    await seedOperator(t);
+    const base = { website: "", revealQuota: 5 };
+    const ids = await t.run(async (ctx) => ({
+      waiting: await ctx.db.insert("companies", { ...base, name: "Waiting", nameKey: "waiting", domainVerified: false, status: "unreviewed" }),
+      asked: await ctx.db.insert("companies", { ...base, name: "Asked", nameKey: "asked", domainVerified: true, status: "needs-info" }),
+      paused: await ctx.db.insert("companies", { ...base, name: "Paused", nameKey: "paused", domainVerified: true, status: "suspended" }),
+      gone: await ctx.db.insert("companies", { ...base, name: "Gone", nameKey: "gone", domainVerified: true, status: "rejected" }),
+    }));
+    const statuses = () => t.run(async (ctx) => Object.fromEntries((await ctx.db.query("companies").collect()).map((c) => [c.name, c.status])));
+    const { changed } = await t.mutation(internal.authz.e2eSeed.isolateInstanceFixture, {});
+    expect(changed).toHaveLength(4);
+    expect(await statuses()).toEqual({ "Instance Fixture One": "approved", "Instance Fixture Two": "rejected", Waiting: "rejected", Asked: "rejected", Paused: "rejected", Gone: "rejected" });
+    const operator = t.withIdentity({ subject: "e2e-operator", issuer: STAND_IN_ISSUER });
+    expect(await operator.mutation(api.instance.settings.read, {})).toMatchObject({ blocked: null, companyCount: 1 });
+    expect(await t.run((ctx) => ctx.db.query("instanceSettings").collect())).toEqual([]);
+    // A company changed since (here approved) is left as it is now.
+    await t.run((ctx) => ctx.db.patch(ids.waiting, { status: "approved" }));
+    expect(await t.mutation(internal.authz.e2eSeed.restoreCompanies, { changed })).toEqual({ restored: 3 });
+    expect(await statuses()).toEqual({ "Instance Fixture One": "approved", "Instance Fixture Two": "approved", Waiting: "approved", Asked: "needs-info", Paused: "suspended", Gone: "rejected" });
+    expect(ids.gone).toBeDefined();
+    vi.stubEnv("TRUTHBOARD_E2E_SEED", "0");
+    expect(await outcome(t.mutation(internal.authz.e2eSeed.isolateInstanceFixture, {}))).toMatch(/not enabled/);
+    expect(await outcome(t.mutation(internal.authz.e2eSeed.restoreCompanies, { changed }))).toMatch(/not enabled/);
+  });
+});

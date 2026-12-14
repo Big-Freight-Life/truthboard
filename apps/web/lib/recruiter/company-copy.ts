@@ -5,6 +5,15 @@
 
 export const COMPANY_STEPS = ['Create company', 'Verify domain', 'Operator review', 'Reveals enabled'] as const;
 
+/** The instance mode the server reported (IN1). Display only: the server decides approval. */
+export type InstanceMode = 'single' | 'multiple';
+
+/**
+ * The setup steps (company.js `coSteps`): a single-company instance has no operator review, so its company is approved
+ * once its domain is verified.
+ */
+export const companySteps = (mode: InstanceMode): readonly string[] => mode === 'single' ? COMPANY_STEPS.filter((label) => label !== 'Operator review') : COMPANY_STEPS;
+
 /** The prototype's company states. `unverified` covers both "verify your domain" and "verified, not yet submitted". */
 export type CompanyStage = 'none' | 'unverified' | 'unreviewed' | 'needs-info' | 'approved' | 'rejected' | 'suspended';
 
@@ -18,6 +27,12 @@ export function companyStage(company: { verified: boolean; status: string; submi
 
 /** Index of the current step in COMPANY_STEPS, as the prototype's coStep. */
 export const STEP_INDEX: Record<CompanyStage, number> = { none: 0, unverified: 1, unreviewed: 2, 'needs-info': 2, rejected: 2, approved: 3, suspended: 3 };
+
+/** The current step's index in `companySteps(mode)` (company.js `coStep`). */
+export function stepIndex(stage: CompanyStage, mode: InstanceMode): number {
+  if (mode === 'single') return stage === 'none' ? 0 : stage === 'unverified' ? 1 : 2;
+  return STEP_INDEX[stage];
+}
 
 export const STAGE_BADGE: Record<CompanyStage, [label: string, tone: '' | 'warn' | 'live' | 'ok']> = {
   none: ['Not set up', ''],
@@ -38,6 +53,25 @@ export const STAGE_LEAD: Record<CompanyStage, string> = {
   rejected: 'Your company wasn’t approved.',
   suspended: 'Reveals and candidate evidence are paused.',
 };
+
+/** The page's lead line (company.js): a single-company instance never mentions a review. */
+export function stageLead(stage: CompanyStage, mode: InstanceMode): string {
+  if (mode === 'single' && stage === 'unverified') return 'Verify your domain to start reading evidence.';
+  return STAGE_LEAD[stage];
+}
+
+/** After "Domain verified" (company.js): what verification means for approval on this instance. */
+export const verifiedApproval = (mode: InstanceMode) => mode === 'single'
+  ? 'This Truthboard is run for your company, so it was approved once the domain was verified.'
+  : 'Company approval is a separate review by the team that runs this Truthboard.';
+
+/** Under "Create your company" (public.js): when the company can read evidence. */
+export const setupHint = (mode: InstanceMode) => mode === 'single'
+  ? 'The company set up here can read evidence once its domain is verified.'
+  : 'Reviewing candidate evidence needs a verified, approved company.';
+
+/** Setup is closed on a single-company instance whose company is set up (public.js). */
+export const runForMessage = (company: string) => `This Truthboard is run for ${company}. Ask one of its Admins for an invitation.`;
 
 export const ROLE_LABEL: Record<string, string> = { admin: 'Admin', recruiter: 'Recruiter', hiring_manager: 'Hiring manager', viewer: 'Viewer' };
 
@@ -96,6 +130,8 @@ const MESSAGES: Record<string, string> = {
   invite_limit: 'You have the most pending invitations you can. Cancel one to send another.',
   not_found: 'This is no longer available. Refresh the page.',
   cannot_remove_self: 'You can’t remove yourself from the team.',
+  instance_has_company: 'This Truthboard is run for one company, and a company is already set up here. Ask one of its Admins for an invitation.',
+  single_company_instance: 'This Truthboard is run for one company, so there’s no review step: your company is approved once its domain is verified.',
   request_failed: 'That action could not be completed. Try again.',
 };
 

@@ -1,0 +1,21 @@
+import { expect, type Page } from '@playwright/test';
+import { runSeed, runSeedJson } from './candidate';
+
+/** An operator and two fixture companies (local deployment only). The instance setting is never changed. */
+export function seedOperator(subject: string) {
+  runSeed('seedOperator', { subject });
+}
+
+export async function signInAsOperator(page: Page, subject: string) {
+  const response = await page.request.post('/api/test-session', { data: { subject } });
+  expect(response.ok()).toBe(true);
+}
+
+type Changed = { id: string; status: string }[];
+
+/**
+ * (IN1) Leaves Instance Fixture One as the only company that counts, by rejecting the rest, so the instance can switch
+ * to single company. Returns what it changed, for `restoreCompanies`. Run only after every other spec (its own project).
+ */
+export const isolateInstanceFixture = () => runSeedJson<{ changed: Changed }>('isolateInstanceFixture', {}).changed;
+export const restoreCompanies = (changed: Changed) => runSeedJson<{ restored: number }>('restoreCompanies', { changed });

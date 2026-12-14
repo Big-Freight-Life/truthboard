@@ -6,8 +6,14 @@ export const E2E_SUBJECT = 'e2e-candidate';
 const repoRoot = path.resolve(__dirname, '../../../..');
 
 /** Runs one e2e seed function (`authz/e2eSeed:*`, internal, local deployment only) through the Convex CLI. */
-export function runSeed(name: 'seedCandidate' | 'seedCompany', args: Record<string, string>) {
+export function runSeed(name: 'seedCandidate' | 'seedCompany' | 'seedOperator', args: Record<string, string>) {
   execFileSync('npx', ['convex', 'run', `authz/e2eSeed:${name}`, JSON.stringify(args)], { cwd: repoRoot, stdio: ['ignore', 'ignore', 'inherit'] });
+}
+
+/** Runs an e2e seed that returns data, and parses the JSON result the Convex CLI prints. Local deployment only. */
+export function runSeedJson<T>(name: 'isolateInstanceFixture' | 'restoreCompanies', args: unknown): T {
+  const out = execFileSync('npx', ['convex', 'run', `authz/e2eSeed:${name}`, JSON.stringify(args)], { cwd: repoRoot, encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] });
+  return JSON.parse(out) as T;
 }
 
 /** Resets the local e2e candidate to a known state (receipts stand in for the T1 proposer). Local deployment only. */

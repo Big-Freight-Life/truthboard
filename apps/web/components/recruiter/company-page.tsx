@@ -5,7 +5,7 @@ import type { FunctionReturnType } from 'convex/server';
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { api } from '../../../../convex/_generated/api';
 import {
-  COMPANY_STEPS, METHOD_LABEL, NOTE_FROM, ROLE_LABEL, STAGE_BADGE, STAGE_LEAD, STEP_INDEX, companyErrorCode, companyErrorMessage, companyStage, dateOf, jobLabel, nameLocked as isNameLocked, profileFromCompany, type CompanyStage, type ProfileValues,
+  METHOD_LABEL, NOTE_FROM, ROLE_LABEL, STAGE_BADGE, companyErrorCode, companyErrorMessage, companySteps, companyStage, dateOf, jobLabel, nameLocked as isNameLocked, profileFromCompany, runForMessage, setupHint, stageLead, stepIndex, verifiedApproval, type CompanyStage, type InstanceMode, type ProfileValues,
 } from '../../lib/recruiter/company-copy';
 
 type Home = FunctionReturnType<typeof api.employer.company.home>;
@@ -46,9 +46,10 @@ export function CompanyPage() {
     return <Frame title="Admin & team" lead={`You’re on the ${home.companyName} team.`}><section className="rc-sheet"><h2>{home.companyName}</h2><p className="rc-fine">You’re a {ROLE_LABEL[home.role] ?? home.role}. Company details, domain verification and the team are managed by your company’s Admins.</p></section></Frame>;
   }
   const stage = companyStage(home.state === 'admin' ? home.company : null);
-  return <Frame title="Admin & team" lead={STAGE_LEAD[stage]}>
-    <Stepper stage={stage} />
-    {home.state === 'none' ? <div className="rc-split"><section className="rc-stack"><Invitations invitations={home.invitations} /><CreateForm canCreate={home.canCreate} blocked={home.blocked} email={home.email} /></section><aside className="rc-rail"><ReviewRail /></aside></div>
+  const { mode } = home;
+  return <Frame title="Admin & team" lead={stageLead(stage, mode)}>
+    <Stepper stage={stage} mode={mode} />
+    {home.state === 'none' ? <div className="rc-split"><section className="rc-stack"><Invitations invitations={home.invitations} /><CreateForm canCreate={home.canCreate} blocked={home.blocked} email={home.email} mode={mode} runFor={home.runFor} /></section><aside className="rc-rail">{mode === 'multiple' && <ReviewRail />}</aside></div>
       : <AdminView home={home} stage={stage} />}
   </Frame>;
 }
@@ -60,10 +61,11 @@ function Frame({ title, lead, children }: { title: string; lead: string; childre
   </main>;
 }
 
-function Stepper({ stage }: { stage: CompanyStage }) {
-  const current = STEP_INDEX[stage];
-  const last = COMPANY_STEPS.length - 1;
-  return <ol className="rc-stepper" aria-label="Company setup">{COMPANY_STEPS.map((label, i) => {
+function Stepper({ stage, mode }: { stage: CompanyStage; mode: InstanceMode }) {
+  const steps = companySteps(mode);
+  const current = stepIndex(stage, mode);
+  const last = steps.length - 1;
+  return <ol className="rc-stepper" aria-label="Company setup">{steps.map((label, i) => {
     const done = i < current || (stage === 'approved' && i === last);
     return <li key={label} className={done ? 'done' : i === current ? 'now' : ''} aria-current={!done && i === current ? 'step' : undefined}><span className="tick" aria-hidden="true">{done ? '✓' : i + 1}</span><span>{label}</span>{done && <span className="rc-sr"> (done)</span>}</li>;
   })}</ol>;
@@ -95,14 +97,14 @@ function ProfileFields({ value, onChange, lockedDomain, lockedName = false, crea
 
 const BLANK: Profile = { name: '', domain: '', website: '', industry: '', size: '', city: '', state: '' };
 
-function CreateForm({ canCreate, blocked, email }: { canCreate: boolean; blocked: string | null; email: string | null }) {
+function CreateForm({ canCreate, blocked, email, mode, runFor }: { canCreate: boolean; blocked: string | null; email: string | null; mode: InstanceMode; runFor: string | null }) {
   const create = useMutation(api.employer.company.create);
   const [value, setValue] = useState<Profile>(() => ({ ...BLANK, domain: email?.split('@')[1] ?? '' }));
   const { busy, run, lines } = useFeedback();
   const submit = (e: FormEvent) => { e.preventDefault(); void run(() => create(value), 'Company created. Verify your domain next.'); };
   return <form className="rc-sheet" aria-labelledby="create-heading" onSubmit={submit}>
-    <h2 id="create-heading">Create your company</h2><p className="rc-fine">Add the basic company details. Domain control is verified in the next step.</p>
-    {!canCreate && <p className="rc-callout warn" role="note">{companyErrorMessage(blocked ?? 'work_email_required')}</p>}
+    <h2 id="create-heading">Create your company</h2><p className="rc-fine">Add the basic company details. Domain control is verified in the next step. {setupHint(mode)}</p>
+    {!canCreate && <p className="rc-callout warn" role="note">{runFor && blocked === 'instance_has_company' ? runForMessage(runFor) : companyErrorMessage(blocked ?? 'work_email_required')}</p>}
     <ProfileFields value={value} onChange={setValue} lockedDomain={false} creating />
     {lines('company-error')}
     <div className="rc-row end"><button className="rc-btn primary" type="submit" disabled={busy || !canCreate}>Create company</button></div>
@@ -126,14 +128,14 @@ function AdminView({ home, stage }: { home: AdminHome; stage: CompanyStage }) {
   return <div className="rc-split">
     <section className="rc-stack">
       <ProfileForm company={company} stage={stage} />
-      {company.verified ? <VerifiedCard company={company} /> : <VerifyCard company={company} />}
-      {company.verified && stage === 'unverified' && <SubmitCard company={company} />}
+      {company.verified ? <VerifiedCard company={company} mode={home.mode} /> : <VerifyCard company={company} />}
+      {company.verified && stage === 'unverified' && home.mode === 'multiple' && <SubmitCard company={company} />}
       {stage === 'unreviewed' && <section className="rc-sheet"><div className="rc-row between"><h2>In review</h2><Badge stage={stage} /></div><p className="rc-fine">Submitted {company.submittedAt ? dateOf(company.submittedAt) : ''}. The operator will notify your team when the review is complete. You can draft jobs while you wait.</p></section>}
       {stage === 'needs-info' && <ReplyForm company={company} note={lastNote?.text ?? null} />}
       {(stage === 'rejected' || stage === 'suspended') && <section className="rc-sheet"><div className="rc-row between"><h2>{stage === 'rejected' ? 'Not approved' : 'Suspended'}</h2><Badge stage={stage} /></div><p className="rc-callout warn">{lastNote?.text || 'No note was left.'}</p><p className="rc-fine">{stage === 'suspended' ? 'Reveals made earlier stay logged. New reveals are paused.' : 'You can still draft jobs.'}</p></section>}
       {company.reviewHistory.length > 0 && <section className="rc-sheet" aria-labelledby="history-heading"><h2 id="history-heading">Review history</h2><ol className="rc-timeline">{company.reviewHistory.map((n, i) => <li className="rc-tl" key={i}><span className="rc-tl-ico" aria-hidden="true">{n.from === 'company' ? '✓' : 'i'}</span><div><h3>{n.action}</h3>{n.text && <p>{n.text}</p>}<p className="rc-fine">{NOTE_FROM[n.from] ?? 'Company'}</p></div><time dateTime={new Date(n.at).toISOString()}>{dateOf(n.at)}</time></li>)}</ol></section>}
     </section>
-    <aside className="rc-rail"><Team home={home} /><ReviewRail /></aside>
+    <aside className="rc-rail"><Team home={home} />{home.mode === 'multiple' && <ReviewRail />}</aside>
   </div>;
 }
 
@@ -156,13 +158,13 @@ function ProfileForm({ company, stage }: { company: Company; stage: CompanyStage
   </form>;
 }
 
-function VerifiedCard({ company }: { company: Company }) {
+function VerifiedCard({ company, mode }: { company: Company; mode: InstanceMode }) {
   const v = company.verification as { method: string | null; verifiedAt: number | null };
   const method = METHOD_LABEL[v.method ?? 'dns_txt'] ?? 'DNS TXT';
   const when = v.verifiedAt ? dateOf(v.verifiedAt) : '';
   return <section className="rc-sheet" aria-labelledby="verified-heading">
     <div className="rc-row between"><h2 id="verified-heading">Domain verified</h2><span className="rc-badge ok">✓ Verified {when}</span></div>
-    <p className="rc-fine">{method} confirmed control of <strong>{company.domain}</strong>. Company approval is a separate review by the team that runs this Truthboard.</p>
+    <p className="rc-fine">{method} confirmed control of <strong>{company.domain}</strong>. {verifiedApproval(mode)}</p>
     <details><summary>Verification details</summary><dl className="rc-kv"><dt>Domain</dt><dd>{company.domain}</dd><dt>Method</dt><dd>{method}</dd><dt>Verified</dt><dd>{when}</dd></dl></details>
   </section>;
 }
