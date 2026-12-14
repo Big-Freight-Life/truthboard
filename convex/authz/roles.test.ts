@@ -190,6 +190,11 @@ describe("employer.interviewFeedback", () => {
       ctx.db.insert("revealGrants", { recruiterId: w.ids.outsider, companyId: w.ids.otherCompany, jobId: w.ids.job, candidateId: w.ids.candidate, status: "active", createdAt: 1 }),
     );
     expect(await ask(w, "admin", feedback(w, "give"))).toEqual(denied("no_active_grant"));
+    // Even when the holder is an active Recruiter of this company, a grant naming another company does not count.
+    await w.t.run((ctx) =>
+      ctx.db.insert("revealGrants", { recruiterId: w.ids.recruiter, companyId: w.ids.otherCompany, jobId: w.ids.job, candidateId: w.ids.candidate, status: "active", createdAt: 1 }),
+    );
+    expect(await ask(w, "admin", feedback(w, "give"))).toEqual(denied("no_active_grant"));
   });
   it("refuses a round that names this job but another company", async () => {
     const w = await buildRolesWorld();

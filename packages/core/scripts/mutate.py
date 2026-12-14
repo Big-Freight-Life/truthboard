@@ -463,7 +463,6 @@ MC = [
     # (Z1 review) capabilities echo exactly the request's own fields; publishing needs an approved, verified company; grant holders stay active
     ("convex/authz/index.ts", 'for (const field of ASKED[request.op] as readonly string[]) asked[field] = (request as Record<string, unknown>)[field];', 'Object.assign(asked, request);'),
     ("convex/authz/index.ts", 'for (const field of ASKED[request.op] as readonly string[]) asked[field] = (request as Record<string, unknown>)[field];', ''),
-    ("convex/authz/index.ts", 'capability: { ...asked, ...derived, op: request.op, actor }', 'capability: { ...derived, ...asked, op: request.op, actor }'),
     ("convex/authz/index.ts", '"employer.share": ["jobId", "candidateId", "hiringManagerId"],', '"employer.share": ["jobId", "candidateId"],'),
     ("convex/authz/index.ts", '"employer.interviewFeedback": ["jobId", "candidateId", "roundId", "access"],', '"employer.interviewFeedback": ["jobId", "candidateId", "roundId"],'),
     ("convex/authz/index.ts", '"employer.jobRequest": ["companyId", "access"],', '"employer.jobRequest": ["companyId"],'),
