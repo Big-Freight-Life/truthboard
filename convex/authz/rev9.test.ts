@@ -73,6 +73,7 @@ describe("(Z2) operator operations", () => {
     };
     for (const request of OPERATOR_OPS) {
       const capability = (await capabilityOf(w, "operator", request)) as Capability<OperatorOperation>;
+      expect(() => operatorFields(capability, row, ["_id", "status", "receivedAt", "dueAt", "companyId"])).not.toThrow();
       expect(operatorFields(capability, row, ["_id", "status", "receivedAt", "dueAt", "companyId"])).toEqual({ _id: "r1", status: "with_employer", receivedAt: 10, dueAt: 20, companyId: w.ids.company });
       for (const field of ["requestText", "evidence", "candidateName", "candidateId"] as const) {
         expect(() => operatorFields(capability, row, ["status", field])).toThrow("forbidden");
@@ -88,6 +89,7 @@ describe("(Z2) operator operations", () => {
     const capability = (await capabilityOf(w, "operator", { op: "operator.dataRequests" })) as Capability<OperatorOperation>;
     expect(() => operatorFields(capability, { status: { text: "my words" } }, ["status"])).toThrow("forbidden");
     expect(() => operatorFields(capability, { status: ["a"] }, ["status"])).toThrow("forbidden");
+    expect(() => operatorFields(capability, { status: null, dueAt: undefined }, ["status", "dueAt"])).not.toThrow();
     expect(operatorFields(capability, { status: null, dueAt: undefined }, ["status", "dueAt"])).toEqual({ status: null, dueAt: undefined });
   });
 
