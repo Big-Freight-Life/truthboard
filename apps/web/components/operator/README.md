@@ -12,8 +12,8 @@ single-company instance it leaves out Companies (the review queue isn't used the
 (at `/operator/companies` since WS1) shows "Not used on a single-company instance" instead of the queue.
 
 `operator-home.tsx` (WS1) is Operator Home at `/operator`, the operator's landing page (prototype system.js
-`opHomePage`): one row per queue the server counts (`api.workspace.shell.operatorHome`), with the open count and the
-oldest item's age. Counts only, never item details. The read is audited and runs once per visit.
+`opHomePage`): one row per queue the server counts (`api.workspace.shell.operatorHome`), with the open count (shown with a "+" when the
+server's read stopped at its cap, for example "1000+") and the oldest item's age. Counts only, never item details. The read is audited and runs once per visit.
 
 `instance-settings.tsx` (IN1) is Operator → Instance: the company mode (single company is unavailable while two or more
 companies count, rejected ones never do, or while the only one is suspended, with the server's reason), the optional

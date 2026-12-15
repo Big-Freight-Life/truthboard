@@ -3,6 +3,7 @@ import type { Id } from "../_generated/dataModel";
 import type { QueryCtx } from "../_generated/server";
 import {
   OPERATOR_ENUMS,
+  OPERATOR_BASE_FIELDS,
   OPERATOR_FIELD_KINDS,
   OPERATOR_FIELDS,
   OPERATOR_NEVER,
@@ -106,7 +107,7 @@ describe("(Z2) operator operations", () => {
     }
   });
 
-  it("(WS1) Operator Home's payload carries a queue name and two numbers, nothing else", async () => {
+  it("(WS1) Operator Home's payload carries a queue name, two numbers and a capped flag, nothing else", async () => {
     const w = await buildRolesWorld();
     const capability = (await capabilityOf(w, "operator", { op: "operator.home" })) as Capability<OperatorOperation>;
     const row = { queue: "companies", openCount: 2, ageDays: 3, _id: w.ids.job as string, status: "open", companyId: w.ids.company, candidateId: w.ids.candidate, requestText: "Please look again" };
@@ -116,6 +117,14 @@ describe("(Z2) operator operations", () => {
     for (const field of ["candidateId", "requestText"] as const) expect(refusedBy(() => operatorFields(capability, row, ["queue", field]))).toBe("never");
     for (const value of ["Companies", "candidates", "Please look again", ""]) expect(refusedBy(() => operatorFields(capability, { queue: value }, ["queue"]))).toBe("not_enum_value");
     expect(refusedBy(() => operatorFields(capability, { openCount: "2" }, ["openCount"]))).toBe("wrong_kind");
+    // (WS1 follow-up) `capped` is a boolean and nothing else: no text, number or object rides in it.
+    for (const value of [true, false]) expect(operatorFields(capability, { capped: value }, ["capped"])).toEqual({ capped: value });
+    for (const value of ["true", "Please look again", 1, 0, { text: "my words" }, [true]]) expect(refusedBy(() => operatorFields(capability, { capped: value }, ["capped"]))).toBe("wrong_kind");
+    // An operation that didn't add these fields can't carry them.
+    const settings = (await capabilityOf(w, "operator", { op: "instance.settings" })) as Capability<OperatorOperation>;
+    for (const field of ["queue", "openCount", "capped"] as const) expect(refusedBy(() => operatorFields(settings, { [field]: 1 }, [field]))).toBe("not_listed");
+    const support = (await capabilityOf(w, "operator", { op: "operator.support" })) as Capability<OperatorOperation>;
+    for (const field of ["maintenance", "mode", "companyCount", "queue"] as const) expect(refusedBy(() => operatorFields(support, { [field]: 1 }, [field]))).toBe("not_listed");
   });
 
   it("enum fields hold only their operation's listed values, never free text", async () => {
@@ -296,12 +305,22 @@ describe("(Z2) operator operations", () => {
       expect(Object.isFrozen(lists)).toBe(true);
       for (const list of Object.values(lists)) expect(Object.isFrozen(list)).toBe(true);
     }
-    // Every operation's allow-list is all fields with a kind, and every field with a kind is on it, except (WS1)
-    // Operator Home, which carries counts only: the queue, its open count and the oldest item's age.
+    // (WS1 follow-up) Each operation's allow-list is its own: the Z2 base list, plus only the fields its slice added.
+    // Instance settings adds IN1's mode, block reason and company count and WS1's maintenance; Operator Home carries
+    // counts only. No field one operation added reaches another's list.
+    const own: Record<string, readonly string[]> = {
+      "instance.settings": ["mode", "blocked", "companyCount", "maintenance"],
+      "operator.home": ["queue", "openCount", "capped", "ageDays"],
+    };
     for (const [op, fields] of Object.entries(OPERATOR_FIELDS)) {
-      if (op === "operator.home") expect([...fields].sort()).toEqual(["ageDays", "openCount", "queue"]);
-      else expect([...fields].sort()).toEqual(Object.keys(OPERATOR_FIELD_KINDS).sort());
+      if (op === "operator.home") expect([...fields].sort()).toEqual([...own[op]!].sort());
+      else expect([...fields].sort()).toEqual([...OPERATOR_BASE_FIELDS, ...(own[op] ?? [])].sort());
+      expect(Object.isFrozen(fields)).toBe(true);
     }
+    for (const field of ["mode", "blocked", "companyCount", "maintenance", "queue", "openCount", "capped"]) expect(OPERATOR_BASE_FIELDS).not.toContain(field);
+    // Every field with a kind is on some operation's list, and every listed field has a kind.
+    const listed = new Set(Object.values(OPERATOR_FIELDS).flat());
+    expect([...listed].sort()).toEqual(Object.keys(OPERATOR_FIELD_KINDS).sort());
   });
 
   it("operator.aiConfig takes only its two areas", async () => {

@@ -35,9 +35,16 @@ export type WorkspaceView = {
 const PAGE_KEY = /^[a-z][a-z0-9_-]{0,31}$/;
 const TEAM_ROLE_LABEL: Record<TeamRole, AccountLabel> = { admin: "admin", recruiter: "recruiter", hiring_manager: "hiring manager", viewer: "viewer" };
 
+/**
+ * How many of a user's membership rows are read to find the active one. A user has one row per company they ever
+ * joined (a rejoin reuses the row), so this is far above any real account; past it the active one is not found, and
+ * the caller gets the no-company answer, never another company's.
+ */
+export const MEMBERSHIP_SCAN = 100;
+
 /** The caller's one active membership, or `null`. */
-async function activeMembership(ctx: QueryCtx, userId: Doc<"users">["_id"]): Promise<Doc<"memberships"> | null> {
-  const rows = await ctx.db.query("memberships").withIndex("by_user", (q) => q.eq("userId", userId)).take(100);
+export async function activeMembership(ctx: QueryCtx, userId: Doc<"users">["_id"]): Promise<Doc<"memberships"> | null> {
+  const rows = await ctx.db.query("memberships").withIndex("by_user", (q) => q.eq("userId", userId)).take(MEMBERSHIP_SCAN);
   return rows.find((m) => m.status === "active") ?? null;
 }
 
@@ -97,14 +104,17 @@ export async function readOperatorHome(ctx: MutationCtx) {
     const rows = [];
     // Companies waiting for review: submitted and unreviewed. A single-company instance has no review queue (IN1).
     if (companyApprovalRoute(await instanceMode(ctx)) === "operator_review") {
-      const waiting = (await ctx.db.query("companies").withIndex("by_status", (q) => q.eq("status", "unreviewed")).take(HOME_QUEUE_LIMIT))
-        .filter((c) => c.submittedAt !== undefined);
+      const read = await ctx.db.query("companies").withIndex("by_status", (q) => q.eq("status", "unreviewed")).take(HOME_QUEUE_LIMIT);
+      const waiting = read.filter((c) => c.submittedAt !== undefined);
       const oldest = waiting.length ? Math.min(...waiting.map((c) => c.submittedAt!)) : null;
       rows.push(operatorFields(capability, {
         queue: "companies",
         openCount: waiting.length,
+        // When the read stops at the cap there may be more: the page shows the count with a "+", and the age is the
+        // oldest among the companies read (the index is in creation order, so in practice the oldest).
+        capped: read.length === HOME_QUEUE_LIMIT,
         ageDays: oldest === null ? null : Math.max(0, Math.floor((now - oldest) / DAY_MS)),
-      }, ["queue", "openCount", "ageDays"]));
+      }, ["queue", "openCount", "capped", "ageDays"]));
     }
     await appendAudit(ctx, { actorId: actor.userId, action: "operator.home.read", targetKind: "operator", targetId: "home" });
     return rows;

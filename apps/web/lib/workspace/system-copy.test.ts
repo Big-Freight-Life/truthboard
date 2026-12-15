@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { GETTING_STARTED, NAV_MAX, QUEUE, SYSTEM_TITLE, ageLabel, deniedHow, deskNote, homeLead, pageName, signedInAs, splitNav } from './system-copy';
+import { GETTING_STARTED, NAV_MAX, QUEUE, SYSTEM_TITLE, ageLabel, deniedHow, deskNote, homeLead, openCountText, pageName, signedInAs, splitNav } from './system-copy';
 
 // WS1: the shell's and system pages' words, ported from prototype system.js and app.js.
 describe('system pages', () => {
@@ -48,6 +48,12 @@ describe('operator Home and Getting started', () => {
   it('labels counts and ages as the prototype does', () => {
     expect(homeLead(0, 1)).toBe('0 items open across 1 queue.');
     expect(homeLead(1, 2)).toBe('1 item open across 2 queues.');
+    // A count that stopped at the server's read cap shows with a "+".
+    expect(openCountText(1000, true)).toBe('1000+');
+    expect(openCountText(1000, false)).toBe('1000');
+    expect(openCountText(0, false)).toBe('0');
+    expect(homeLead(1000, 1, true)).toBe('1000+ items open across 1 queue.');
+    expect(homeLead(1, 1, true)).toBe('1+ items open across 1 queue.');
     expect(ageLabel(null)).toBe('Nothing waiting');
     expect(ageLabel(0)).toBe('Oldest Today');
     expect(ageLabel(1)).toBe('Oldest 1 day');

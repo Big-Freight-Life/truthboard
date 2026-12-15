@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import { api } from "../_generated/api";
 import schema from "../schema";
 import { modules } from "../test.setup";
+import { HOME_QUEUE_LIMIT, MEMBERSHIP_SCAN } from "./workspace";
 import { insertUser, who } from "./world.test-helper";
 
 /**
@@ -163,6 +164,25 @@ describe("maintenance", () => {
     expect(await w.t.query(api.instance.settings.instance, {})).toMatchObject({ maintenance: false });
   });
 
+  it("fails closed when the setting is ambiguous: two settings rows mean maintenance for every non-operator page", async () => {
+    const w = await buildShellWorld();
+    await w.t.run(async (ctx) => {
+      await ctx.db.insert("instanceSettings", { mode: "multiple", maintenance: false, updatedAt: 1 });
+      await ctx.db.insert("instanceSettings", { mode: "multiple", updatedAt: 2 });
+    });
+    expect((await gate(w, "candidate", "candidate", "home")).decision).toEqual({ kind: "maintenance" });
+    expect((await gate(w, "admin", "recruiter", "company")).decision).toEqual({ kind: "maintenance" });
+    expect((await gate(w, null, "candidate", "home")).decision).toEqual({ kind: "maintenance" });
+    expect((await gate(w, "operator", "operator", "instance")).decision).toEqual({ kind: "open" });
+    expect(await w.t.query(api.instance.settings.instance, {})).toMatchObject({ maintenance: true });
+    expect(await as(w, "operator").mutation(api.instance.settings.read, {})).toMatchObject({ maintenance: "on" });
+    // Like every writer, the toggle refuses the ambiguous setting, so maintenance can't be ended until a row is removed.
+    expect(await outcome(setMaintenance(w, false))).toBe("instance_settings_ambiguous");
+    // One row again: its own value decides.
+    await w.t.run(async (ctx) => { const rows = await ctx.db.query("instanceSettings").collect(); await ctx.db.delete(rows[1]!._id); });
+    expect((await gate(w, "candidate", "candidate", "home")).decision).toEqual({ kind: "open" });
+  });
+
   it("is audited on each change, keeps the mode, and writes nothing when unchanged", async () => {
     const w = await buildShellWorld();
     await setMaintenance(w, false);
@@ -206,13 +226,27 @@ describe("Operator Home", () => {
     await putCompany(w, "Waiting for info", "needs-info", now - 9 * DAY);
     await putCompany(w, "Not submitted", "unreviewed");
     // Submitted and unreviewed only: a needs-info company waits on itself, and an unsubmitted one hasn't asked yet.
-    expect(await home(w)).toEqual([{ queue: "companies", openCount: 2, ageDays: 3 }]);
+    expect(await home(w)).toEqual([{ queue: "companies", openCount: 2, capped: false, ageDays: 3 }]);
     expect((await audit(w)).map((e) => [e.action, e.actorId, e.targetKind, e.targetId])).toEqual([["operator.home.read", w.ids.operator, "operator", "home"]]);
   });
 
   it("says nothing is waiting with a zero count and no age", async () => {
     const w = await buildShellWorld();
-    expect(await home(w)).toEqual([{ queue: "companies", openCount: 0, ageDays: null }]);
+    expect(await home(w)).toEqual([{ queue: "companies", openCount: 0, capped: false, ageDays: null }]);
+  });
+
+  it("says when a count stopped at the read cap, so the page shows it with a plus", async () => {
+    const w = await buildShellWorld();
+    const putMany = (n: number, from: number) => w.t.run(async (ctx) => {
+      for (let i = 0; i < n; i++) await ctx.db.insert("companies", { name: `Co ${from + i}`, nameKey: `co ${from + i}`, website: "", domainVerified: true, status: "unreviewed", revealQuota: 5, submittedAt: Date.now() });
+    });
+    await putMany(HOME_QUEUE_LIMIT - 1, 0);
+    expect(await home(w)).toEqual([{ queue: "companies", openCount: HOME_QUEUE_LIMIT - 1, capped: false, ageDays: 0 }]);
+    await putMany(1, HOME_QUEUE_LIMIT);
+    expect(await home(w)).toEqual([{ queue: "companies", openCount: HOME_QUEUE_LIMIT, capped: true, ageDays: 0 }]);
+    // Past the cap the count stays at the cap: the read is bounded.
+    await putMany(5, HOME_QUEUE_LIMIT + 1);
+    expect(await home(w)).toEqual([{ queue: "companies", openCount: HOME_QUEUE_LIMIT, capped: true, ageDays: 0 }]);
   });
 
   it("hides the Companies queue on a single-company instance", async () => {
@@ -246,6 +280,27 @@ describe("Getting started", () => {
     expect(await companyPage(w)).toMatchObject({ state: "admin", gettingStarted: { dismissed: false, steps: [{ id: "company", done: true }, { id: "verify", done: false }] } });
     await w.t.run((ctx) => ctx.db.patch(w.ids.company, { domainVerified: true }));
     expect(await companyPage(w)).toMatchObject({ gettingStarted: { steps: [{ id: "company", done: true }, { id: "verify", done: true }] } });
+  });
+
+  it("reads a bounded number of the Admin's membership rows; an active one past the scan gets the bare state", async () => {
+    const w = await buildShellWorld();
+    const join = (removed: number) => w.t.run(async (ctx) => {
+      for (let i = 0; i < removed; i++) {
+        const company = await ctx.db.insert("companies", { name: `Old ${i}`, nameKey: `old ${i}`, website: "", domainVerified: true, status: "approved", revealQuota: 5 });
+        await ctx.db.insert("memberships", { companyId: company, userId: w.ids.newcomer, role: "recruiter", status: "removed" });
+      }
+    });
+    await join(MEMBERSHIP_SCAN - 1);
+    await w.t.run((ctx) => ctx.db.insert("memberships", { companyId: w.ids.company, userId: w.ids.newcomer, role: "admin", status: "active" }));
+    expect(await companyPage(w, "newcomer")).toMatchObject({ state: "admin" });
+    // One more old row puts the active one past the scan: never another company's page, only the bare state.
+    await w.t.run(async (ctx) => {
+      const active = (await ctx.db.query("memberships").withIndex("by_user", (q) => q.eq("userId", w.ids.newcomer)).collect()).find((m) => m.status === "active")!;
+      await ctx.db.delete(active._id);
+    });
+    await join(1);
+    await w.t.run((ctx) => ctx.db.insert("memberships", { companyId: w.ids.company, userId: w.ids.newcomer, role: "admin", status: "active" }));
+    expect(await companyPage(w, "newcomer")).toEqual({ state: "forbidden" });
   });
 
   it("saves the Admin's dismissal for that Admin only, and undoes it", async () => {

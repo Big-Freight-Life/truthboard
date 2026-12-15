@@ -62,8 +62,12 @@ export function ageLabel(days: number | null): string {
   if (days === null) return 'Nothing waiting';
   return `Oldest ${days === 0 ? 'Today' : days === 1 ? '1 day' : `${days} days`}`;
 }
-export function homeLead(total: number, queues: number): string {
-  return `${total} ${total === 1 ? 'item' : 'items'} open across ${queues} ${queues === 1 ? 'queue' : 'queues'}.`;
+/** A queue's open count; a count that stopped at the server's read cap shows with a "+" (for example "1000+"). */
+export function openCountText(count: number, capped: boolean): string {
+  return capped ? `${count}+` : `${count}`;
+}
+export function homeLead(total: number, queues: number, capped = false): string {
+  return `${openCountText(total, capped)} ${total === 1 && !capped ? 'item' : 'items'} open across ${queues} ${queues === 1 ? 'queue' : 'queues'}.`;
 }
 
 /** Getting started's steps (prototype `gsSteps`): the label and where each one is done. */
