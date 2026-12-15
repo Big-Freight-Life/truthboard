@@ -8,6 +8,7 @@
  * @module
  */
 
+import type * as authz_aiRatings from "../authz/aiRatings.js";
 import type * as authz_candidate from "../authz/candidate.js";
 import type * as authz_candidateAccount from "../authz/candidateAccount.js";
 import type * as authz_companies from "../authz/companies.js";
@@ -72,6 +73,7 @@ import type * as identity_verifiedEmail from "../identity/verifiedEmail.js";
 import type * as identity_webhooks from "../identity/webhooks.js";
 import type * as instance_settings from "../instance/settings.js";
 import type * as policy_policies from "../policy/policies.js";
+import type * as ratings_settings from "../ratings/settings.js";
 import type * as schemaCompose from "../schemaCompose.js";
 import type * as workspace_shell from "../workspace/shell.js";
 
@@ -82,6 +84,7 @@ import type {
 } from "convex/server";
 
 declare const fullApi: ApiFromModules<{
+  "authz/aiRatings": typeof authz_aiRatings;
   "authz/candidate": typeof authz_candidate;
   "authz/candidateAccount": typeof authz_candidateAccount;
   "authz/companies": typeof authz_companies;
@@ -146,6 +149,7 @@ declare const fullApi: ApiFromModules<{
   "identity/webhooks": typeof identity_webhooks;
   "instance/settings": typeof instance_settings;
   "policy/policies": typeof policy_policies;
+  "ratings/settings": typeof ratings_settings;
   schemaCompose: typeof schemaCompose;
   "workspace/shell": typeof workspace_shell;
 }>;

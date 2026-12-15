@@ -288,6 +288,33 @@ export const authzTables = {
     updatedAt: v.number(),
   }).index("by_user", ["userId"]),
 
+  // CP1: the operator's AI ratings list, one row per state at most (rows that disagree count as off). No row means off:
+  // every "on" is an operator's audited choice. The note (who signed off and why) is stored and never shown back to
+  // anyone, because operator payloads carry no free text. Written only by convex/authz/aiRatings.ts.
+  ratingStates: defineTable({
+    state: v.string(),
+    on: v.boolean(),
+    changedBy: v.union(v.id("users"), v.literal("system")),
+    changedAt: v.number(),
+    note: v.optional(v.string()),
+  }).index("by_state", ["state"]),
+
+  // CP1: the one audit pause. One row at most (two or more count as paused). JM1 sets it on any provider, model,
+  // threshold or question-set change; only recording a new bias audit (who audited and when) lifts it. Written only by
+  // convex/authz/aiRatings.ts.
+  aiPause: defineTable({
+    paused: v.boolean(),
+    reason: v.optional(v.union(v.literal("provider"), v.literal("model"), v.literal("threshold"), v.literal("question_set"))),
+    pausedSince: v.optional(v.number()),
+    pausedBy: v.optional(v.union(v.id("users"), v.literal("system"))),
+    // The last bias audit recorded: who audited (free text, never shown back), the audit date, who recorded it and when.
+    auditedBy: v.optional(v.string()),
+    auditedOn: v.optional(v.number()),
+    auditRecordedBy: v.optional(v.id("users")),
+    auditRecordedAt: v.optional(v.number()),
+    updatedAt: v.number(),
+  }),
+
   // IN1: incidents the operator posts to the public status page (prototype fulfil.js). Operator-written, public text.
   incidents: defineTable({
     title: v.string(),

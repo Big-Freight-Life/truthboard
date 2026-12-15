@@ -22,6 +22,7 @@
  *     enforces it). `self.*` operations reach only the caller's own rows (the capability carries the caller's user
  *     id, never one from the request). `public.*` operations are read-only and carry no actor at all.
  */
+import { PAUSE_REASONS, RATING_LOCATIONS } from "@truthboard/core";
 import type { Id } from "../_generated/dataModel";
 
 declare const capabilityBrand: unique symbol;
@@ -107,8 +108,11 @@ export type AuthzRequest =
   // ----- Z2 (rev 9). Every operation below is operator-only, a company's own, the caller's own, or public. -----
   /** (Z2) Instance settings: company mode, instance name, maintenance, incidents, subprocessor notices (IN1, WS1). */
   | { op: "instance.settings" }
-  /** (Z2) AI configuration: the three assistants (AG1) or the judgment model and its question sets (JM1). */
-  | { op: "operator.aiConfig"; area: "agent" | "judgment" }
+  /**
+   * (Z2) AI configuration: the three assistants (AG1), the judgment model and its question sets (JM1), or (CP1) the
+   * AI ratings switch: the states list and the audit pause.
+   */
+  | { op: "operator.aiConfig"; area: "agent" | "judgment" | "ratings" }
   /** (Z2) The support inbox (SP1). Operator only. */
   | { op: "operator.support" }
   /** (Z2) Reports and takedown actions (RP1). Operator only; no excerpt text (see the README's open question). */
@@ -159,6 +163,11 @@ export type AuthzRequest =
   | { op: "public.instance" }
   /** (Z2) Published policy versions (RC1). Read-only, anyone, signed in or not. */
   | { op: "public.policyVersions" }
+  /**
+   * (CP1) Which states have AI ratings on and whether an audit pause is in force: what every rating surface and the job
+   * editor read. Read-only, anyone; never who changed it or their note.
+   */
+  | { op: "public.ratingStates" }
   /**
    * (J1) Company setup: a signed-in recruiter who is an active member of no company creates a company or accepts an
    * invitation sent to their verified work email. The capability carries their user id, from the session.
@@ -243,6 +252,18 @@ export const OPERATOR_FIELD_KINDS = Object.freeze({
   capped: "boolean",
   // WS1: whether the operator turned maintenance on (instance settings).
   maintenance: "enum",
+  // CP1: a state on the AI ratings list, whether ratings are on there, and who last changed it; the audit pause, why
+  // and since when, and when a bias audit was last recorded (the audit date and who recorded it). Never the note or
+  // the auditor's name: those are free text.
+  state: "enum",
+  ratingsOn: "boolean",
+  changedBy: "id",
+  paused: "boolean",
+  pauseReason: "enum",
+  pausedSince: "number",
+  auditedOn: "number",
+  auditRecordedAt: "number",
+  auditRecordedBy: "id",
 } as const);
 export type OperatorField = keyof typeof OPERATOR_FIELD_KINDS;
 export type OperatorEnumField = { [F in OperatorField]: (typeof OPERATOR_FIELD_KINDS)[F] extends "enum" ? F : never }[OperatorField];
@@ -259,7 +280,10 @@ export const OPERATOR_BASE_FIELDS: readonly OperatorField[] = Object.freeze([
 export const OPERATOR_FIELDS: Readonly<Record<OperatorOperation, readonly OperatorField[]>> = Object.freeze({
   // IN1 and WS1 fields are this operation's own: the mode, why single is unavailable, the company count, maintenance.
   "instance.settings": Object.freeze([...OPERATOR_BASE_FIELDS, "mode", "blocked", "companyCount", "maintenance"] as OperatorField[]),
-  "operator.aiConfig": OPERATOR_BASE_FIELDS,
+  // CP1 fields are this operation's own: the states list and the audit pause.
+  "operator.aiConfig": Object.freeze([
+    ...OPERATOR_BASE_FIELDS, "state", "ratingsOn", "changedBy", "paused", "pauseReason", "pausedSince", "auditedOn", "auditRecordedAt", "auditRecordedBy",
+  ] as OperatorField[]),
   "operator.support": OPERATOR_BASE_FIELDS,
   "operator.reports": OPERATOR_BASE_FIELDS,
   "operator.dataRequests": OPERATOR_BASE_FIELDS,
@@ -285,7 +309,13 @@ export const OPERATOR_ENUMS: Readonly<Record<OperatorOperation, Readonly<Partial
     maintenance: values("on", "off"),
   }),
   // AG1, JM1
-  "operator.aiConfig": Object.freeze({ kind: values("job_description", "criteria", "evidence_gathering", "judgment"), status: values("draft", "live", "archived") }),
+  "operator.aiConfig": Object.freeze({
+    kind: values("job_description", "criteria", "evidence_gathering", "judgment"),
+    status: values("draft", "live", "archived"),
+    // CP1: the job locations (states, D.C., territories and New York City) and why ratings are paused.
+    state: values(...RATING_LOCATIONS.map(([code]) => code)),
+    pauseReason: values(...PAUSE_REASONS),
+  }),
   // SP1 (the private-information topic goes to Reports instead)
   "operator.support": Object.freeze({ topic: values("account", "company", "candidate", "employer", "accessibility", "other"), status: values("open", "assigned", "resolved") }),
   // RP1
@@ -337,7 +367,7 @@ export const REQUEST_ENUMS = Object.freeze({
   "employer.jobs": Object.freeze({ access: Object.freeze(["draft", "publish"] as const) }),
   "employer.inviteTallies": Object.freeze({ view: Object.freeze(["job", "ownReferral"] as const) }),
   "employer.humanRating": Object.freeze({ access: Object.freeze(["give", "read"] as const) }),
-  "operator.aiConfig": Object.freeze({ area: Object.freeze(["agent", "judgment"] as const) }),
+  "operator.aiConfig": Object.freeze({ area: Object.freeze(["agent", "judgment", "ratings"] as const) }),
 }) satisfies { readonly [Op in Operation]?: { readonly [F in Exclude<keyof RequestFor<Op>, "op">]?: readonly RequestFor<Op>[F][] } };
 
 /** (Z2) Operations anyone may ask, signed in or not. Read-only; their capability carries no actor. */
