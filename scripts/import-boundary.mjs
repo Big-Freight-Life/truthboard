@@ -25,7 +25,7 @@ export const PROTECTED = new Set([
   'companies', 'memberships', 'jobs', 'candidateSettings', 'blocks', 'revealGrants', 'eligibilityDecisions', 'auditLog', 'accessLog',
   // Z1 (rev 8): employer workflow tables. Some land with later slices; they are registered now so no slice can create
   // or read them outside convex/authz.
-  'jobAccess', 'shares', 'comments', 'interviewRounds', 'interviewFeedback', 'jobRequests', 'companySettings', 'revealOks',
+  'jobAccess', 'shares', 'comments', 'interviewRounds', 'interviewFeedback', 'jobRequests', 'companySettings', 'companyAudit', 'revealOks',
   'inviteLinks', 'inviteTallies', 'reportTimes', 'instanceSettings',
   // SC1: the migration record. Only convex/authz/migrations.ts writes it.
   'migrations',

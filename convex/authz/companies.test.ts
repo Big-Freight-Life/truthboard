@@ -664,3 +664,44 @@ describe("every J1 writer checks its capability (Z2 guards)", () => {
     expect(await w.t.run(async (ctx) => (await ctx.db.query("companies").collect()).length)).toBe(1);
   });
 });
+
+describe("company and team changes go in the company's own audit log (E1, spec 6h)", () => {
+  const entries = (w: World, id: Id<"companies">) =>
+    w.t.run(async (ctx) => (await ctx.db.query("companyAudit").withIndex("by_company", (q) => q.eq("companyId", id)).collect()).map((e) => ({ actorId: e.actorId, area: e.area, action: e.action, changes: e.changes ?? [] })));
+
+  it("records creating the company, each profile change with old and new values, and nothing for a save that changes nothing", async () => {
+    const w = await buildCompanyWorld();
+    const id = await create(w);
+    expect(await entries(w, id)).toEqual([{ actorId: w.ids.sam, area: "company", action: "company.created", changes: [] }]);
+    await ok(as(w, "sam").mutation(api.employer.company.updateProfile, { companyId: id, ...PROFILE }));
+    expect(await entries(w, id)).toHaveLength(1);
+    await ok(as(w, "sam").mutation(api.employer.company.updateProfile, { companyId: id, ...PROFILE, city: "Dallas", size: "51–200" }));
+    expect((await entries(w, id))[1]).toEqual({ actorId: w.ids.sam, area: "company", action: "company.profile", changes: [{ field: "size", from: "11–50", to: "51–200" }, { field: "city", from: "Austin", to: "Dallas" }] });
+  });
+
+  it("records invitations, cancellations, joining, removals, review steps, and operator decisions without their reason", async () => {
+    const w = await buildCompanyWorld();
+    const id = await create(w);
+    await verify(w, id);
+    await ok(as(w, "sam").mutation(api.employer.company.invite, { companyId: id, email: EMAILS.lee!, role: "recruiter", jobIds: [] }));
+    await ok(as(w, "sam").mutation(api.employer.company.invite, { companyId: id, email: EMAILS.pat!, role: "admin", jobIds: [] }));
+    const invitations = await w.t.run((ctx) => ctx.db.query("invitations").collect());
+    const pat = invitations.find((i) => i.email === EMAILS.pat)!;
+    await ok(as(w, "sam").mutation(api.employer.company.cancelInvitation, { companyId: id, invitationId: pat._id }));
+    await ok(as(w, "lee").mutation(api.employer.company.acceptInvitation, { invitationId: invitations.find((i) => i.email === EMAILS.lee)!._id }));
+    const lee = (await w.t.run((ctx) => ctx.db.query("memberships").collect())).find((m) => m.userId === w.ids.lee)!;
+    await ok(as(w, "sam").mutation(api.employer.company.removeMember, { companyId: id, membershipId: lee._id }));
+    await w.t.withIdentity({ subject: "operator", issuer: ISSUER }).mutation(api.authz.operatorCompanies.review, { companyId: id, outcome: "needs-info", reason: "Registry lookup found no match", message: "Please share your business registration." });
+    await ok(as(w, "sam").mutation(api.employer.company.replyToReviewer, { companyId: id, text: "Attached." }));
+    const log = await entries(w, id);
+    expect(log.map((e) => e.action)).toEqual([
+      "company.created", "company.domain.verified", "team.invited", "team.invited", "team.invite.cancelled", "team.joined", "team.removed", "company.review.needs-info", "company.review.reply",
+    ]);
+    expect(log.find((e) => e.action === "team.invited")).toMatchObject({ area: "team", changes: [{ field: "member", from: "", to: EMAILS.lee }, { field: "role", from: "", to: "recruiter" }] });
+    expect(log.find((e) => e.action === "team.joined")).toMatchObject({ actorId: w.ids.lee });
+    expect(log.find((e) => e.action === "team.removed")).toMatchObject({ actorId: w.ids.sam, changes: [{ field: "member", from: EMAILS.lee, to: "" }] });
+    const operator = log.find((e) => e.action === "company.review.needs-info")!;
+    expect(operator.actorId).toBeUndefined();
+    expect(JSON.stringify(log)).not.toContain("Registry lookup");
+  });
+});
