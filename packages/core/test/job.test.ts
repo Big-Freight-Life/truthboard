@@ -611,6 +611,12 @@ describe("the clarity check", () => {
         "Applicants twenty to thirty.",
         "Applicants twenty-five to thirty-five only.",
         "We want people who are twenty-eight.",
+        // Straight after the person word, a range needs its noun or unit next, with no words between (round 2).
+        "Applicants 25-35 should send resumes.",
+        "Candidates 25-35 get priority interviews.",
+        "Applicants 25 to 35 receive offers.",
+        "Ideally you are 25 to 35.",
+        "We want candidates who will be 28.",
         "Applicants 25 to 35 of age.",
         "We hire regardless of age. Applicants 25 to 35 get priority.",
       ]) {
@@ -662,7 +668,33 @@ describe("the clarity check", () => {
         "Candidates with 20+ years.",
         "Someone with 15+ yrs.",
         "You are twenty minutes from downtown.",
+        "You are 15 to 20 minutes from downtown.",
+        "People here are 10 to 15 minutes from the office.",
       ]) {
+        expect(blocks(s), s).toBe(false);
+      }
+    });
+
+    it("never lets a preference, limit or age word stand before a count's noun (J2 follow-up, round 2)", () => {
+      for (const word of ["only", "preferred", "ideally", "are", "is", "be", "who", "or", "and", "to", "than", "under", "over", "older", "year", "years", "yrs"]) {
+        const s = `We seek candidates, ideally 25-35 ${word} as interns.`;
+        expect(blocks(s), s).toBe(true);
+      }
+    });
+
+    it("blocks a number then 'and/or under, over, younger, older, below or above' (J2 follow-up, round 2)", () => {
+      for (const s of [
+        "Applicants 30 and under.",
+        "Candidates 50 and over.",
+        "Applicants 30 or younger.",
+        "Applicants thirty and under.",
+        "Candidates 40 or older.",
+        "Applicants 30 or below.",
+        "Hires 21 and above only.",
+      ]) {
+        expect(blocks(s), s).toBe(true);
+      }
+      for (const s of ["Items $30 and under ship free.", "We answer within 30 or under minutes.", "Teams of 10 or more."]) {
         expect(blocks(s), s).toBe(false);
       }
     });

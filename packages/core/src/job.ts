@@ -166,7 +166,16 @@ const COUNT_LEAD = String.raw`(?!(?:only|prefer\w*|ideal\w*|are|is|be|who|or|and
  * A unit, "of", a slash ("50/50") or a plural noun other than years, after a number that follows a person, perhaps with
  * up to two words first ("of age" is an age word).
  */
-const PERSON_COUNT = String.raw`(?![\s+]*(?:%|/|${YEARS_OF_WORK}|(?:${COUNT_LEAD}){0,2}(?:(?:of|${MEASURE_UNITS})\b|(?!(?:${NOT_A_NOUN}|years|yrs)\b)[a-z]+s\b)))`;
+const countAfter = (leads: string) =>
+  String.raw`[\s+]*(?:%|/|${YEARS_OF_WORK}|${leads}(?:(?:of|${MEASURE_UNITS})\b|(?!(?:${NOT_A_NOUN}|years|yrs)\b)[a-z]+s\b))`;
+/** A count straight after the number, with no words before its noun or unit. */
+const COUNT_AFTER = countAfter("");
+/** A count with up to two words before its noun or unit. */
+const COUNT_AFTER_LEADS = countAfter(String.raw`(?:${COUNT_LEAD}){0,2}`);
+/** Not a count, words allowed before the noun: for a number a few words after the person ("hires get 15-20 paid vacation days"). */
+const PERSON_COUNT = String.raw`(?!${COUNT_AFTER_LEADS})`;
+/** Not a count, no words allowed before the noun: for a number straight after the person ("Candidates 25-35 get priority interviews"). */
+const NEXT_TO_PERSON_COUNT = String.raw`(?!${COUNT_AFTER})`;
 /** A person, before under/over N: then the number is an age unless a unit follows ("candidates over 50 need not apply"). */
 const PERSON_BEFORE = String.raw`(?:anyone|anybody|someone|somebody|nobody|everyone|people|persons?|candidates?|applicants?|hires?|workers?|individuals?|graduates?|those|men|women)`;
 /** A two-digit number that is not part of money, a longer number or a decimal ("$50-60", "2020", "1.25"). */
@@ -178,9 +187,25 @@ const PERSON_NUMBER = String.raw`(?:${TWO_DIGITS}|${SPELLED_AGE})`;
  * "twenty to thirty"), "NN+" or "who are NN", with no count or measure after it: "Applicants 25-35 only", "We want
  * people who are 28", "Candidates 21+". "NN+ years" is experience unless "old" follows. "You" counts only as "you are
  * NN" or "you're NN", so duty text ("you will handle 20-30 inbound tickets") is not an age. Not "candidates with 20+
- * years of experience" or "hires get 15-20 paid vacation days".
+ * years of experience" or "hires get 15-20 paid vacation days". Straight after the person word the count's noun or unit
+ * must come next ("Candidates 25-35 get priority interviews" is an age); a few words later, up to two words may come
+ * before it. A range of measures after "are NN" is not an age ("you are 15 to 20 minutes from downtown").
  */
-const PERSON_AGE_NUMBER = String.raw`(?:${PERSON_BEFORE}(?:[^\w.;!?\n]+[\w'’-]+){0,3}?[^\w.;!?\n]+(?:${TWO_DIGITS}\s*(?:-|–|—|to)\s*${TWO_DIGITS}${PERSON_COUNT}|${SPELLED_AGE}(?:\s*[–—]\s*|\s+(?:-|to)\s+)${SPELLED_AGE}${PERSON_COUNT}|${TWO_DIGITS}(?=\s*\+(?!\s*(?:years?|yrs)\b(?![\s-]*olds?\b))${PERSON_COUNT})|(?:who\s+(?:are|is)|are|is|be)\s+${PERSON_NUMBER}${PERSON_COUNT})|you(?:\s+are|['’]re)\s+${PERSON_NUMBER}${PERSON_COUNT})`;
+const personNumber = (notCount: string, count: string) =>
+  [
+    String.raw`${TWO_DIGITS}\s*(?:-|–|—|to)\s*${TWO_DIGITS}${notCount}`,
+    String.raw`${SPELLED_AGE}(?:\s*[–—]\s*|\s+(?:-|to)\s+)${SPELLED_AGE}${notCount}`,
+    String.raw`${TWO_DIGITS}(?=\s*\+(?!\s*(?:years?|yrs)\b(?![\s-]*olds?\b))${notCount})`,
+    String.raw`(?:who\s+(?:are|is)|are|is|be)\s+${onePersonNumber(notCount, count)}`,
+  ].join("|");
+/** "NN", but not the start of a range of measures ("15 to 20 minutes"). */
+const onePersonNumber = (notCount: string, count: string) =>
+  String.raw`${PERSON_NUMBER}(?!\s*(?:-|–|—|to)\s*${PERSON_NUMBER}${count})${notCount}`;
+/** Between words in one sentence. */
+const IN_SENTENCE = String.raw`[^\w.;!?\n]+`;
+const PERSON_AGE_NUMBER = String.raw`(?:${PERSON_BEFORE}(?:${IN_SENTENCE}(?:${personNumber(NEXT_TO_PERSON_COUNT, COUNT_AFTER)})|(?:${IN_SENTENCE}[\w'’-]+){1,3}?${IN_SENTENCE}(?:${personNumber(PERSON_COUNT, COUNT_AFTER_LEADS)}))|you(?:\s+are|['’]re)\s+${onePersonNumber(NEXT_TO_PERSON_COUNT, COUNT_AFTER)})`;
+/** A two-digit or spelled-out number, then "and/or" a comparison: "30 and under", "50 or over", "thirty or younger". */
+const NUMBER_THEN_COMPARE = String.raw`(?:${TWO_DIGITS}|${SPELLED_AGE})\s+(?:and|or)\s+(?:under|over|younger|older|below|above)\b${COUNT_OR_MEASURE}`;
 const DECADES = String.raw`(?:twenties|thirties|forties|fifties|sixties|seventies|eighties|nineties|[2-9]0s)`;
 
 /**
@@ -193,6 +218,7 @@ const DECADES = String.raw`(?:twenties|thirties|forties|fifties|sixties|seventie
  * - under, over, below, above, younger than or older than a two-digit or spelled-out number that isn't a count or a
  *   measure ("applicants must be under 30", "over 50 is too old"; not "over 40 hours", "under 50 lbs", "over 20
  *   companies", "over 30 of our customers", "over 10 million users": round 4), also "under 30s" and "the over-50s";
+ * - a number then "and/or" a comparison: "30 and under", "50 or over", "thirty or younger" (not "$30 and under");
  * - N years old, N years of age, N yrs old, a 30-year-old;
  * - "in their twenties", "late thirties", "mid-forties", "their 20s";
  * - then the age words. A bare "age", "ages" or "aged" may be part of an equal-opportunity statement (see
@@ -206,6 +232,7 @@ const AGE_RULE = new RegExp(
       String.raw`(?:be|are|is)\s+${AGE_COMPARE}\s+${AGE_NUMBER}\s*(?:years?|yrs)`,
       String.raw`${PERSON_BEFORE}\s+${AGE_COMPARE}\s+${AGE_NUMBER}\b${PERSON_UNIT}`,
       PERSON_AGE_NUMBER,
+      NUMBER_THEN_COMPARE,
       String.raw`${AGE_COMPARE}[\s-]+${AGE_NUMBER}(?:['’]?s)?\b${COUNT_OR_MEASURE}`,
       String.raw`\d+[\s-]*(?:years?|yrs)\.?[\s-]+(?:old|of age)`,
       String.raw`(?:in\s+(?:their|your|his|her)\s+|(?:early|mid|late)[- ])${DECADES}`,
