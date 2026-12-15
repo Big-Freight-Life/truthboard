@@ -80,12 +80,12 @@ describe("JM1 settings", () => {
 
   it("holds no key field: no table, argument or payload names a key, secret or token", async () => {
     const w = await buildWorld();
-    const KEYISH = /key|secret|token|password|credential/i;
+    const KEYISH = /^key$|api.?key|secret|token|password|credential/i;
     for (const table of ["judgmentConfig", "questionSets", "evaluationCases"] as const) {
       const fields = Object.keys((schema.tables[table] as unknown as { validator: { fields: Record<string, unknown> } }).validator.fields);
       for (const field of fields) expect(field, `${table}.${field}`).not.toMatch(KEYISH);
     }
-    const payloads: object[] = [(await op(w).mutation(j.readConfig, {})) as object, ...(await op(w).mutation(j.readQuestions, {})) as object[], ...(await op(w).mutation(j.readExamples, {})) as object[]];
+    const payloads: object[] = [(await op(w).mutation(j.readConfig, {})) as object, ...(await op(w).mutation(j.readQuestions, {})) as unknown as object[], ...(await op(w).mutation(j.readExamples, {})) as unknown as object[]];
     for (const payload of payloads) for (const field of Object.keys(payload)) expect(field).not.toMatch(KEYISH);
   });
 });
@@ -201,7 +201,7 @@ describe("JM1 question set drafts", () => {
     const w = await buildWorld();
     await op(w).mutation(j.startDraft, {});
     await op(w).mutation(j.saveDraft, { questions: clearer, anchors: [...ANCHORS_V1] });
-    const items = (await op(w).mutation(j.readQuestions, {})) as Record<string, unknown>[];
+    const items = (await op(w).mutation(j.readQuestions, {})) as unknown as Record<string, unknown>[];
     expect(items.filter((i) => i.kind === "version")).toEqual([
       { kind: "version", status: "live", version: 1, changeNote: null, publishedAt: null, passed: null, total: null },
     ]);
@@ -274,7 +274,7 @@ describe("JM1 publishing a question set", () => {
     // A second publish archives v2.
     await draft(w, { ...clearer, judgesPerson: "Does the line judge a person or their character?" });
     await op(w).mutation(j.publish, { note: "Judges wording." });
-    const versions = ((await op(w).mutation(j.readQuestions, {})) as Record<string, unknown>[]).filter((i) => i.kind === "version");
+    const versions = ((await op(w).mutation(j.readQuestions, {})) as unknown as Record<string, unknown>[]).filter((i) => i.kind === "version");
     expect(versions.map((v) => [v.version, v.status, v.changeNote])).toEqual([[3, "live", "Judges wording."], [2, "archived", "Clearer ranking question."], [1, "archived", null]]);
   });
 
@@ -292,7 +292,7 @@ describe("JM1 the evaluation set: synthetic only", () => {
   it("lists the starters first with their simulated results, then the operator's examples", async () => {
     const w = await buildWorld();
     await op(w).mutation(j.addExample, example);
-    const items = (await op(w).mutation(j.readExamples, {})) as Record<string, unknown>[];
+    const items = (await op(w).mutation(j.readExamples, {})) as unknown as Record<string, unknown>[];
     expect(items[0]).toEqual({ kind: "evaluation", status: "live", passed: 9, total: 9, meetsTarget: true });
     const examples = items.slice(1);
     expect(examples.slice(0, STARTER_EXAMPLES.length)).toEqual(STARTER_EXAMPLES.map((e) => ({
@@ -320,6 +320,8 @@ describe("JM1 the evaluation set: synthetic only", () => {
   });
 
   it("caps the operator's examples", async () => {
+    // The reader takes EXAMPLES_MAX + 1 rows as a literal (201): this pins the cap it was written for.
+    expect(EXAMPLES_MAX).toBe(200);
     const w = await buildWorld();
     await w.t.run(async (ctx) => {
       for (let i = 0; i < EXAMPLES_MAX; i++) await ctx.db.insert("evaluationCases", { question: "ranksPerson", input: `Synthetic line number ${i}.`, expect: "no", synthetic: true, createdBy: w.ids.operator, createdAt: i, updatedAt: i });

@@ -349,3 +349,32 @@ describe("e2e seed: WS1 maintenance cleanup", () => {
     expect(await t.run((ctx) => ctx.db.query("instanceSettings").collect())).toEqual([expect.objectContaining({ maintenance: true })]);
   });
 });
+
+describe("e2e seed: JM1 Judgment model cleanup", () => {
+  beforeEach(() => {
+    vi.stubEnv("TRUTHBOARD_E2E_SEED", "1");
+    vi.stubEnv("CONVEX_CLOUD_URL", "http://127.0.0.1:3210");
+  });
+  afterEach(() => vi.unstubAllEnvs());
+
+  it("removes the settings, every question set and every example, only behind the gates", async () => {
+    const t = convexTest(schema, modules);
+    const clear = () => t.mutation(internal.authz.e2eSeed.clearJudgment, {});
+    expect(await clear()).toEqual({ removed: 0 });
+    await t.run(async (ctx) => {
+      const user = await ctx.db.insert("users", { role: "operator", createdAt: 1 });
+      await ctx.db.insert("judgmentConfig", { provider: "jev", model: "jev-1.14.0", yes: 0.8, no: 0.2, dailyCap: 1, monthlyBudget: 1, updatedBy: user, updatedAt: 1 });
+      const questions = { excerptSupportsClaim: "a?", ageWording: "a?", contradiction: "a?", vagueRequirement: "a?", missingPayRange: "a?", evidencePresent: "a?", rubricRating: "a?", recommendsAction: "a?", judgesPerson: "a?", ranksPerson: "a?", namesProtectedCharacteristic: "a?" };
+      for (const status of ["draft", "live", "archived"] as const) await ctx.db.insert("questionSets", { status, version: 2, questions, anchors: [], createdBy: user, createdAt: 1, updatedAt: 1 });
+      await ctx.db.insert("evaluationCases", { question: "ranksPerson", input: "Synthetic line here.", expect: "no", synthetic: true, createdBy: user, createdAt: 1, updatedAt: 1 });
+    });
+    vi.stubEnv("CONVEX_CLOUD_URL", "https://happy-animal-123.convex.cloud");
+    expect(await outcome(clear())).toMatch(/non-local/);
+    vi.stubEnv("CONVEX_CLOUD_URL", "http://127.0.0.1:3210");
+    vi.stubEnv("TRUTHBOARD_E2E_SEED", "0");
+    expect(await outcome(clear())).toMatch(/not enabled/);
+    vi.stubEnv("TRUTHBOARD_E2E_SEED", "1");
+    expect(await clear()).toEqual({ removed: 5 });
+    expect(await t.run(async (ctx) => [...(await ctx.db.query("judgmentConfig").collect()), ...(await ctx.db.query("questionSets").collect()), ...(await ctx.db.query("evaluationCases").collect())])).toEqual([]);
+  });
+});

@@ -11,7 +11,7 @@ export function runSeed(name: 'seedCandidate' | 'seedCompany' | 'seedOperator', 
 }
 
 /** Runs an e2e seed that returns data, and parses the JSON result the Convex CLI prints. Local deployment only. */
-export function runSeedJson<T>(name: 'isolateInstanceFixture' | 'restoreCompanies' | 'endMaintenance' | 'clearPolicies' | 'resetInstanceToMultiple' | 'clearRatings' | 'pauseRatings', args: unknown): T {
+export function runSeedJson<T>(name: 'isolateInstanceFixture' | 'restoreCompanies' | 'endMaintenance' | 'clearPolicies' | 'resetInstanceToMultiple' | 'clearRatings' | 'pauseRatings' | 'clearJudgment', args: unknown): T {
   const out = execFileSync('npx', ['convex', 'run', `authz/e2eSeed:${name}`, JSON.stringify(args)], { cwd: repoRoot, encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] });
   return JSON.parse(out) as T;
 }
