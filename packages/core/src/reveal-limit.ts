@@ -19,22 +19,48 @@ export type RevealAllowance =
   | { allowed: true; limit: number; used: number }
   | { allowed: false; limit: number; kind: RevealLimitKind; reopensAt: number };
 
+const HOUR = 3_600_000;
+const DAY = 24 * HOUR;
+const CST = -6 * HOUR;
+const CDT = -5 * HOUR;
+
+/** The day of the month of the nth Sunday (1-based) of a month (0-based), in a year. */
+function nthSunday(year: number, month: number, n: number): number {
+  const firstWeekday = new Date(Date.UTC(year, month, 1)).getUTCDay();
+  return 1 + ((7 - firstWeekday) % 7) + 7 * (n - 1);
+}
+
+/** Central's offset from UTC at an instant: daylight time from 2 AM CST on the second Sunday in March to 2 AM CDT on the first Sunday in November. */
+function centralOffset(at: number): number {
+  const year = new Date(at).getUTCFullYear();
+  const starts = Date.UTC(year, 2, nthSunday(year, 2, 2), 2) - CST;
+  const ends = Date.UTC(year, 10, nthSunday(year, 10, 1), 2) - CDT;
+  return at >= starts && at < ends ? CDT : CST;
+}
+
 /** The Central calendar day an instant falls in, as YYYY-MM-DD. */
-export function centralDay(_at: number): string {
-  throw new Error("B1 contract stub");
+export function centralDay(at: number): string {
+  return new Date(at + centralOffset(at)).toISOString().slice(0, 10);
 }
 
 /** The instant reveals open again after a refusal at `at`: the next Central midnight. */
-export function nextCentralMidnight(_at: number): number {
-  throw new Error("B1 contract stub");
+export function nextCentralMidnight(at: number): number {
+  const local = new Date(at + centralOffset(at));
+  const nextLocalMidnight = Date.UTC(local.getUTCFullYear(), local.getUTCMonth(), local.getUTCDate()) + DAY;
+  // Midnight is never inside a change hour (they happen at 2 AM), so the offset just before it is the one at it.
+  return nextLocalMidnight - centralOffset(nextLocalMidnight - HOUR * 3);
 }
 
-/** The limit in force: the safety limit, or a lower whole operator quota. */
-export function effectiveRevealLimit(_quota: number | null): { limit: number; kind: RevealLimitKind } {
-  return { limit: 0, kind: "safety" };
+/** The limit in force: the safety limit, or a lower whole operator quota. A quota that isn't a whole count allows none. */
+export function effectiveRevealLimit(quota: number | null): { limit: number; kind: RevealLimitKind } {
+  if (quota === null) return { limit: REVEAL_SAFETY_LIMIT, kind: "safety" };
+  if (!Number.isSafeInteger(quota) || quota < 0) return { limit: 0, kind: "quota" };
+  return quota < REVEAL_SAFETY_LIMIT ? { limit: quota, kind: "quota" } : { limit: REVEAL_SAFETY_LIMIT, kind: "safety" };
 }
 
-/** Whether one more reveal fits today, given how many the company already made today. Deny-all until B1 lands. */
-export function revealAllowance(_used: number, _quota: number | null, at: number): RevealAllowance {
-  return { allowed: false, limit: 0, kind: "safety", reopensAt: at };
+/** Whether one more reveal fits today, given how many the company already made today. An unreadable count refuses. */
+export function revealAllowance(used: number, quota: number | null, at: number): RevealAllowance {
+  const { limit, kind } = effectiveRevealLimit(quota);
+  if (Number.isSafeInteger(used) && used >= 0 && used < limit) return { allowed: true, limit, used: used + 1 };
+  return { allowed: false, limit, kind, reopensAt: nextCentralMidnight(at) };
 }

@@ -36,6 +36,17 @@ export function SetupLink() {
   return <AccountAction className="link">{closed ? 'Sign in to hire' : 'Set up your company'} <Icon kind="arrow" /></AccountAction>;
 }
 
+/**
+ * (B1) For employers' call to action (employers.js `setupCta`): "Set up your company", or on a single-company instance
+ * run for a company, "Sign in to [Company]" (IN1). The server refuses a second company either way. TODO(F1): both go to
+ * sign-in once it opens; until then they are previews.
+ */
+export function EmployerSetupCta({ className }: { className: string }) {
+  const instance = usePublicQuery(api.instance.settings.instance);
+  const runFor = instance.state === 'ready' ? instance.value.runFor : null;
+  return <AccountAction className={className}>{runFor ? `Sign in to ${runFor.name}` : 'Set up your company'}</AccountAction>;
+}
+
 /** Who a single-company instance is run for, under the landing's hiring links (public.js). Nothing otherwise. */
 export function RunForLine() {
   const instance = usePublicQuery(api.instance.settings.instance);
