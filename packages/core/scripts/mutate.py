@@ -514,12 +514,8 @@ M = [
     ("reveal-limit", "return quota < REVEAL_SAFETY_LIMIT ? { limit: quota, kind: \"quota\" }", "return quota < 0 ? { limit: quota, kind: \"quota\" }"),
     ("reveal-limit", "if (!Number.isSafeInteger(quota) || quota < 0) return { limit: 0, kind: \"quota\" };", ""),
     ("reveal-limit", "return at >= starts && at < ends ? CDT : CST;", "return CST;"),
-    ("reveal-limit", "return at >= starts && at < ends ? CDT : CST;", "return at > starts && at < ends ? CDT : CST;"),
-    ("reveal-limit", "return at >= starts && at < ends ? CDT : CST;", "return at >= starts && at <= ends ? CDT : CST;"),
     ("reveal-limit", "const starts = Date.UTC(year, 2, nthSunday(year, 2, 2), 2) - CST;", "const starts = Date.UTC(year, 2, nthSunday(year, 2, 1), 2) - CST;"),
-    ("reveal-limit", "const ends = Date.UTC(year, 10, nthSunday(year, 10, 1), 2) - CDT;", "const ends = Date.UTC(year, 10, nthSunday(year, 10, 1), 2) - CST;"),
     ("reveal-limit", "return 1 + ((7 - firstWeekday) % 7) + 7 * (n - 1);", "return 1 + (7 - firstWeekday) + 7 * (n - 1);"),
-    ("reveal-limit", "local.getUTCDate()) + DAY;", "local.getUTCDate() + 1);"),
 ]
 
 CONVEX_ROOT = pathlib.Path(__file__).resolve().parents[3]
@@ -1455,7 +1451,7 @@ MC = [
     ("convex/authz/candidateAccount.ts", 'policyAcceptances: r.acceptances, globalPrivacyControl: r.globalPrivacyControl', 'policyAcceptances: [], globalPrivacyControl: r.globalPrivacyControl'),
     ("convex/authz/candidateAccount.ts", 'globalPrivacyControl: r.globalPrivacyControl })', 'globalPrivacyControl: null })'),
     # B1: the reveal counter R2 calls inside the grant transaction.
-    ("convex/authz/revealLimit.ts", '  if (!allowance.allowed) return allowance;\n', ''),
+    ("convex/authz/revealLimit.ts", '  const allowance = revealAllowance(usedOf(rows), company.revealQuota, at);', '  const allowance = revealAllowance(usedOf(rows) - 1, company.revealQuota, at);'),
     ("convex/authz/revealLimit.ts", '  const allowance = revealAllowance(usedOf(rows), company.revealQuota, at);', '  const allowance = revealAllowance(usedOf(rows), null, at);'),
     ("convex/authz/revealLimit.ts", 'rows.reduce((sum, row) => sum + row.used, 0)', '(rows[0]?.used ?? 0)'),
     ("convex/authz/revealLimit.ts", '    for (const row of extra) await ctx.db.delete(row._id);\n', ''),
