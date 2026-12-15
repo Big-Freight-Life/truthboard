@@ -60,3 +60,8 @@
 .operator-list{list-style:none;margin:12px 0;padding:0;display:grid;gap:8px}.operator-list li{display:flex;align-items:center;gap:10px;padding:10px 12px;background:#f7f8f9;border-radius:10px}.operator-list li>div{display:grid;flex:1;min-width:0}.operator-list strong{font-size:13px}.operator-list span{font-size:12px;color:#667085}.operator-list .operator-status{flex:none}
 .operator-error{min-height:0;margin-top:10px;font-size:13px;color:#9f372d}.operator-error:empty{display:none}.operator-saved{margin:10px 0 0;font-size:13px;color:#0a6b4d}.operator-saved:empty{display:none}
 @media(max-width:760px){.operator-content{padding:28px 16px 50px}.operator-title-row{align-items:flex-start;flex-direction:column}.operator-grid{grid-template-columns:1fr}.operator-queue{max-height:390px;overflow:auto}.metadata-grid{gap:15px}.operator-detail{padding:17px}.operator-form-grid{grid-template-columns:1fr}.operator-header{gap:12px}.operator-label{display:none}}
+/* CP1: AI ratings by state */
+.ais-wrap{overflow-x:auto;margin:10px 0 4px}
+.ais-table{width:100%;border-collapse:collapse;font-size:13px}.ais-table th,.ais-table td{padding:9px 10px;text-align:left;vertical-align:middle;border-bottom:1px solid #eceff2;white-space:nowrap}.ais-table thead th{font-size:11px;font-weight:650;color:#667085}.ais-table tbody th{font-weight:600}.ais-table td:last-child{text-align:right}.ais-table .operator-error,.ais-table .operator-saved{white-space:normal}
+.ais-more{margin-top:12px}.ais-more summary{cursor:pointer;font-size:13px;font-weight:650;color:#0f3b31}
+.ais-rules{margin:12px 0 0;padding-left:18px;display:grid;gap:4px;font-size:12px;color:#667085}

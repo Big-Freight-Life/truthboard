@@ -1,9 +1,10 @@
 import {
   CLOSE_REASONS, EMPLOYMENT_TYPES, JOB_LOCATIONS, MAX_JOB_CITY, MAX_JOB_DESCRIPTION, MAX_JOB_TITLE, MAX_OPENINGS, MAX_OWN_REQUIREMENTS, MAX_REQUIREMENT_EVIDENCE,
-  MAX_REQUIREMENT_NAME, MIN_SAMPLES_RANGE, OWN_TOTAL_MAX, PAY_PERIODS, REQUIREMENT_LIBRARY, WORK_MODES, ratingsOnByDefault, requirementBounds,
+  MAX_REQUIREMENT_NAME, MIN_SAMPLES_RANGE, OWN_TOTAL_MAX, PAY_PERIODS, REQUIREMENT_LIBRARY, WORK_MODES, requirementBounds,
 } from "@truthboard/core";
 import { v } from "convex/values";
 import { mutation, query } from "../_generated/server";
+import { jobRatingsOn, publicRatingStates } from "../authz/aiRatings";
 import { requireCompanyJobs, requireJob } from "../authz/employer";
 import { closeJob, createJob, jobsHome, publishJob, readJob, reopenJob, saveJobDraft } from "../authz/employerJobs";
 import { authorize } from "../authz/index";
@@ -75,14 +76,18 @@ export const reopen = mutation({
 /** The editor's choices and limits, from core: the page never keeps its own copy of what the server checks. */
 export const formOptions = query({
   args: {},
-  handler: () => ({
-    locations: JOB_LOCATIONS.map(([code, name]) => ({ code, name, ratingsOn: ratingsOnByDefault(code) })),
-    employmentTypes: [...EMPLOYMENT_TYPES], workModes: [...WORK_MODES], payPeriods: [...PAY_PERIODS], closeReasons: [...CLOSE_REASONS],
-    library: REQUIREMENT_LIBRARY.filter((l) => !l.core).map((l) => ({ key: l.key, name: l.name, evidence: l.evidence })),
-    limits: {
-      title: MAX_JOB_TITLE, description: MAX_JOB_DESCRIPTION, city: MAX_JOB_CITY, openings: MAX_OPENINGS, requirementName: MAX_REQUIREMENT_NAME,
-      requirementEvidence: MAX_REQUIREMENT_EVIDENCE, ownMax: MAX_OWN_REQUIREMENTS, ownTotal: OWN_TOTAL_MAX, minSamples: [...MIN_SAMPLES_RANGE],
-      core: [...requirementBounds("core")], own: [...requirementBounds("own")],
-    },
-  }),
+  handler: async (ctx) => {
+    // (CP1) Which states have AI ratings on comes from the operator's list, through the public authz reader.
+    const ratings = await publicRatingStates(ctx);
+    return {
+      locations: JOB_LOCATIONS.map(([code, name]) => ({ code, name, ratingsOn: jobRatingsOn(ratings, code) })),
+      employmentTypes: [...EMPLOYMENT_TYPES], workModes: [...WORK_MODES], payPeriods: [...PAY_PERIODS], closeReasons: [...CLOSE_REASONS],
+      library: REQUIREMENT_LIBRARY.filter((l) => !l.core).map((l) => ({ key: l.key, name: l.name, evidence: l.evidence })),
+      limits: {
+        title: MAX_JOB_TITLE, description: MAX_JOB_DESCRIPTION, city: MAX_JOB_CITY, openings: MAX_OPENINGS, requirementName: MAX_REQUIREMENT_NAME,
+        requirementEvidence: MAX_REQUIREMENT_EVIDENCE, ownMax: MAX_OWN_REQUIREMENTS, ownTotal: OWN_TOTAL_MAX, minSamples: [...MIN_SAMPLES_RANGE],
+        core: [...requirementBounds("core")], own: [...requirementBounds("own")],
+      },
+    };
+  },
 });

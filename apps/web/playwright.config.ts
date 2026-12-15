@@ -22,8 +22,10 @@ export default defineConfig({
     { name: 'single-instance', testMatch: '**/instance-single.spec.ts', dependencies: ['chromium'], fullyParallel: false, use: { ...devices['Desktop Chrome'] } },
     // (WS1) Maintenance covers every candidate and employer page, so it runs alone too, after the single-company spec.
     { name: 'maintenance', testMatch: '**/maintenance.spec.ts', dependencies: ['single-instance'], fullyParallel: false, use: { ...devices['Desktop Chrome'] } },
-    // (RC1) A published policy asks every signed-in person to accept it first, so this runs alone too, last.
+    // (RC1) A published policy asks every signed-in person to accept it first, so this runs alone too.
     { name: 'policies', testMatch: '**/policies.spec.ts', dependencies: ['maintenance'], fullyParallel: false, use: { ...devices['Desktop Chrome'] } },
+    // (CP1) The AI ratings states list and pause apply to every job, so this runs alone too, after the policies spec.
+    { name: 'ai-ratings', testMatch: '**/ai-ratings.spec.ts', dependencies: ['policies'], fullyParallel: false, use: { ...devices['Desktop Chrome'] } },
   ],
   webServer: {
     env: { TRUTHBOARD_LOCAL_ONLY: '1', E2E_TEST_MODE: '1' },

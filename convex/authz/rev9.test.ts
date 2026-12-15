@@ -53,6 +53,7 @@ const OPERATOR_OPS: AuthzRequest[] = [
   { op: "instance.settings" },
   { op: "operator.aiConfig", area: "agent" },
   { op: "operator.aiConfig", area: "judgment" },
+  { op: "operator.aiConfig", area: "ratings" },
   { op: "operator.support" },
   { op: "operator.reports" },
   { op: "operator.dataRequests" },
@@ -60,7 +61,7 @@ const OPERATOR_OPS: AuthzRequest[] = [
   { op: "operator.home" },
 ];
 const SELF_OPS = [{ op: "self.notifications" }, { op: "self.policyAcceptance" }, { op: "self.account" }] as const;
-const PUBLIC_OPS = [{ op: "public.status" }, { op: "public.policyVersions" }, { op: "public.instance" }] as const;
+const PUBLIC_OPS = [{ op: "public.status" }, { op: "public.policyVersions" }, { op: "public.instance" }, { op: "public.ratingStates" }] as const;
 const SETTINGS_OPS = ["employer.companyDataRequests", "employer.writingStyle", "employer.branding", "employer.email"] as const;
 const SIGNED_IN = ["candidate", "recruiter", "admin", "manager", "viewer", "outsider", "operator"] as const;
 
@@ -311,13 +312,16 @@ describe("(Z2) operator operations", () => {
     const own: Record<string, readonly string[]> = {
       "instance.settings": ["mode", "blocked", "companyCount", "maintenance"],
       "operator.home": ["queue", "openCount", "capped", "ageDays"],
+      // (CP1) The AI ratings switch: a state and whether it's on, and the audit pause. Never the operator's note or the
+      // auditor's name, which are free text.
+      "operator.aiConfig": ["state", "ratingsOn", "paused", "pauseReason", "pausedSince", "auditedOn", "auditRecordedAt"],
     };
     for (const [op, fields] of Object.entries(OPERATOR_FIELDS)) {
       if (op === "operator.home") expect([...fields].sort()).toEqual([...own[op]!].sort());
       else expect([...fields].sort()).toEqual([...OPERATOR_BASE_FIELDS, ...(own[op] ?? [])].sort());
       expect(Object.isFrozen(fields)).toBe(true);
     }
-    for (const field of ["mode", "blocked", "companyCount", "maintenance", "queue", "openCount", "capped"]) expect(OPERATOR_BASE_FIELDS).not.toContain(field);
+    for (const field of ["mode", "blocked", "companyCount", "maintenance", "queue", "openCount", "capped", "state", "ratingsOn", "paused", "auditedOn"]) expect(OPERATOR_BASE_FIELDS).not.toContain(field);
     // Every field with a kind is on some operation's list, and every listed field has a kind.
     const listed = new Set(Object.values(OPERATOR_FIELDS).flat());
     expect([...listed].sort()).toEqual(Object.keys(OPERATOR_FIELD_KINDS).sort());
