@@ -22,7 +22,7 @@
  *     enforces it). `self.*` operations reach only the caller's own rows (the capability carries the caller's user
  *     id, never one from the request). `public.*` operations are read-only and carry no actor at all.
  */
-import { PAUSE_REASONS, RATING_LOCATIONS } from "@truthboard/core";
+import { EXAMPLE_ANSWERS, JUDGMENT_MODELS, JUDGMENT_PROVIDER_IDS, PAUSE_REASONS, QUESTION_KEYS, RATING_LOCATIONS } from "@truthboard/core";
 import type { Id } from "../_generated/dataModel";
 
 declare const capabilityBrand: unique symbol;
@@ -262,8 +262,42 @@ export const OPERATOR_FIELD_KINDS = Object.freeze({
   pausedSince: "number",
   auditedOn: "number",
   auditRecordedAt: "number",
+  // JM1: the Judgment model settings (provider, model, thresholds, usage limits, the live question-set version and
+  // whether a draft exists), the question set's questions and anchors by version, the versions list, the synthetic
+  // evaluation examples with their simulated results, and the run's summary.
+  provider: "enum",
+  model: "enum",
+  yesThreshold: "number",
+  noThreshold: "number",
+  dailyCap: "number",
+  monthlyBudget: "number",
+  version: "number",
+  hasDraft: "boolean",
+  questionKey: "enum",
+  level: "number",
+  publishedAt: "number",
+  expected: "enum",
+  result: "enum",
+  pass: "boolean",
+  starter: "boolean",
+  passed: "number",
+  total: "number",
+  meetsTarget: "boolean",
+  // JM1: operator-written settings text, allowed only for the operations in `CONFIG_TEXT_OPERATIONS`: question
+  // wording, a generic rubric anchor, a synthetic example's input and a version's change note. Never candidate data:
+  // only the questionSets and evaluationCases rows hold it, and every value is checked (a string of at most
+  // `CONFIG_TEXT_MAX` UTF-16 units with no control character).
+  questionText: "text",
+  anchorText: "text",
+  exampleInput: "text",
+  changeNote: "text",
 } as const);
 export type OperatorField = keyof typeof OPERATOR_FIELD_KINDS;
+/**
+ * (JM1) The only operations whose payloads may carry `text` fields: operator-written settings shown back to the
+ * operator who wrote them. Every other operation stays free of text. Security-owned; a test pins this list.
+ */
+export const CONFIG_TEXT_OPERATIONS: readonly OperatorOperation[] = Object.freeze(["operator.aiConfig"] as OperatorOperation[]);
 export type OperatorEnumField = { [F in OperatorField]: (typeof OPERATOR_FIELD_KINDS)[F] extends "enum" ? F : never }[OperatorField];
 
 /**
@@ -281,6 +315,10 @@ export const OPERATOR_FIELDS: Readonly<Record<OperatorOperation, readonly Operat
   // CP1 fields are this operation's own: the states list and the audit pause.
   "operator.aiConfig": Object.freeze([
     ...OPERATOR_BASE_FIELDS, "state", "ratingsOn", "paused", "pauseReason", "pausedSince", "auditedOn", "auditRecordedAt",
+    // JM1: the Judgment model page.
+    "provider", "model", "yesThreshold", "noThreshold", "dailyCap", "monthlyBudget", "version", "hasDraft", "questionKey",
+    "level", "publishedAt", "expected", "result", "pass", "starter", "passed", "total", "meetsTarget",
+    "questionText", "anchorText", "exampleInput", "changeNote",
   ] as OperatorField[]),
   "operator.support": OPERATOR_BASE_FIELDS,
   "operator.reports": OPERATOR_BASE_FIELDS,
@@ -308,8 +346,16 @@ export const OPERATOR_ENUMS: Readonly<Record<OperatorOperation, Readonly<Partial
   }),
   // AG1, JM1
   "operator.aiConfig": Object.freeze({
-    kind: values("job_description", "criteria", "evidence_gathering", "judgment"),
+    // JM1 adds the kinds of the Judgment model page's items: the settings, a question, an anchor, a version, an
+    // evaluation example and the evaluation run.
+    kind: values("job_description", "criteria", "evidence_gathering", "judgment", "config", "question", "anchor", "version", "example", "evaluation"),
     status: values("draft", "live", "archived"),
+    // JM1: the providers, the models they run, the question keys and the answers an example can expect or get.
+    provider: values(...JUDGMENT_PROVIDER_IDS),
+    model: values(...JUDGMENT_MODELS),
+    questionKey: values(...QUESTION_KEYS),
+    expected: values(...EXAMPLE_ANSWERS),
+    result: values(...EXAMPLE_ANSWERS),
     // CP1: the job locations (states, D.C., territories and New York City) and why ratings are paused.
     state: values(...RATING_LOCATIONS.map(([code]) => code)),
     pauseReason: values(...PAUSE_REASONS),
