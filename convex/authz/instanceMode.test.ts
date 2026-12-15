@@ -5,6 +5,7 @@ import type { Doc, Id } from "../_generated/dataModel";
 import schema from "../schema";
 import { modules } from "../test.setup";
 import { defaultModeFor, INSTANCE_DEFAULT_MODE_MIGRATION } from "./instance";
+import { jobRowFields, starterDraft } from "./employerJobs";
 import { MIGRATIONS, resetDryRun, runStep } from "./migrations";
 import { insertUser, tokenOf } from "./world.test-helper";
 
@@ -227,7 +228,7 @@ describe("single company: approval once the domain is verified", () => {
     const w = await buildInstanceWorld();
     await setMode(w, "single");
     const id = await create(w);
-    await w.t.run((ctx) => ctx.db.insert("jobs", { companyId: id, status: "published" }));
+    await w.t.run((ctx) => ctx.db.insert("jobs", { companyId: id, status: "published", ...jobRowFields(starterDraft("Test job"), 1) }));
     expect(await outcome(as(w, "sam").mutation(api.employer.company.submitForReview, { companyId: id }))).toBe("single_company_instance");
     expect((await company(w, id)).submittedAt).toBeUndefined();
   });

@@ -5,6 +5,7 @@ import type { MutationCtx } from "../_generated/server";
 import { STAND_IN_ISSUER } from "../identity/authProviders";
 import schema from "../schema";
 import { modules } from "../test.setup";
+import { jobRowFields, starterDraft } from "./employerJobs";
 
 // Test identities come from the stand-in provider (enabled for tests in convex/vitest.config.mts).
 export const ISSUER = STAND_IN_ISSUER;
@@ -37,8 +38,8 @@ export async function buildWorld() {
     await ctx.db.insert("memberships", { companyId: company, userId: recruiter, role: "recruiter", status: "active" });
     await ctx.db.insert("memberships", { companyId: company, userId: viewer, role: "viewer", status: "active" });
     await ctx.db.insert("memberships", { companyId: otherCompany, userId: outsider, role: "admin", status: "active" });
-    const job = await ctx.db.insert("jobs", { companyId: company, status: "published" });
-    const otherJob = await ctx.db.insert("jobs", { companyId: otherCompany, status: "published" });
+    const job = await ctx.db.insert("jobs", { companyId: company, status: "published", ...jobRowFields(starterDraft("Test job"), 1) });
+    const otherJob = await ctx.db.insert("jobs", { companyId: otherCompany, status: "published", ...jobRowFields(starterDraft("Test job"), 1) });
     for (const c of [candidate, otherCandidate]) {
       await ctx.db.insert("candidateSettings", { userId: c, visible: true, deleted: false, consent: CONSENT_IN_FORCE, rightsAttestedAt: 1 });
       await ctx.db.insert("eligibilityDecisions", { candidateId: c, jobId: job, outcome: "allow", version: "test-1" });

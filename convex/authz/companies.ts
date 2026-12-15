@@ -141,6 +141,7 @@ async function note(ctx: MutationCtx, companyId: Id<"companies">, from: "operato
 // ---- Setup: create a company, or accept an invitation ----
 
 export async function createCompany(ctx: MutationCtx, capability: Setup, input: CompanyProfileInput, email: string | null): Promise<{ companyId: Id<"companies"> }> {
+  // TODO(RL1): wire the RL1 rate limiter here once its callers land (one bucket per user and per company).
   const actor = setupActor(capability);
   const work = workEmail(email);
   const profile = checkedProfile(input);
@@ -187,6 +188,7 @@ export async function readOwnInvitations(ctx: QueryCtx, capability: Setup, email
  * refused with `job_required`, so nobody joins with no job.
  */
 export async function acceptInvitation(ctx: MutationCtx, capability: Setup, rawInvitationId: string, email: string | null): Promise<void> {
+  // TODO(RL1): wire the RL1 rate limiter here once its callers land (one bucket per user and per company).
   const actor = setupActor(capability);
   const invitationId = ctx.db.normalizeId("invitations", rawInvitationId);
   const invitation = invitationId ? await ctx.db.get(invitationId) : null;
@@ -263,7 +265,7 @@ export async function readCompany(ctx: QueryCtx, capability: Settings) {
       hasPublishedJob: jobs.some((job) => job.status === "published"),
       reviewHistory: notes.map((n) => ({ from: n.from, action: n.action, text: n.text ?? null, at: n.at })),
     },
-    jobs: jobs.filter((job) => job.status !== "closed").map((job) => ({ id: job._id, status: job.status })),
+    jobs: jobs.filter((job) => job.status !== "closed").map((job) => ({ id: job._id, status: job.status, title: job.draft.title })),
     team: { members: memberRows, invitations },
   };
 }
@@ -330,6 +332,7 @@ export async function inviteTeammate(
   capability: Settings,
   input: { email: string; role: InviteRole; jobIds: readonly string[] },
 ): Promise<{ invitationId: Id<"invitations"> }> {
+  // TODO(RL1): wire the RL1 rate limiter here once its callers land (one bucket per user and per company).
   const { actorId, companyId } = settingsCompany(capability);
   const company = (await ctx.db.get(companyId))!;
   if (!company.domainVerified || !company.domain) return fail("domain_unverified");

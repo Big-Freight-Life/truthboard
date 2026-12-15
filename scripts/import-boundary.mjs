@@ -40,6 +40,8 @@ export const PROTECTED = new Set([
   'candidateProfiles', 'consentHistory', 'nameBlocks',
   // J1: team invitations and the company's review history.
   'invitations', 'companyReviewNotes',
+  // J2: published job versions.
+  'jobVersions',
 ]);
 const LOGS = new Set(['auditLog', 'accessLog']);
 // (Z2) Rev 9 operator operations: named only in the contract, authorize and the guards, or as the `op` of an

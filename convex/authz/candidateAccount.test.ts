@@ -17,6 +17,7 @@ import { Refusal } from "./guards";
 import { authorize } from "./index";
 import { readOwnNotificationPrefs, writeOwnNotificationPrefs } from "./notificationPrefs";
 import { buildWorld, who } from "./world.test-helper";
+import { jobRowFields, starterDraft } from "./employerJobs";
 
 /**
  * C4 rules enforced by authz: employers see a candidate only while the current consent is accepted with every point on
@@ -44,7 +45,7 @@ async function addCompany(w: World, name: string, recruiterName: string) {
     await ctx.db.insert("identities", { provider: "stand-in", subject: recruiterName, tokenIdentifier: `x|${recruiterName}`, userId: recruiter, createdAt: 1 });
     const company = await ctx.db.insert("companies", { name, nameKey: companyNameKey(name), website: "https://n.example", domainVerified: true, status: "approved", revealQuota: 5 });
     await ctx.db.insert("memberships", { companyId: company, userId: recruiter, role: "recruiter", status: "active" });
-    const job = await ctx.db.insert("jobs", { companyId: company, status: "published" });
+    const job = await ctx.db.insert("jobs", { companyId: company, status: "published", ...jobRowFields(starterDraft("Test job"), 1) });
     await ctx.db.insert("eligibilityDecisions", { candidateId: w.ids.candidate, jobId: job, outcome: "allow", version: "t" });
     return { recruiter, company, job };
   });

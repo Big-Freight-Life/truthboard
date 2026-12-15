@@ -1,6 +1,6 @@
 import { redirect } from 'next/navigation';
 
-/** J1: the company page is the only recruiter screen so far; review and jobs arrive with later slices. */
+/** The recruiter workspace opens on Jobs (J2); Admin & team is in the top bar. */
 export default function RecruiterHome() {
-  redirect('/recruiter/company');
+  redirect('/recruiter/jobs');
 }
