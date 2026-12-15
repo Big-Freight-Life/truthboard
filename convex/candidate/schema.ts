@@ -21,8 +21,23 @@ export const candidateTables = {
     // Which fetch may write its result: bumped on every (re)fetch so a late result from an older one is discarded.
     fetchGeneration: v.optional(v.number()),
     fetchRequestedAt: v.optional(v.number()),
+    // (FS1) A document upload's safety state: `quarantined` until a scanner reports its original clean, then `clean`.
+    // Only a clean original is parsed. Link sources have none.
+    screening: v.optional(v.union(v.literal("quarantined"), v.literal("clean"))),
     createdAt: v.number(),
   }).index("by_candidate", ["candidateId"]).index("by_storage", ["storageId"]),
+
+  // (FS1) Every malware scan of an uploaded original: which source and stored file, which scanner, the result, when.
+  // `unavailable` (no scanner configured) and `error` leave the file quarantined. Holds no file content.
+  fileScans: defineTable({
+    candidateId: v.id("users"),
+    sourceId: v.id("sources"),
+    storageId: v.id("_storage"),
+    scanner: v.string(),
+    result: v.union(v.literal("clean"), v.literal("infected"), v.literal("unavailable"), v.literal("error")),
+    signature: v.optional(v.string()),
+    at: v.number(),
+  }).index("by_source", ["sourceId"]).index("by_storage", ["storageId"]),
 
   uploadTickets: defineTable({
     candidateId: v.id("users"),

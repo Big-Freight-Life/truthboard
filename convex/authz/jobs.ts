@@ -5,6 +5,7 @@ import { internalAction, internalMutation, type MutationCtx } from "../_generate
 import { SMOKE_JOB, SMOKE_JOB_NAME, jobSmokeEnabled } from "./jobsSmoke";
 import { appendAudit } from "./logs";
 import { sweepFullBuckets } from "./rateLimit";
+import { sweepOrphanFiles } from "./storageSweep";
 
 /**
  * (JOB1) Scheduled jobs: one runner for every periodic job, over the protected `scheduledRuns` table.
@@ -85,6 +86,16 @@ export const JOBS: Readonly<Record<string, Job>> = Object.freeze({
     maxSteps: 50,
     step: async (ctx, { asOf }) => {
       const { deleted, more } = await sweepFullBuckets(ctx, { now: asOf });
+      return { changed: deleted, more };
+    },
+  },
+  "storage.orphan-sweep": {
+    status: "active",
+    description: "Delete stored files that nothing refers to and that are past the upload window (FS1).",
+    everyMs: HOUR,
+    maxSteps: 50,
+    step: async (ctx, { asOf }) => {
+      const { deleted, more } = await sweepOrphanFiles(ctx, { now: asOf });
       return { changed: deleted, more };
     },
   },

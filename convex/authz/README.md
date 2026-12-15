@@ -124,7 +124,7 @@ Operators: there is deliberately no candidate-data operation for them, and rev 9
 - **Catch-up:** a job acts on everything due by its run time, not only what fell in its own period, so the first run after an outage covers the gap and records how many periods it missed. `catchUp` (internal) ticks every active job at once, for an operator after an outage.
 - **Failures:** a failed step marks the run failed with a short error code (a ConvexError code, or `error`; never the error's text) and may be retried in the same period. A runner that died leaves the run `running` until its 30-minute lease ends; a later claim takes it over, and the old runner's steps are refused, because each step carries the attempt number it was claimed with. A takeover keeps the steps and changes earlier attempts recorded, so the audit entry counts the whole run, and the job is told how many steps already ran. The error code is at most 32 characters, and each audit reason is clipped to 128, so recording a failure can never fail itself.
 - **Audit:** every finished or failed run writes one audit entry, actor `system`, with counts only (`job.run` / `job.failed`).
-- **Registered now:** `rate-limit.sweep` (hourly; deletes full rate-limit buckets 100 a step, up to 50 steps a run), and `archive.purge`, **blocked on S6**: it refuses to run (`job_blocked`) with no run row, no audit entry and nothing touched, and it is not in `crons.ts`.
+- **Registered now:** `rate-limit.sweep` (hourly; deletes full rate-limit buckets 100 a step, up to 50 steps a run), `storage.orphan-sweep` (FS1, hourly; below), and `archive.purge`, **blocked on S6**: it refuses to run (`job_blocked`) with no run row, no audit entry and nothing touched, and it is not in `crons.ts`.
 - **Registration points** (each slice adds its entry in `JOBS`, its cron and a time-travel test; no placeholders until then):
 
   | Job | Slice |
@@ -138,6 +138,11 @@ Operators: there is deliberately no candidate-data operation for them, and rev 9
   | The 4-year purge of the restricted archive (registered, blocked) | S6 |
 
 - A job that acts per target (a reminder per interview) must make each act idempotent itself, for example by recording what it sent; the per-period key only stops a whole run from repeating. `scheduledRuns` grows by one row per job per period (about 8,800 a year for an hourly job); pruning old rows is left to the job that first needs it: `TODO(scheduled-runs.prune)`, a retention job (registered in `JOBS` like any other) that deletes done runs older than a retention window, in bounded batches through `by_job_slot`. The job table is frozen; tests add jobs only through `registerTestJob`, which refuses outside vitest and refuses a real job's name.
+
+## Orphan-file sweep (FS1)
+
+- `storageSweep.ts`, job `storage.orphan-sweep` (hourly, 100 files a step, up to 50 steps a run), deletes stored files that nothing refers to and that are older than `ORPHAN_GRACE_MS` (2 hours, longer than an upload ticket lives). It walks `_storage` in creation order from a cursor in the protected `storageSweeps` table, never past the grace window, so each file is checked once; a file behind a source is deleted with its source, never by the sweep. It deletes only the stored file, never a row, and never reads content.
+- **Registration point:** a later slice that keeps stored files (logos, exports) must add its reference check to `STORAGE_REFERENCES`, or the sweep deletes its files. A test requires at least the document-source check.
 
 ## Instance and company mode (IN1)
 
