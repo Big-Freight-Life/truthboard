@@ -300,5 +300,8 @@ export async function exportProtected(ctx: QueryCtx, capability: Self) {
     accessLog: await readOwnAccessLog(ctx, capability),
     requests: await requestRows(ctx, candidateId),
     eligibility,
+    // RC1: policy acceptances and the Global Privacy Control record.
+    policyAcceptances: [] as { kind: "candidate" | "employer"; version: string; at: number }[], // RC1 contract stub
+    globalPrivacyControl: null as { at: number } | null, // RC1 contract stub
   };
 }

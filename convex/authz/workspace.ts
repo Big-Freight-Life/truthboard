@@ -63,6 +63,7 @@ export async function workspaceView(ctx: QueryCtx, request: { area: WorkspaceAre
     teamRole: null,
     companyStatus: null,
     single: companyApprovalRoute(await instanceMode(ctx)) !== "operator_review",
+    policyDue: null, // RC1 contract stub
   };
   let company: Doc<"companies"> | null = null;
   if (session.state === "ready" && session.role === "recruiter") {

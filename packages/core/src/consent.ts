@@ -3,7 +3,8 @@
  *
  * The consent text is versioned. A candidate is visible to employers only while their accepted version is the
  * current one, every point is on, and they have attested publication rights. Self-access never depends on this.
- * Policy versions published by the operator replace the constant in RC1.
+ * This is Truthboard's own text, versioned here. The operator's privacy notice and terms are versioned separately
+ * (policy.ts, RC1) and accepted separately: consent is separate from the terms (spec 5 step 2).
  */
 
 /** The current consent text version. Changing the text means a new version; older acceptances stop counting. */

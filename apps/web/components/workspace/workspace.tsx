@@ -36,5 +36,6 @@ export async function Workspace({ area, page, children }: { area: WorkspaceArea;
     case 'sign-in': return <SignInPage area={area} />;
     case 'account-suspended': return <AccountSuspendedPage companyName={view.companyName} admin={view.account?.as === 'admin'} />;
     case 'access-denied': return <AccessDeniedPage area={area} page={page} need={decision.need} as={decision.as} back={decision.back} />;
+    case 'policy-update': return <UnavailablePage />; // RC1 contract stub
   }
 }

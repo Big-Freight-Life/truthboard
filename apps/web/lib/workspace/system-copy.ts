@@ -3,7 +3,7 @@
  * read them; the decision behind each page is the server's (`api.workspace.shell.gate`).
  */
 export type WorkspaceArea = 'candidate' | 'recruiter' | 'manager' | 'operator';
-export type SystemPageKind = 'access-denied' | 'session-expired' | 'sign-in' | 'account-suspended' | 'maintenance' | 'unavailable';
+export type SystemPageKind = 'access-denied' | 'session-expired' | 'sign-in' | 'account-suspended' | 'maintenance' | 'unavailable' | 'policy-update';
 
 /** Each system page's tab title (prototype `sysRoute`), after "Truthboard · ". */
 export const SYSTEM_TITLE: Record<SystemPageKind | 'check-email', string> = {
@@ -14,6 +14,8 @@ export const SYSTEM_TITLE: Record<SystemPageKind | 'check-email', string> = {
   maintenance: 'Maintenance',
   unavailable: 'Not available',
   'check-email': 'Check your email',
+  // RC1
+  'policy-update': 'Policy update',
 };
 
 /** What a page is called on Access denied (prototype `sysPageName`). */
