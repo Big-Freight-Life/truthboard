@@ -69,6 +69,8 @@ export type CandidateUpdateCode = keyof typeof CANDIDATE_UPDATE_WORDING;
 export type TemplateProblem =
   | "subject_missing"
   | "intro_missing"
+  | "subject_line_break"
+  | "template_characters"
   | "subject_too_long"
   | "intro_too_long"
   | "template_link"
@@ -77,9 +79,13 @@ export type TemplateProblem =
 
 export type TemplateText = { subject: string; intro: string };
 
-/** The saved form of a subject and intro: the subject trimmed, the intro trimmed with carriage returns removed. */
+/**
+ * The saved form of a subject and intro, which is also what is checked: NFKC (so full-width letters and ligatures
+ * can't hide a link or wording), the subject trimmed, the intro trimmed with carriage returns removed. A line break
+ * inside the subject is kept, so `templateProblem` refuses it.
+ */
 export function normalizeTemplate(input: { subject?: unknown; intro?: unknown }): TemplateText {
-  const text = (value: unknown) => (typeof value === "string" ? value : "");
+  const text = (value: unknown) => (typeof value === "string" ? value.normalize("NFKC") : "");
   return { subject: text(input.subject).trim(), intro: text(input.intro).replace(/\r/g, "").trim() };
 }
 
@@ -93,6 +99,10 @@ export function templateProblem(text: TemplateText): TemplateProblem | null {
   const { subject, intro } = text;
   if (!subject) return "subject_missing";
   if (!intro) return "intro_missing";
+  // The subject becomes an email header: one line only.
+  if (SUBJECT_LINE_BREAK.test(subject)) return "subject_line_break";
+  // No control or format characters (zero-width, bidi overrides, soft hyphens); the intro may keep line feeds.
+  if (HIDDEN.test(subject) || HIDDEN.test(intro.replace(/\n/g, ""))) return "template_characters";
   if (textLength(subject) > SUBJECT_MAX) return "subject_too_long";
   if (textLength(intro) > INTRO_MAX) return "intro_too_long";
   if (LINK.test(`${subject} ${intro}`)) return "template_link";
@@ -106,10 +116,30 @@ export function otherPlaceholder(text: string): string | null {
   return OTHER_PLACEHOLDER.exec(text)?.[0] ?? null;
 }
 
-/** A link: Truthboard adds the invite link itself (prototype `templateError`). */
-const LINK = /https?:\/\/|www\./i;
-/** Wording that says taking part is required: it is always optional (spec 6c). */
-const REQUIRED_WORDING = /\b(mandatory|you must|is required|are required|required to|have to)\b/i;
+/** A line break in the subject: line feed, carriage return, next line, line and paragraph separators. */
+const SUBJECT_LINE_BREAK = /[\n\r\u0085\u2028\u2029]/;
+/** Control (Cc) and format (Cf) characters, and the line and paragraph separators. */
+const HIDDEN = /[\p{Cc}\p{Cf}\u2028\u2029]/u;
+/** Top-level domains common enough that "name.tld" is treated as a link even without a scheme or path. */
+const COMMON_TLDS = "com|net|org|io|co|ai|app|dev|ly|me|us|uk|ca|de|eu|au|in|info|biz|xyz|site|online|tech|link|page|gg|tv|to|gov|edu";
+/**
+ * A link: Truthboard adds the invite link itself (prototype `templateError`). Any `scheme://`, `mailto:`, `www.`, a
+ * scheme-relative `//host`, an IPv4 address, `name.tld` for a common top-level domain, or `name.tld/` with any path.
+ */
+const LINK = new RegExp(
+  [
+    String.raw`\b[a-z][a-z0-9+.-]*:\/\/`,
+    String.raw`\bmailto:`,
+    String.raw`\bwww\.`,
+    String.raw`(?:^|[\s(<"'])\/\/[a-z0-9]`,
+    String.raw`\b(?:\d{1,3}\.){3}\d{1,3}\b`,
+    String.raw`\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:${COMMON_TLDS})\b`,
+    String.raw`\b[a-z0-9-]+\.[a-z]{2,}\/`,
+  ].join("|"),
+  "i",
+);
+/** Wording that says taking part is required: it is always optional (spec 6c). Any run of whitespace between words. */
+const REQUIRED_WORDING = /\b(?:mandatory|compulsory|obligatory|must|(?:is|are)\s+required|required\s+to|(?:have|has)\s+to|needs?\s+to)\b/i;
 /** Any placeholder other than {job} and {company}. */
 const OTHER_PLACEHOLDER = /\{(?!job\}|company\})[^}]*\}/;
 
@@ -130,7 +160,12 @@ export function composeEmail(kind: TemplateKind, context: EmailContext, saved?: 
   const userText = { job: context.job, company: context.company };
   const subject = fill(saved?.subject || template.subject, userText);
   const intro = fill(saved?.intro || template.intro, userText);
-  const locked = template.locked.map((line) => fill(line, { ...userText, link: context.link, update: context.update }));
+  const lockedValues = { link: context.link, update: context.update };
+  // A caller that forgets the link or the update would send a blank required line: refuse instead.
+  for (const line of template.locked) {
+    for (const name of ["link", "update"] as const) if (line.includes(`{${name}}`) && !lockedValues[name]?.trim()) throw new Error("missing_locked_value");
+  }
+  const locked = template.locked.map((line) => fill(line, { ...userText, ...lockedValues }));
   return { subject, intro, locked, body: [intro, ...locked].join("\n\n") };
 }
 

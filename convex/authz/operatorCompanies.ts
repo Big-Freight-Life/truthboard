@@ -4,7 +4,7 @@ import type { Id } from "../_generated/dataModel";
 import { mutation, type MutationCtx } from "../_generated/server";
 import { FORBIDDEN, type RequestFor } from "./contract";
 import { authorize } from "./index";
-import { appendCompanyAudit } from "./companySettings";
+import { appendCompanyAudit } from "./companyAudit";
 import { appendAudit } from "./logs";
 import { companyApprovalRoute, instanceMode } from "./instance";
 

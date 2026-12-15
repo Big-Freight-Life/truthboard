@@ -68,6 +68,8 @@ const MESSAGES: Readonly<Record<string, string>> = Object.freeze({
   template_kind_invalid: 'Choose a template.',
   subject_missing: 'Add a subject.',
   intro_missing: 'Add an intro.',
+  subject_line_break: 'Keep the subject on one line.',
+  template_characters: 'Remove hidden or control characters, such as zero-width spaces or direction marks.',
   subject_too_long: `Keep the subject to ${SUBJECT_MAX} characters.`,
   intro_too_long: `Keep the intro to ${INTRO_MAX} characters.`,
   template_link: 'Leave out links. Truthboard adds the invite link.',

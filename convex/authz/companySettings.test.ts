@@ -67,6 +67,22 @@ describe("only Admins can open or change settings (the server refuses, not just 
     expect(await counts(w)).toEqual(before);
   });
 
+  it("refuses an Admin who was removed from the team: every reader and writer says forbidden, changing nothing", async () => {
+    const w = await world();
+    const membership = await membershipOf(w, w.ids.admin2);
+    await w.t.run((ctx) => ctx.db.patch(membership, { status: "removed" }));
+    const before = await counts(w);
+    expect(await outcome(save.approvals(w, { approver: "any", secondOk: true }, "admin2"))).toBe("forbidden");
+    expect(await outcome(save.template(w, "invite", "New", "New intro.", "admin2"))).toBe("forbidden");
+    expect(await outcome(save.reset(w, "invite", "admin2"))).toBe("forbidden");
+    expect(await outcome(save.defaults(w, 3, "America/New_York", "admin2"))).toBe("forbidden");
+    expect(await outcome(as(w, "admin2").query(api.employer.settings.rolesMatrix, { companyId: w.ids.company }))).toBe("forbidden");
+    expect(await outcome(as(w, "admin2").query(api.employer.settings.audit, { companyId: w.ids.company }))).toBe("forbidden");
+    expect((await as(w, "admin2").query(api.employer.settings.home, {})).state).toBe("forbidden");
+    expect(await row(w)).toBeNull();
+    expect(await counts(w)).toEqual(before);
+  });
+
   it("the Settings page tells a member who isn't an Admin they can't open it, and gives anyone else nothing", async () => {
     const w = await world();
     for (const name of ["recruiter", "manager"]) expect(await as(w, name).query(api.employer.settings.home, {}), name).toEqual({ state: "not_admin" });
@@ -316,6 +332,15 @@ describe("no settings entry reaches a candidate", () => {
     expect(exported).not.toContain(MARK);
     expect(exported).not.toContain("Pacific/Honolulu");
     expect(exported).not.toMatch(/companySettings|companyAudit|secondRevealOk/);
+  });
+
+  it("the company audit writer is a leaf: it imports only generated types, and the writers that call it don't import the settings module", () => {
+    const authz = join(__dirname);
+    const imports = (file: string) => [...readFileSync(join(authz, file), "utf8").matchAll(/from "([^"]+)"/g)].map((m) => m[1] ?? "");
+    const leaf = imports("companyAudit.ts");
+    expect(leaf.length).toBeGreaterThan(0);
+    expect(leaf.filter((path) => !path.startsWith("../_generated/"))).toEqual([]);
+    for (const file of ["companies.ts", "instance.ts", "operatorCompanies.ts"]) expect(imports(file), file).not.toContain("./companySettings");
   });
 
   it("no candidate-side code reads the settings or company audit tables", () => {

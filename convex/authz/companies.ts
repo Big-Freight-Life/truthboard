@@ -24,7 +24,7 @@ import { internal } from "../_generated/api";
 import { internalMutation, type MutationCtx, type QueryCtx } from "../_generated/server";
 import { verifiedEmail } from "../identity/verifiedEmail";
 import { FORBIDDEN, type Capability, type InstanceMode } from "./contract";
-import { appendCompanyAudit } from "./companySettings";
+import { appendCompanyAudit } from "./companyAudit";
 import { requireActor, requireCapability } from "./guards";
 import { authorize } from "./index";
 import { requireCompanyAdmin } from "./employer";
@@ -401,6 +401,9 @@ export async function removeMember(ctx: MutationCtx, capability: Settings, rawMe
   }
   await appendAudit(ctx, { actorId, action: "team.member.remove", targetKind: "membership", targetId: membership._id });
   await appendCompanyAudit(ctx, { companyId, actorId, area: "team", action: "team.removed", changes: [{ field: "member", from: membership.email ?? "", to: "" }] });
+  // TODO(R2): removing someone can leave the second OK for reveals on with fewer than two active Admins or Recruiters
+  // (it needs two to turn on, but stays on). R2 must treat "on with fewer than two eligible approvers" safely: a reveal
+  // waits rather than skipping the second OK, and the page says no one can approve until another teammate joins.
   // (E1) A removed Admin no longer approves job requests: clear them as the named approver (authorize would fall back to
   // any Admin anyway), so rejoining later doesn't silently make them the approver again.
   const settings = await ctx.db.query("companySettings").withIndex("by_company", (q) => q.eq("companyId", companyId)).first();

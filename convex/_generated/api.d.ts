@@ -11,6 +11,7 @@
 import type * as authz_candidate from "../authz/candidate.js";
 import type * as authz_candidateAccount from "../authz/candidateAccount.js";
 import type * as authz_companies from "../authz/companies.js";
+import type * as authz_companyAudit from "../authz/companyAudit.js";
 import type * as authz_companySettings from "../authz/companySettings.js";
 import type * as authz_contract from "../authz/contract.js";
 import type * as authz_e2eSeed from "../authz/e2eSeed.js";
@@ -87,6 +88,7 @@ declare const fullApi: ApiFromModules<{
   "authz/candidate": typeof authz_candidate;
   "authz/candidateAccount": typeof authz_candidateAccount;
   "authz/companies": typeof authz_companies;
+  "authz/companyAudit": typeof authz_companyAudit;
   "authz/companySettings": typeof authz_companySettings;
   "authz/contract": typeof authz_contract;
   "authz/e2eSeed": typeof authz_e2eSeed;

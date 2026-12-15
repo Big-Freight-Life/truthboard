@@ -14,7 +14,7 @@ import type { DatabaseReader, DatabaseWriter, MutationCtx, QueryCtx } from "../_
 import { FORBIDDEN, type InstanceMode } from "./contract";
 import { operatorFields, operatorRead, requireActor } from "./guards";
 import { authorize } from "./index";
-import { appendCompanyAudit } from "./companySettings";
+import { appendCompanyAudit } from "./companyAudit";
 import { appendAudit } from "./logs";
 import type { Migration } from "./migrations";
 

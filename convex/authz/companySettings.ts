@@ -14,6 +14,7 @@ import type { MutationCtx, QueryCtx } from "../_generated/server";
 import { COMPANY_ROLES, type Capability, type CompanyRole } from "./contract";
 import { requireActor, requireCapability } from "./guards";
 import { authorize } from "./index";
+import { appendCompanyAudit, type CompanyAuditArea, type CompanyAuditChange, type CompanyAuditEntry } from "./companyAudit";
 import { appendAudit } from "./logs";
 import { RIGHT_NAMES, rightsFor, type Right, type RightName } from "./rights";
 import { activeMembership } from "./workspace";
@@ -59,9 +60,6 @@ export type SettingsView = {
 /** The read-only roles matrix (spec 6b, 6h): generated from Z1's `rightsFor`, one row per right. */
 export type RolesMatrix = { roles: CompanyRole[]; rows: { right: RightName; values: Record<CompanyRole, Right> }[] };
 
-export type CompanyAuditArea = Doc<"companyAudit">["area"];
-export type CompanyAuditChange = { field: string; from: string; to: string };
-export type CompanyAuditEntry = { companyId: Id<"companies">; actorId?: Id<"users">; area: CompanyAuditArea; action: string; changes?: CompanyAuditChange[] };
 
 export type CompanyAuditView = {
   id: Id<"companyAudit">;
@@ -253,18 +251,4 @@ export async function readCompanyAudit(ctx: QueryCtx, capability: Settings): Pro
   });
 }
 
-/**
- * Adds one entry to the company's audit log, inside the caller's mutation. Called by the settings writers here and by
- * the company, team, domain and operator writers (companies.ts, operatorCompanies.ts), always next to their auditLog
- * entry. Callers pass only what changed: a save that changes nothing doesn't call it.
- */
-export async function appendCompanyAudit(ctx: MutationCtx, entry: CompanyAuditEntry): Promise<void> {
-  await ctx.db.insert("companyAudit", {
-    companyId: entry.companyId,
-    at: Date.now(),
-    ...(entry.actorId ? { actorId: entry.actorId } : {}),
-    area: entry.area,
-    action: entry.action,
-    ...(entry.changes && entry.changes.length > 0 ? { changes: entry.changes } : {}),
-  });
-}
+export { appendCompanyAudit, type CompanyAuditArea, type CompanyAuditChange, type CompanyAuditEntry };

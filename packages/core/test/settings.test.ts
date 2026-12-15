@@ -18,7 +18,7 @@ import {
 
 // E1 (spec 6h): company settings rules. Ported from prototype/test.mjs ("required template lines can’t be removed…",
 // "every settings change is audited…" for the defaults bounds) and settings.js.
-const CTX = { job: "Support Automation Engineer", company: "Northfield Freight", link: "https://truthboard.example/invite/abc", update: "" };
+const CTX = { job: "Support Automation Engineer", company: "Northfield Freight", link: "https://truthboard.example/invite/abc" };
 const OPTIONAL = "Taking part is optional";
 const ANOTHER_WAY = "another way to show your skills";
 
@@ -123,6 +123,64 @@ describe("what a saved template may say", () => {
   it("normalizes before checking: the subject trimmed, the intro trimmed with carriage returns removed; a non-string is empty", () => {
     expect(normalizeTemplate({ subject: "  Hi {job}  ", intro: " \r\nLine one\r\nLine two\r\n " })).toEqual({ subject: "Hi {job}", intro: "Line one\nLine two" });
     expect(normalizeTemplate({ subject: 7, intro: null })).toEqual({ subject: "", intro: "" });
+  });
+});
+
+describe("what a saved template may say: bypasses closed in review (E1 must-fix 1)", () => {
+  const problem = (intro: string, subject = "S") => templateProblem(normalizeTemplate({ subject, intro }));
+
+  it("refuses links in any form: a bare domain or path, mailto, any scheme, //host, an IP address", () => {
+    for (const text of [
+      "Apply at evil.com/login today.", "See bit.ly/x", "Go to example.org", "Visit careers.acme.co.uk", "Our site is acme.io",
+      "Write to mailto:jobs@acme.example", "ftp://files.acme.example", "Open //evil.com now", "Try git+ssh://host/repo", "Reach 192.168.0.1 directly",
+      "Docs at notes.example/path", "HTTPS://EXAMPLE.COM", "Visit www.acmecareers.example", "Open //intranet/jobs",
+    ]) expect(problem(text), text).toBe("template_link");
+    for (const text of ["Thanks for applying.", "You can share a repository or a write-up.", "Show us work, e.g. a walkthrough.", "Node and React work is welcome.", "We're at 3.5 stars, version 2.0."]) expect(problem(text), text).toBeNull();
+  });
+
+  it("checks the text after NFKC, so full-width letters can't hide a link or wording", () => {
+    expect(problem("See ｈｔｔｐｓ：／／example．com")).toBe("template_link");
+    expect(problem("Ｙｏｕ ｍｕｓｔ share.")).toBe("template_required_wording");
+    expect(normalizeTemplate({ subject: "Ｊｏｂ {job}", intro: "ﬁne" })).toEqual({ subject: "Job {job}", intro: "fine" });
+  });
+
+  it("refuses hidden and control characters: a zero-width space inside a link, bidi overrides, other format and control characters", () => {
+    expect(problem("See https:​//example.com")).toBe("template_characters");
+    expect(problem("Hello​there")).toBe("template_characters");
+    expect(problem("Fine.", "Reversed ‮txt.exe")).toBe("template_characters");
+    expect(problem("Line break")).toBe("template_characters");
+    expect(problem("Para break")).toBe("template_characters");
+    expect(problem("Tab\there")).toBe("template_characters");
+    expect(problem("Bell\u0007")).toBe("template_characters");
+    expect(problem("Fine.", "Soft­hyphen")).toBe("template_characters");
+    expect(problem("Two lines\nare fine in the intro.")).toBeNull();
+  });
+
+  it("keeps the subject on one line: no line feed, carriage return or line separator", () => {
+    expect(problem("Fine.", "Subject\nBcc: someone@example.test")).toBe("subject_line_break");
+    expect(problem("Fine.", "Subject\rBcc: x")).toBe("subject_line_break");
+    expect(problem("Fine.", "Subject\r\nBcc: x")).toBe("subject_line_break");
+    expect(problem("Fine.", "Subject more")).toBe("subject_line_break");
+    expect(problem("Fine.", "Subject\u0085more")).toBe("subject_line_break");
+    expect(problem("Fine.", "  Subject for {job}  ")).toBeNull();
+  });
+
+  it("refuses required wording across extra spaces and line breaks, and must, compulsory, obligatory, need to", () => {
+    for (const text of ["You  must share.", "You\nmust share.", "Sharing is\n\nrequired.", "Applicants must share work.", "Sharing is compulsory.", "This step is obligatory.", "You need to share your work.", "Everyone needs to share.", "Each person has to share."]) expect(problem(text), JSON.stringify(text)).toBe("template_required_wording");
+    expect(problem("Fine.", "You  must  apply")).toBe("template_required_wording");
+    expect(problem("Share what you like. Nothing else is needed.")).toBeNull();
+  });
+});
+
+describe("composeEmail refuses to send a blank required line", () => {
+  it("throws when a kind's {link} or {update} is missing or empty, and fills it otherwise", () => {
+    expect(() => composeEmail("invite", { job: "J", company: "C" })).toThrow("missing_locked_value");
+    expect(() => composeEmail("referral", { job: "J", company: "C", link: "" })).toThrow("missing_locked_value");
+    expect(() => composeEmail("referral", { job: "J", company: "C", link: "   " })).toThrow("missing_locked_value");
+    expect(() => composeEmail("update", { job: "J", company: "C", link: "L" })).toThrow("missing_locked_value");
+    expect(() => composeEmail("update", { job: "J", company: "C", update: "" })).toThrow("missing_locked_value");
+    expect(composeEmail("update", { job: "J", company: "C", update: "U" }).locked).toEqual(["U"]);
+    expect(composeEmail("invite", { job: "J", company: "C", link: "L" }).locked[0]).toBe("L");
   });
 });
 

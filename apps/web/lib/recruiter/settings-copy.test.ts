@@ -26,6 +26,8 @@ describe('company settings copy (E1)', () => {
     expect(settingsErrorMessage(new ConvexError('subject_too_long'))).toBe('Keep the subject to 120 characters.');
     expect(settingsErrorMessage(new ConvexError('intro_too_long'))).toBe('Keep the intro to 600 characters.');
     expect(settingsErrorMessage(new ConvexError('forbidden'))).toBe('Only Admins can change settings.');
+    expect(settingsErrorMessage(new ConvexError('subject_line_break'))).toBe('Keep the subject on one line.');
+    expect(settingsErrorMessage(new ConvexError('template_characters'))).toBe('Remove hidden or control characters, such as zero-width spaces or direction marks.');
     expect(settingsErrorCode(new Error('[CONVEX M(employer/settings:saveTemplate)] Uncaught ConvexError: template_required_wording'))).toBe('template_required_wording');
     expect(settingsErrorMessage(new Error('Uncaught Error: table companyAudit at db.ts:41'))).toBe('That didn’t save. Try again.');
   });
