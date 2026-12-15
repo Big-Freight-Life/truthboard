@@ -16,6 +16,9 @@ test('For employers: title, the three steps, Set up your company, open source, n
   await expect(page.getByText('Truthboard is free, open-source software under the Apache License 2.0. Available in the United States.')).toBeVisible();
   await expect(page.getByText('Who runs Truthboard?')).toBeVisible();
   await expect(page.getByText(/If you run your own copy, you operate it/)).toBeVisible();
+  // A multi-company instance: the generic answer and no run-for line (single-company: instance-single.spec.ts).
+  await expect(page.locator('dl.faq dd').first()).toHaveText(/^Whoever runs a copy\. /);
+  await expect(page.getByText(/This Truthboard is run for/)).toHaveCount(0);
   const text = await page.locator('main').innerText();
   expect(text.match(SOLD)?.[0] ?? null).toBeNull();
 });

@@ -44,6 +44,9 @@ test('switching to single company names the company on the landing and hides com
     // (B1) For employers offers sign-in to the company instead of setup, in the hero and the closing band.
     await visitor.goto('/employers');
     await expect(visitor.getByText('Sign in to Instance Fixture One')).toHaveCount(2);
+    await expect(visitor.getByText(`${RUN_FOR}. Sign in with your work email.`)).toBeVisible();
+    await expect(visitor.locator('dl.faq dd').first()).toHaveText(/^This Truthboard is run for Instance Fixture One\. /);
+    await expect(visitor.getByText('Whoever runs a copy.')).toHaveCount(0);
     await expect(visitor.getByText('Set up your company')).toHaveCount(0);
     await visitor.close();
 

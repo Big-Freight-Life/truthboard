@@ -398,8 +398,8 @@ export const authzTables = {
 
   // (B1) How many reveals a company made on one U.S. Central calendar day (`day`, YYYY-MM-DD), for the safety limit of
   // 100 a day (spec 2b). One row per company and day, checked and incremented by convex/authz/revealLimit.ts in the same
-  // transaction as the grant (R2). Counts only: no candidate, job or person. TODO(scheduled-runs.prune): old days can be
-  // pruned by a retention job; nothing reads a day but today.
+  // transaction as the grant (R2). Counts only: no candidate, job or person. TODO(reveal-usage.prune) (tracked in jobs.ts
+  // beside TODO(scheduled-runs.prune)): old days can be pruned by a retention job; nothing reads a day but today.
   revealUsage: defineTable({
     companyId: v.id("companies"),
     day: v.string(),

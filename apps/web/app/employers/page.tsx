@@ -1,12 +1,13 @@
 import { Icon, PublicShell } from '../public-shell';
-import { EmployerSetupCta } from '../../components/public/public-instance';
+import { EmployerSetupCta, RunForLine, WhoRunsAnswer } from '../../components/public/public-instance';
 
 export const metadata = { title: 'Truthboard · For employers' };
 
 /**
  * B1: For employers (prototype employers.js), a product overview for teams that hire. Truthboard is free, open-source
  * software (spec 2b): no pricing, plans, billing or pilot here or anywhere, and nothing changes what anyone sees. The
- * call to action is the full company setup; on a single-company instance run for a company, signing in instead (IN1).
+ * call to action is the full company setup; on a single-company instance run for a company, signing in instead, with
+ * IN1's "This Truthboard is run for [Company]" line under it and that company named in "Who runs Truthboard?".
  * TODO(PB1): link "Apache License 2.0", "Run your own copy" and the self-hosting guide once the License and
  * Self-hosting pages exist; link "bias audit" once a slice builds that page. Until then they are plain text.
  */
@@ -24,6 +25,7 @@ export default function EmployersPage() {
         <h1>Every resume says AI now. Read the work instead.</h1>
         <p className="lead">Truthboard asks your applicants to show work they’ve done, then lays it against your job’s requirements. You read the evidence first and meet the people you choose.</p>
         <div className="row"><EmployerSetupCta className="btn primary lg" /><a className="btn lg" href="/how-it-works">How assessment works</a></div>
+        <RunForLine />
         <p className="fine">Truthboard is free, open-source software under the Apache License 2.0. Available in the United States.</p>
       </div>
       <div className="band">
@@ -72,7 +74,7 @@ export default function EmployersPage() {
         <h2>Questions</h2>
         <dl className="faq">
           <dt>Who runs Truthboard?</dt>
-          <dd>Whoever runs a copy. Truthboard is free, open-source software under the Apache License 2.0. If you run your own copy, you operate it and the hiring rules apply to you.</dd>
+          <WhoRunsAnswer />
           <dt>Are reveals limited?</dt>
           <dd>Only by a high daily safety limit that stops scraping and mass reveals. Normal hiring never comes near it. Hiding names is a privacy default, so you reveal whoever you want to meet.</dd>
           <dt>How are the AI ratings checked?</dt>
