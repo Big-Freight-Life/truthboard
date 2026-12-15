@@ -176,7 +176,9 @@ describe("what a saved template may say: the structural link rule and look-alike
   const problem = (intro: string, subject = "S") => templateProblem(normalizeTemplate({ subject, intro }));
 
   it("treats any letters or digits, a dot and a letter with no space as a link, whatever the ending or script", () => {
-    for (const text of ["Apply at evil.click", "See evil.ru", "Visit аррlе.com", "Mail jobs at acme.example", "Our page: {company}.com", "Go to {job}.jobs", "See 1.example", "Write to MAILTO:hr", "Open FTP://intranet", "Visit www.2048"]) expect(problem(text), text).toBe("template_link");
+    for (const text of ["Apply at evil.click", "See evil.ru", "Visit аррlе.com", "Mail jobs at acme.example", "Our page: {company}.com", "Go to {job}.jobs", "See 1.example", "Write to MAILTO:hr", "Open FTP://intranet", "Visit www.2048", "Visit evil。com", "Visit evil｡com"]) expect(problem(text), text).toBe("template_link");
+    // NFKC maps U+FF61 to U+3002; templateProblem refuses both ideographic dots even if a caller skips normalizeTemplate.
+    for (const dot of ["\u3002", "\uFF61"]) expect(templateProblem({ subject: "S", intro: `Visit evil${dot}com` }), dot.codePointAt(0)!.toString(16)).toBe("template_link");
     expect(problem("Fine.", "Apply via {company}.com")).toBe("template_link");
   });
 

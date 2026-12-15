@@ -620,8 +620,10 @@ M = [
     ("settings", "const HIDDEN = /[\\p{Cc}\\p{Cf}\\p{M}\\p{Cs}\\u2028\\u2029\\u115F\\u1160\\u3164\\uFFA0\\u2800]/u;", "const HIDDEN = /[\\p{Cc}\\p{Cf}\\p{M}\\p{Cs}\\u2028\\u2029\\u115F\\u1160\\u3164\\u2800]/u;"),
     ("settings", "const HIDDEN = /[\\p{Cc}\\p{Cf}\\p{M}\\p{Cs}\\u2028\\u2029\\u115F\\u1160\\u3164\\uFFA0\\u2800]/u;", "const HIDDEN = /[\\p{Cc}\\p{Cf}\\p{M}\\p{Cs}\\u2028\\u2029\\u115F\\u1160\\u3164\\uFFA0]/u;"),
     # E1 re-review: the structural link rule (any script), its flags, and {job}/{company} read as a letter.
-    ("settings", "    String.raw`[\\p{L}\\p{N}-]\\.\\p{L}`,\n", ""),
-    ("settings", "String.raw`[\\p{L}\\p{N}-]\\.\\p{L}`", "String.raw`[a-z0-9-]\\.[a-z]`"),
+    ("settings", "    String.raw`[\\p{L}\\p{N}-][.。｡]\\p{L}`,\n", ""),
+    ("settings", "String.raw`[\\p{L}\\p{N}-][.。｡]\\p{L}`", "String.raw`[a-z0-9-][.。｡][a-z]`"),
+    ("settings", "String.raw`[\\p{L}\\p{N}-][.。｡]\\p{L}`", "String.raw`[\\p{L}\\p{N}-][.｡]\\p{L}`"),
+    ("settings", "String.raw`[\\p{L}\\p{N}-][.。｡]\\p{L}`", "String.raw`[\\p{L}\\p{N}-][.。]\\p{L}`"),
     ("settings", "].join(\"|\"),\n  \"iu\",", "].join(\"|\"),\n  \"u\","),
     ("settings", "].join(\"|\"),\n  \"iu\",", "].join(\"|\"),\n  \"i\","),
     ("settings", '.replace(/\\{(?:job|company)\\}/g, "x")', ""),

@@ -140,7 +140,7 @@ const LINK = new RegExp(
     String.raw`\bwww\.`,
     String.raw`(?:^|[\s(<"'])\/\/[a-z0-9]`,
     String.raw`\b(?:\d{1,3}\.){3}\d{1,3}\b`,
-    String.raw`[\p{L}\p{N}-]\.\p{L}`,
+    String.raw`[\p{L}\p{N}-][.。｡]\p{L}`,
   ].join("|"),
   "iu",
 );
