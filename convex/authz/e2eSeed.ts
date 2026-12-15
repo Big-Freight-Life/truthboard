@@ -6,6 +6,7 @@ import { internalMutation } from "../_generated/server";
 import { inputsHashFor, viewHashFor } from "../candidate/hashes";
 import { assertStandInAllowed, realIssuerConfigured, STAND_IN_ISSUER } from "../identity/authProviders";
 import { findLink } from "../identity/resolveSession";
+import { clearRatingsForE2e, pauseRatingsForE2e } from "./aiRatings";
 import { jobRowFields, starterDraft } from "./employerJobs";
 import { endMaintenanceForE2e, resetToMultipleForE2e } from "./instance";
 import { appendAccess } from "./logs";
@@ -324,5 +325,27 @@ export const resetInstanceToMultiple = internalMutation({
   handler: async (ctx) => {
     assertSeedingAllowed();
     return { changed: await resetToMultipleForE2e(ctx) };
+  },
+});
+
+/**
+ * (CP1) The AI ratings e2e's setup and cleanup: no state on and no pause, so the spec starts from a new instance's
+ * state and leaves the shared deployment that way. Its Playwright project runs alone, after every other spec.
+ */
+export const clearRatings = internalMutation({
+  args: {},
+  handler: async (ctx) => {
+    assertSeedingAllowed();
+    return { removed: await clearRatingsForE2e(ctx) };
+  },
+});
+
+/** (CP1) Pauses AI ratings as JM1's publish will once it exists (local deployment only). */
+export const pauseRatings = internalMutation({
+  args: {},
+  handler: async (ctx) => {
+    assertSeedingAllowed();
+    await pauseRatingsForE2e(ctx);
+    return { paused: true };
   },
 });

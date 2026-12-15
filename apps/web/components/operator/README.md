@@ -6,7 +6,7 @@ Every change asks for an "Internal reason (not shown to the company)", which goe
 suspension and reinstatement also take an optional "Message to the company", the only text the company sees in its
 review history. The queue lists a company awaiting review only once it was submitted; approved, rejected and suspended companies are always listed.
 
-`operator-header.tsx` is the console's top bar, the shared WS1 `WorkspaceTopBar`: Home, Companies and Instance. On a
+`operator-header.tsx` is the console's top bar, the shared WS1 `WorkspaceTopBar`: Home, Companies, AI ratings (CP1) and Instance. On a
 single-company instance it leaves out Companies (the review queue isn't used there); the mode comes from the public
 `api.instance.settings.instance` reader, and the server enforces it. On such an instance, `operator-console.tsx`
 (at `/operator/companies` since WS1) shows "Not used on a single-company instance" instead of the queue.
@@ -32,3 +32,11 @@ RC1 adds the Policies section to the Instance page (prototype claims.js `policie
 privacy notice and candidate terms and of the employer terms, and a form to publish a new one
 (`api.policy.policies.publish`). The server checks the version, summary and date and audits the publish; the form only
 shows its answer. Wording lives in `lib/policy/policy-copy.ts`.
+
+`ai-ratings.tsx` (CP1) is Operator → AI ratings by state at `/operator/ai-ratings` (prototype judgment.js
+`aiStatesPage`): the bias audit section (whether ratings are paused, why and since when, and, while paused, the form
+that records a new bias audit, the only way to lift the pause), the states with AI ratings on (each with Turn off) and
+the others, and the form that turns a state on, which needs a note and is unavailable while paused. The server
+(`api.ratings.settings.*`) decides every rule and audits every read and change; the page reads once per visit and again
+after a change. TODO(NT1): turning a state on doesn't send the material-change notices yet, and the page doesn't claim
+it does.

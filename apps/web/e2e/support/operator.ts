@@ -25,3 +25,7 @@ export const endMaintenance = () => runSeedJson<{ changed: boolean }>('endMainte
 export const clearPolicies = () => runSeedJson<{ removed: number }>('clearPolicies', {});
 /** Puts the instance back to multiple companies (local deployment only): the switch-to-single spec's cleanup. */
 export const resetInstanceToMultiple = () => runSeedJson<{ changed: boolean }>('resetInstanceToMultiple', {});
+/** (CP1) No state with AI ratings on and no pause, as on a new instance (local deployment only). */
+export const clearRatings = () => runSeedJson<{ removed: number }>('clearRatings', {});
+/** (CP1) Pauses AI ratings as JM1's publish will once it exists (local deployment only). */
+export const pauseRatings = () => runSeedJson<{ paused: boolean }>('pauseRatings', {});

@@ -227,3 +227,24 @@ export async function recordBiasAudit(ctx: MutationCtx, input: { auditor: string
 function auditText(text: string): string {
   return Array.from(text.replace(/[\p{Cc}\s]+/gu, " ").trim()).slice(0, 128).join("");
 }
+
+/**
+ * (CP1) e2e only (`e2eSeed.pauseRatings`): pauses ratings as JM1's publish will once it exists, without an audit entry
+ * (the seed gates refuse anywhere real). The spec then lifts the pause through the page, which is audited.
+ */
+export async function pauseRatingsForE2e(ctx: MutationCtx): Promise<void> {
+  const rows = await pauseRowsForWrite(ctx);
+  const now = Date.now();
+  const fields = { paused: true, reason: "model" as const, pausedSince: now, pausedBy: "system" as const, updatedAt: now };
+  const [first, ...rest] = rows;
+  if (first) await ctx.db.patch(first._id, fields);
+  else await ctx.db.insert("aiPause", fields);
+  for (const extra of rest) await ctx.db.delete(extra._id);
+}
+
+/** (CP1) e2e setup and cleanup only (`e2eSeed.clearRatings`): no state on and no pause, as on a new instance. */
+export async function clearRatingsForE2e(ctx: MutationCtx): Promise<number> {
+  const rows = [...(await ctx.db.query("ratingStates").withIndex("by_state").take(1000)), ...(await pauseRowsForWrite(ctx))];
+  for (const row of rows) await ctx.db.delete(row._id);
+  return rows.length;
+}
