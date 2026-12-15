@@ -12,8 +12,8 @@ import {
 import { ConvexError } from "convex/values";
 import type { Doc, Id } from "../_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "../_generated/server";
-import { FORBIDDEN, type Capability } from "./contract";
-import { operatorFields, operatorRead, requireActor, requireCapability } from "./guards";
+import { FORBIDDEN } from "./contract";
+import { operatorFields, operatorRead, requireActor } from "./guards";
 import { authorize } from "./index";
 import { appendAudit } from "./logs";
 
@@ -32,8 +32,8 @@ import { appendAudit } from "./logs";
  *  - `setStateRatings(ctx, { state, on, note })` (`operator.aiConfig`, area `ratings`): operator-only. Turning a state
  *    on needs a note (who signed off and why) and is refused while ratings are paused; turning it off is always
  *    allowed, with an optional note. An unknown state, or no change, is refused. Each change writes one audit entry.
- *  - `pauseRatings(ctx, capability, reason)`: for JM1, inside its own publish: needs an `operator.aiConfig` capability
- *    for area `judgment`. Sets the one pause (reason and since), audited. Pausing again keeps the first `since`.
+ *  - `pauseRatings(ctx, reason)`: for JM1, inside its own publish: authorizes the caller itself (`operator.aiConfig`,
+ *    area `judgment`). Sets the one pause (reason and since), audited. Pausing again keeps the first `since`.
  *  - `recordBiasAudit(ctx, { auditor, auditedOn })` (`operator.aiConfig`, area `ratings`): the only way to lift the
  *    pause. Needs who audited and an audit date on or after the day the pause began (core `biasAuditRecord`); refused
  *    when nothing is paused. Audited.
@@ -170,22 +170,25 @@ export async function setStateRatings(ctx: MutationCtx, input: { state: string; 
 
 /**
  * (For JM1) Pause AI ratings everywhere: called inside JM1's own publish of a provider, model, threshold or
- * question-set change, with that publish's `operator.aiConfig` capability for area `judgment`. Pausing again keeps the
- * first pause time, so an audit has to postdate the earliest unaudited change. Audited.
+ * question-set change, in the same mutation. It authorizes the caller itself (`operator.aiConfig`, area `judgment`,
+ * through `operatorRead`), so only an operator changing the judgment model can pause. Pausing again keeps the first
+ * pause time, so an audit has to postdate the earliest unaudited change. Audited.
  */
-export async function pauseRatings(ctx: MutationCtx, capability: Capability, reason: PauseReason): Promise<void> {
-  const held = requireCapability(capability, "operator.aiConfig", { area: "judgment" });
-  const actor = requireActor(held);
-  if (!(PAUSE_REASONS as readonly string[]).includes(reason)) return fail("invalid_request");
-  const rows = await pauseRowsForWrite(ctx);
-  const now = Date.now();
-  const since = rows.filter((row) => row.paused !== false && typeof row.pausedSince === "number").map((row) => row.pausedSince!);
-  const fields = { paused: true, reason, pausedSince: since.length > 0 ? Math.min(...since) : now, pausedBy: actor.userId, updatedAt: now };
-  const [first, ...rest] = rows;
-  if (first) await ctx.db.patch(first._id, fields);
-  else await ctx.db.insert("aiPause", fields);
-  for (const extra of rest) await ctx.db.delete(extra._id);
-  await appendAudit(ctx, { actorId: actor.userId, action: "ratings.pause", targetKind: "ratings", targetId: "pause", reason });
+export async function pauseRatings(ctx: MutationCtx, reason: PauseReason): Promise<void> {
+  await operatorRead(ctx, { op: "operator.aiConfig", area: "judgment" }, async (capability) => {
+    const actor = requireActor(capability);
+    if (!(PAUSE_REASONS as readonly string[]).includes(reason)) return fail("invalid_request");
+    const rows = await pauseRowsForWrite(ctx);
+    const now = Date.now();
+    const since = rows.filter((row) => row.paused !== false && typeof row.pausedSince === "number").map((row) => row.pausedSince!);
+    const fields = { paused: true, reason, pausedSince: since.length > 0 ? Math.min(...since) : now, pausedBy: actor.userId, updatedAt: now };
+    const [first, ...rest] = rows;
+    if (first) await ctx.db.patch(first._id, fields);
+    else await ctx.db.insert("aiPause", fields);
+    for (const extra of rest) await ctx.db.delete(extra._id);
+    await appendAudit(ctx, { actorId: actor.userId, action: "ratings.pause", targetKind: "ratings", targetId: "pause", reason });
+    return null;
+  });
 }
 
 /**

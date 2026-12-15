@@ -81,9 +81,10 @@ export function biasAuditRecord(input: { auditor: unknown; auditedOn: unknown },
 }
 
 function calendarDay(value: unknown): number | null {
-  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
+  if (typeof value !== "string") return null;
   const ms = Date.parse(`${value}T00:00:00Z`);
-  // Date.parse rolls 2026-02-30 over to March: a real day prints back as itself.
+  // Only a real YYYY-MM-DD day prints back as itself: Date.parse rolls 2026-02-30 over to March, and any other shape
+  // (a time, a slash date, extra text) either fails to parse or prints differently.
   if (Number.isNaN(ms) || new Date(ms).toISOString().slice(0, 10) !== value) return null;
   return ms;
 }

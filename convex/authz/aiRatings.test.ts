@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import { JOB_LOCATIONS } from "@truthboard/core";
 import { api } from "../_generated/api";
 import { pauseRatings } from "./aiRatings";
-import { authorize } from "./index";
 import { buildWorld, who } from "./world.test-helper";
 
 /**
@@ -15,17 +14,11 @@ const states = (w: World) => w.t.query(api.ratings.settings.states, {});
 const setState = (w: World, name: string, input: { state: string; on: boolean; note?: string }) => as(w, name).mutation(api.ratings.settings.setState, input);
 const audits = (w: World) => w.t.run((ctx) => ctx.db.query("auditLog").collect());
 const outcome = (p: Promise<unknown>) => p.then(() => "ok", (e: Error) => String((e as { data?: unknown }).data ?? e.message));
-/** The guard's rule behind a `forbidden` refusal (a `Refusal` thrown inside `t.run` keeps its class). */
-const rule = (p: Promise<unknown>) => p.then(() => "ok", (e: Error) => String((e as { rule?: unknown }).rule ?? e.message));
 const today = () => new Date().toISOString().slice(0, 10);
 
-/** Pause as JM1 will: inside an `operator.aiConfig` judgment capability. */
+/** Pause as JM1 will, inside its own publish (`pauseRatings` authorizes the operator itself). */
 const pause = (w: World, reason: "provider" | "model" | "threshold" | "question_set" = "model") =>
-  as(w, "operator").run(async (ctx) => {
-    const decision = await authorize(ctx, { op: "operator.aiConfig", area: "judgment" });
-    if (!decision.allowed) throw new Error("not allowed");
-    await pauseRatings(ctx as never, decision.capability, reason);
-  });
+  as(w, "operator").run((ctx) => pauseRatings(ctx as never, reason));
 
 describe("CP1 the states list", () => {
   it("is empty and unpaused on a new instance: no state has AI ratings until an operator turns one on", async () => {
@@ -73,6 +66,27 @@ describe("CP1 the states list", () => {
     expect(await states(w)).toEqual({ onStates: ["CA"], paused: false });
   });
 
+  it("counts a list that reaches the read cap as no state on: a row past the cap could be an off row", async () => {
+    const w = await buildWorld();
+    await w.t.run(async (ctx) => {
+      for (let i = 0; i < 999; i++) await ctx.db.insert("ratingStates", { state: "TX", on: true, changedBy: "system", changedAt: i });
+    });
+    expect(await states(w)).toEqual({ onStates: ["TX"], paused: false });
+    await w.t.run((ctx) => ctx.db.insert("ratingStates", { state: "TX", on: true, changedBy: "system", changedAt: 999 }));
+    expect(await states(w)).toEqual({ onStates: [], paused: false });
+  });
+
+  it("fixes a state's duplicate rows to one on the next change", async () => {
+    const w = await buildWorld();
+    await w.t.run(async (ctx) => {
+      await ctx.db.insert("ratingStates", { state: "TX", on: true, changedBy: "system", changedAt: 1 });
+      await ctx.db.insert("ratingStates", { state: "TX", on: false, changedBy: "system", changedAt: 2 });
+    });
+    await setState(w, "operator", { state: "TX", on: true, note: "memo" });
+    expect(await w.t.run((ctx) => ctx.db.query("ratingStates").collect())).toEqual([expect.objectContaining({ state: "TX", on: true, changedBy: w.ids.operator })]);
+    expect(await states(w)).toEqual({ onStates: ["TX"], paused: false });
+  });
+
   it("shows the operator the list as operator payloads, never the note, and audits the read", async () => {
     const w = await buildWorld();
     await setState(w, "operator", { state: "CO", on: true, note: "Counsel memo CO-3" });
@@ -103,21 +117,13 @@ describe("CP1 the audit pause", () => {
     expect((await audits(w)).filter((a) => a.action === "ratings.pause")).toHaveLength(2);
   });
 
-  it("refuses to pause without an operator.aiConfig judgment capability", async () => {
+  it("lets only an operator pause, through its own authorization, and refuses a reason that isn't one of the four", async () => {
     const w = await buildWorld();
-    const wrong = as(w, "operator").run(async (ctx) => {
-      const decision = await authorize(ctx, { op: "operator.aiConfig", area: "ratings" });
-      if (!decision.allowed) throw new Error("not allowed");
-      await pauseRatings(ctx as never, decision.capability, "model");
-    });
-    expect(await rule(wrong)).toBe("field_mismatch");
-    const otherOp = as(w, "operator").run(async (ctx) => {
-      const decision = await authorize(ctx, { op: "operator.policies" });
-      if (!decision.allowed) throw new Error("not allowed");
-      await pauseRatings(ctx as never, decision.capability, "model");
-    });
-    expect(await rule(otherOp)).toBe("wrong_operation");
+    for (const name of ["recruiter", "candidate", "viewer"]) expect(await outcome(as(w, name).run((ctx) => pauseRatings(ctx as never, "model"))), name).toBe("forbidden");
+    expect(await outcome(w.t.run((ctx) => pauseRatings(ctx as never, "model")))).toBe("forbidden");
+    expect(await outcome(as(w, "operator").run((ctx) => pauseRatings(ctx as never, "price" as never)))).toBe("invalid_request");
     expect(await w.t.run((ctx) => ctx.db.query("aiPause").collect())).toEqual([]);
+    expect(await audits(w)).toEqual([]);
   });
 
   it("refuses to turn a state on while paused, but lets one be turned off", async () => {

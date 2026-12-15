@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { api } from "../_generated/api";
 import { pauseRatings } from "./aiRatings";
-import { authorize } from "./index";
 import { buildWorld, who } from "./world.test-helper";
 
 /**
@@ -24,11 +23,7 @@ async function surfaces(w: World) {
 }
 
 const pause = (w: World) =>
-  as(w, "operator").run(async (ctx) => {
-    const decision = await authorize(ctx, { op: "operator.aiConfig", area: "judgment" });
-    if (!decision.allowed) throw new Error("not allowed");
-    await pauseRatings(ctx as never, decision.capability, "model");
-  });
+  as(w, "operator").run((ctx) => pauseRatings(ctx as never, "model"));
 
 describe("CP1 every rating surface reads the switch", () => {
   it("shows no AI ratings where the operator hasn't turned the job's state on (Texas is no longer on by code)", async () => {
