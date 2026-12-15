@@ -149,13 +149,14 @@ const MEASURE_UNITS = String.raw`percent|per|hundred|thousand|million|billion|k|
 const COUNT_OR_MEASURE = String.raw`(?![\s+]*(?:%|(?:years?|yrs)\b(?![\s-]*olds?\b)|(?:of|${MEASURE_UNITS})\b|(?!${NOT_A_NOUN}\b)[a-z]+s\b))`;
 /**
  * Years that are a length of work, not an age, after a number that follows a person: "years of experience", "years'
- * experience", "years in sales", "years building tools". Bare "years", "years old" and "years of age" are not.
+ * experience", "years in sales", "years building tools". Bare "years" and "years old" are not; "years of age" is caught by the
+ * years-old part of the age rule.
  */
-const YEARS_OF_WORK = String.raw`(?:years?|yrs)\b(?=\s*['’]|\s+(?:of(?!\s+age\b)|in|at|on|with|experience|exp|working|building|doing|leading|managing|professional|relevant|hands-on)\b)`;
+const YEARS_OF_WORK = String.raw`(?:years?|yrs)\b(?=\s*['’]|\s+(?:of|in|at|on|with|experience|exp|working|building|doing|leading|managing|professional|relevant|hands-on)\b)`;
 /** A unit after a number that follows a person, so "new hires under 90 days" and "candidates under 50 miles" are not ages. */
 const PERSON_UNIT = String.raw`(?![\s+]*(?:%|${YEARS_OF_WORK}|(?:${MEASURE_UNITS})\b))`;
-/** A unit, "of" (not "of age"), a slash ("50/50") or a plural noun other than years, after a number that follows a person. */
-const PERSON_COUNT = String.raw`(?![\s+]*(?:%|/|${YEARS_OF_WORK}|(?:of(?!\s+age\b)|${MEASURE_UNITS})\b|(?!(?:${NOT_A_NOUN}|years|yrs)\b)[a-z]+s\b))`;
+/** A unit, "of", a slash ("50/50") or a plural noun other than years, after a number that follows a person ("of age" is an age word). */
+const PERSON_COUNT = String.raw`(?![\s+]*(?:%|/|${YEARS_OF_WORK}|(?:of|${MEASURE_UNITS})\b|(?!(?:${NOT_A_NOUN}|years|yrs)\b)[a-z]+s\b))`;
 /** A person, before under/over N: then the number is an age unless a unit follows ("candidates over 50 need not apply"). */
 const PERSON_BEFORE = String.raw`(?:anyone|anybody|someone|somebody|nobody|everyone|people|persons?|candidates?|applicants?|hires?|workers?|individuals?|graduates?|those|men|women)`;
 /** A two-digit number that is not part of money, a longer number or a decimal ("$50-60", "2020", "1.25"). */
