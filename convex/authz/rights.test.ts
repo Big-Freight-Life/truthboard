@@ -158,6 +158,7 @@ describe("roles matrix", () => {
         { op: "operator.reports" },
         { op: "operator.dataRequests" },
         { op: "operator.policies" },
+        { op: "operator.home" },
       ];
       for (const request of refused) expect(await ask(w, name, request)).toEqual({ allowed: false, reason: "wrong_role" });
       const open: AuthzRequest[] = [{ op: "self.notifications" }, { op: "self.policyAcceptance" }, { op: "self.account" }, { op: "public.status" }, { op: "public.policyVersions" }, { op: "public.instance" }];
@@ -169,7 +170,7 @@ describe("roles matrix", () => {
 
   it("(Z2) every operation authorize knows was probed above", () => {
     expect(OPERATIONS.filter((op) => !probed.has(op))).toEqual([]);
-    expect(OPERATIONS.length).toBe(36);
+    expect(OPERATIONS.length).toBe(37);
   });
 
   it("matches spec 6b", () => {

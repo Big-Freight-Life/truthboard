@@ -8,6 +8,7 @@ import {
   resolveIncident as resolveIncidentAuthz,
   setInstanceMode,
   setInstanceName,
+  setMaintenance as setMaintenanceAuthz,
 } from "../authz/instance";
 
 /**
@@ -25,6 +26,12 @@ export const setMode = mutation({
 export const setName = mutation({
   args: { name: v.union(v.string(), v.null()) },
   handler: (ctx, { name }) => setInstanceName(ctx, name),
+});
+
+/** WS1: turn maintenance on or off. The operator workspace and the public pages stay reachable while it is on. */
+export const setMaintenance = mutation({
+  args: { on: v.boolean() },
+  handler: (ctx, { on }) => setMaintenanceAuthz(ctx, on),
 });
 
 export const postIncident = mutation({

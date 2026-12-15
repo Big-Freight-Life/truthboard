@@ -73,7 +73,7 @@ test.describe('instance and company mode (IN1)', () => {
 
   test('without an operator session the Instance page stays closed', async ({ page }) => {
     await page.goto('/operator/instance');
-    await expect(page.getByRole('heading', { name: 'Operator session required' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Sign in to continue' })).toBeVisible();
     await expect(page.getByRole('heading', { name: 'Companies on this instance' })).toHaveCount(0);
   });
 

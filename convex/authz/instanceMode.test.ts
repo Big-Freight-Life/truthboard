@@ -77,7 +77,7 @@ describe("instance settings: who may read and change them", () => {
 
   it("reads the mode, the company count and why single is unavailable, as an operator payload, and audits the read", async () => {
     const w = await buildInstanceWorld();
-    expect(await readSettings(w)).toEqual({ mode: "multiple", blocked: null, companyCount: 0, companyId: null, updatedAt: null });
+    expect(await readSettings(w)).toEqual({ mode: "multiple", blocked: null, companyCount: 0, companyId: null, updatedAt: null, maintenance: "off" });
     await putCompany(w, "One", "approved");
     await putCompany(w, "Two", "unreviewed");
     expect(await readSettings(w)).toMatchObject({ mode: "multiple", blocked: "too_many_companies", companyCount: 2 });
@@ -336,10 +336,10 @@ describe("single company: approval once the domain is verified", () => {
 describe("the instance name and who the instance is run for (public)", () => {
   it("sets, clears and refuses a long name, audited; anyone can read it", async () => {
     const w = await buildInstanceWorld();
-    expect(await w.t.query(api.instance.settings.instance, {})).toEqual({ mode: "multiple", instanceName: null, runFor: null });
+    expect(await w.t.query(api.instance.settings.instance, {})).toEqual({ mode: "multiple", instanceName: null, runFor: null, maintenance: false });
     await as(w, "operator").mutation(api.instance.settings.setName, { name: "  Northfield Careers " });
     // Naming a fresh instance records the setting but leaves it multiple: the operator chooses the mode.
-    expect(await w.t.query(api.instance.settings.instance, {})).toEqual({ mode: "multiple", instanceName: "Northfield Careers", runFor: null });
+    expect(await w.t.query(api.instance.settings.instance, {})).toEqual({ mode: "multiple", instanceName: "Northfield Careers", runFor: null, maintenance: false });
     expect(await outcome(as(w, "operator").mutation(api.instance.settings.setName, { name: "x".repeat(61) }))).toBe("instance_name_too_long");
     await as(w, "operator").mutation(api.instance.settings.setName, { name: null });
     expect(await w.t.query(api.instance.settings.instance, {})).toMatchObject({ instanceName: null });
@@ -352,7 +352,7 @@ describe("the instance name and who the instance is run for (public)", () => {
     await verify(w, id);
     expect(await w.t.query(api.instance.settings.instance, {})).toMatchObject({ runFor: null }); // multiple
     await setMode(w, "single");
-    expect(await w.t.query(api.instance.settings.instance, {})).toEqual({ mode: "single", instanceName: null, runFor: { name: "Northwind Analytics", domain: "northwind.example" } });
+    expect(await w.t.query(api.instance.settings.instance, {})).toEqual({ mode: "single", instanceName: null, runFor: { name: "Northwind Analytics", domain: "northwind.example" }, maintenance: false });
     await setMode(w, "multiple");
     expect(await w.t.query(api.instance.settings.instance, {})).toMatchObject({ mode: "multiple", runFor: null });
   });
@@ -364,7 +364,7 @@ describe("the instance name and who the instance is run for (public)", () => {
       await ctx.db.insert("instanceSettings", { mode: "single", instanceName: "First", companyId: id });
       await ctx.db.insert("instanceSettings", { mode: "single", instanceName: "Second", companyId: id });
     });
-    expect(await w.t.query(api.instance.settings.instance, {})).toEqual({ mode: "multiple", instanceName: null, runFor: null });
+    expect(await w.t.query(api.instance.settings.instance, {})).toEqual({ mode: "multiple", instanceName: null, runFor: null, maintenance: false });
     expect(await readSettings(w)).toMatchObject({ mode: "multiple", companyId: null, updatedAt: null });
     expect(await outcome(create(w, "ana", ACME))).toBe("ok");
   });
@@ -382,7 +382,7 @@ describe("the instance name and who the instance is run for (public)", () => {
     const w = await buildInstanceWorld();
     await setMode(w, "single");
     await create(w);
-    expect(await w.t.query(api.instance.settings.instance, {})).toEqual({ mode: "single", instanceName: null, runFor: null });
+    expect(await w.t.query(api.instance.settings.instance, {})).toEqual({ mode: "single", instanceName: null, runFor: null, maintenance: false });
   });
 });
 

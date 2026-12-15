@@ -7,6 +7,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { candidateErrorMessage } from '../../lib/candidate/errors';
 import { uploadToConvex } from '../../lib/candidate/upload-transport';
 import { VisibilityNotice } from './candidate-frame';
+import { AccountMenu } from '../workspace/top-bar';
 
 type Source = { _id: Id<'sources'>; kind: string; status: string; url?: string; originalName?: string; failureMessage?: string };
 type Excerpt = { _id: Id<'excerpts'>; sourceId: Id<'sources'>; text: string; location: string };
@@ -121,7 +122,7 @@ export function CandidateWorkspace() {
   }
   function openPreview(receipt: Receipt) { setSelectedReceipt(receipt._id); setTab('preview'); }
   const todo = (receipts ?? []).filter((receipt) => receipt.state === 'suggested');
-  return <main className="candidate-shell"><header className="candidate-top"><a className="candidate-brand" href="/">truthboard</a><nav aria-label="Candidate navigation"><button type="button" aria-current={tab === 'library' ? 'page' : undefined} onClick={() => setTab('library')}>My evidence</button><button type="button" onClick={() => setTab('preview')}>Preview</button><a href="/candidate/activity">Activity</a></nav><a className="candidate-avatar" href="/candidate/settings/profile" aria-label="Account settings">C</a></header>
+  return <main className="candidate-shell"><header className="candidate-top"><a className="candidate-brand" href="/">truthboard</a><nav aria-label="Candidate navigation"><button type="button" aria-current={tab === 'library' ? 'page' : undefined} onClick={() => setTab('library')}>My evidence</button><button type="button" onClick={() => setTab('preview')}>Preview</button><a href="/candidate/activity">Activity</a></nav><AccountMenu extra={<a role="menuitem" href="/candidate/settings/profile">Settings</a>} /></header>
     <div className="candidate-content"><VisibilityNotice />
       <div className="candidate-head"><div><h1>{tab === 'preview' ? 'What recruiters see' : tab === 'scores' ? 'My scores' : 'Your evidence'}</h1><p>{tab === 'preview' ? 'Preview your approved work and its assessment as recruiters will see it.' : `${approved.length} ${approved.length === 1 ? 'sample' : 'samples'} shared with recruiters, ${todo.length} waiting for you.`}</p></div>{tab === 'library' && <div className="candidate-head-actions"><button className="candidate-btn" type="button" onClick={() => { setSelectedReceipt(approved[0]?._id ?? null); setTab('preview'); }}>Preview as recruiter</button><button ref={addTrigger} className="candidate-btn primary" type="button" onClick={() => setAdding(true)}>Add evidence</button></div>}</div>
       <div className="candidate-split"><section className="candidate-main" aria-label="Candidate evidence">

@@ -6,6 +6,7 @@ import { internalMutation } from "../_generated/server";
 import { inputsHashFor, viewHashFor } from "../candidate/hashes";
 import { assertStandInAllowed, realIssuerConfigured, STAND_IN_ISSUER } from "../identity/authProviders";
 import { findLink } from "../identity/resolveSession";
+import { endMaintenanceForE2e } from "./instance";
 import { appendAccess } from "./logs";
 
 /**
@@ -161,18 +162,21 @@ const FIXTURE_COMPANY = { website: "https://larkspur.example", industry: "Techno
  * - `unverified`: Admin of a company at `domain` whose domain is not verified yet.
  * - `approved`: Admin of an approved, submitted company at `domain` with no industry, size or state, as a company from
  *   before those fields (the profile form must not invent them, and an approved company's name is locked).
+ * - `member`: (WS1) as `admin`, but the user is a Recruiter there, not an Admin (Admin pages are denied).
  */
 export const seedCompany = internalMutation({
   args: {
     subject: v.string(),
     email: v.string(),
     domain: v.string(),
-    scenario: v.union(v.literal("newcomer"), v.literal("admin"), v.literal("needs-info"), v.literal("invitee"), v.literal("unverified"), v.literal("approved")),
+    scenario: v.union(v.literal("newcomer"), v.literal("admin"), v.literal("needs-info"), v.literal("invitee"), v.literal("unverified"), v.literal("approved"), v.literal("member")),
   },
   handler: async (ctx, { subject, email, domain, scenario }) => {
     assertSeedingAllowed();
     const userId = await seededUser(ctx, subject, "recruiter");
     await leaveCompanies(ctx, userId);
+    // (WS1) A fresh start: the Getting started checklist is shown again.
+    for (const pref of await ctx.db.query("userPrefs").withIndex("by_user", (q) => q.eq("userId", userId)).take(10)) await ctx.db.delete(pref._id);
     await removeCompanyFor(ctx, domain);
     if (scenario === "newcomer") return { userId };
     const now = Date.now();
@@ -195,7 +199,8 @@ export const seedCompany = internalMutation({
       await ctx.db.insert("invitations", { companyId, email, role: "hiring_manager", jobIds: [published], status: "pending", invitedBy: otherAdmin, createdAt: now, expiresAt: now + INVITE_TTL_MS });
       return { userId, companyId };
     }
-    await ctx.db.insert("memberships", { companyId, userId, role: "admin", status: "active", email, joinedAt: now - 86_400_000 });
+    await ctx.db.insert("memberships", { companyId, userId, role: scenario === "member" ? "recruiter" : "admin", status: "active", email, joinedAt: now - 86_400_000 });
+    if (scenario === "member") return { userId, companyId };
     await ctx.db.insert("invitations", { companyId, email: `riley@${domain}`, role: "recruiter", jobIds: [], status: "pending", invitedBy: userId, createdAt: now, expiresAt: now + INVITE_TTL_MS });
     if (scenario === "needs-info") {
       await ctx.db.insert("companyReviewNotes", { companyId, from: "company", action: "Company submitted for review", at: now - 7_200_000 });
@@ -273,3 +278,15 @@ export const restoreCompanies = internalMutation({
   },
 });
 
+
+/**
+ * (WS1) The maintenance e2e's cleanup only: ends maintenance if a failed run left it on. No audit entry (it never runs
+ * on a real deployment: the seed gates refuse). The test turns maintenance on and off through the Instance page.
+ */
+export const endMaintenance = internalMutation({
+  args: {},
+  handler: async (ctx) => {
+    assertSeedingAllowed();
+    return { changed: await endMaintenanceForE2e(ctx) };
+  },
+});

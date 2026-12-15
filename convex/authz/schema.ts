@@ -216,7 +216,18 @@ export const authzTables = {
     // instance switches to multiple, and cleared or replaced only by the next switch to single.
     companyId: v.optional(v.id("companies")),
     updatedAt: v.optional(v.number()),
+    // WS1: maintenance. While on, every candidate and employer workspace page shows the Maintenance page from the
+    // server gate; the operator workspace and public pages stay reachable, so an operator can end it.
+    maintenance: v.optional(v.boolean()),
   }),
+
+  // WS1: a person's own workspace preferences. One row per user at most, written only by `workspace.ts`.
+  userPrefs: defineTable({
+    userId: v.id("users"),
+    // The Admin dismissed the Getting started checklist.
+    gettingStartedDismissed: v.optional(v.boolean()),
+    updatedAt: v.number(),
+  }).index("by_user", ["userId"]),
 
   // IN1: incidents the operator posts to the public status page (prototype fulfil.js). Operator-written, public text.
   incidents: defineTable({

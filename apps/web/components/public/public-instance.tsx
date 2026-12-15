@@ -48,18 +48,21 @@ const when = (at: number) => new Date(at).toLocaleString('en-US', { month: 'shor
 /** The status page's body (fulfil.js `statusPage2`): the open incident, each part, and the incident history. */
 export function StatusBoard() {
   const status = usePublicQuery(api.instance.settings.status);
+  const instance = usePublicQuery(api.instance.settings.instance);
+  // (WS1) Maintenance, as the operator set it, wins over the incident line (fulfil.js `statusPage2`).
+  const maintenance = instance.state === 'ready' && instance.value.maintenance;
   if (status.state === 'loading') return <p className="callout" role="status">Checking status…</p>;
   if (status.state === 'failed') return <p className="callout" role="status">{INCIDENT_STATUS_COPY.unavailable}</p>;
   const { incidents } = status.value;
   const open = incidents.filter((i) => i.state !== 'resolved');
   const hit = (part: string) => open.find((i) => i.part === part);
   return <>
-    {open.length
+    {maintenance ? <p className="callout warn" role="status"><strong>{INCIDENT_STATUS_COPY.maintenance}</strong> {INCIDENT_STATUS_COPY.maintenanceDetail}</p> : open.length
       ? <p className="callout warn" role="status"><strong>{open[0]!.title}</strong> {STATE_LABEL[open[0]!.state]}.</p>
       : <p className="callout ok" role="status"><strong>{INCIDENT_STATUS_COPY.noneOpen}</strong> {INCIDENT_STATUS_COPY.whoPosts}</p>}
     <ul className="status-parts">{STATUS_PARTS.map(([key, label]) => {
       const incident = hit(key);
-      return <li key={key}><strong>{label}</strong>{incident ? <span className="badge warn">{STATE_LABEL[incident.state]}</span> : <span className="badge ok">{INCIDENT_STATUS_COPY.partClear}</span>}</li>;
+      return <li key={key}><strong>{label}</strong>{maintenance ? <span className="badge warn">{INCIDENT_STATUS_COPY.partMaintenance}</span> : incident ? <span className="badge warn">{STATE_LABEL[incident.state]}</span> : <span className="badge ok">{INCIDENT_STATUS_COPY.partClear}</span>}</li>;
     })}</ul>
     <h2 id="history">Incident history</h2>
     {incidents.length ? <ol className="status-history">{incidents.map((i) => <li key={i.id}>

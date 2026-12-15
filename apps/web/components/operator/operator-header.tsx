@@ -2,18 +2,22 @@
 
 import { useQuery } from 'convex/react';
 import { api } from '../../../../convex/_generated/api';
+import { WorkspaceTopBar } from '../workspace/top-bar';
+
+export type OperatorSection = 'home' | 'companies' | 'instance';
 
 /**
- * The operator console's top bar (instance.js `TB.navFor`): a single-company instance has no company review queue, so
- * Companies leaves the menu. The mode comes from the public instance reader; the server enforces every rule.
+ * The operator console's top bar (WS1 shell; instance.js `TB.navFor`): Home first, then Companies, which a single-company
+ * instance drops (it has no company review queue), then Instance. The mode comes from the public instance reader; the
+ * server enforces every rule.
  */
-export function OperatorHeader({ current }: { current: 'companies' | 'instance' }) {
+export function OperatorHeader({ current }: { current: OperatorSection }) {
   const instance = useQuery(api.instance.settings.instance, {});
   const single = instance?.mode === 'single';
-  const links = [...(single ? [] : [['companies', 'Companies', '/operator'] as const]), ['instance', 'Instance', '/operator/instance'] as const];
-  return <header className="operator-header">
-    <a className="operator-brand" href="/">truthboard</a>
-    <span className="operator-label">Operator console</span>
-    <nav className="operator-nav" aria-label="Operator">{links.map(([id, label, href]) => <a key={id} href={href} aria-current={current === id ? 'page' : undefined}>{label}</a>)}</nav>
-  </header>;
+  const items = [
+    { id: 'home', label: 'Home', href: '/operator' },
+    ...(single ? [] : [{ id: 'companies', label: 'Companies', href: '/operator/companies' }]),
+    { id: 'instance', label: 'Instance', href: '/operator/instance' },
+  ];
+  return <WorkspaceTopBar area="operator" label="Operator" items={items} current={current} />;
 }

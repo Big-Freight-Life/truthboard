@@ -3,10 +3,10 @@ import { seedCandidate, signInAsCandidate } from './support/candidate';
 
 test('candidate evidence route shows the signed-out gate with keyboard-visible focus', async ({ page }) => {
   await page.goto('/candidate');
-  await expect(page).toHaveTitle('Truthboard · My evidence');
-  await expect(page.getByRole('heading', { name: 'Candidate session required' })).toBeVisible();
+  await expect(page).toHaveTitle('Truthboard · Sign in');
+  await expect(page.getByRole('heading', { name: 'Sign in to continue' })).toBeVisible();
   await page.keyboard.press('Tab');
-  await expect(page.getByRole('link', { name: 'truthboard' })).toBeFocused();
+  await expect(page.getByRole('link', { name: 'Skip to content' })).toBeFocused();
   await expect(page.locator(':focus-visible')).toHaveCount(1);
 });
 

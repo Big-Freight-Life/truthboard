@@ -63,6 +63,10 @@ export const INCIDENT_STATUS_COPY = {
   whoPosts: 'The team that runs this Truthboard posts incidents here.',
   partClear: 'No reported issues',
   unavailable: 'Status isn’t available right now. Try again in a few minutes.',
+  // WS1: maintenance, as the operator set it (fulfil.js `statusPage2`).
+  maintenance: 'Down for planned maintenance.',
+  maintenanceDetail: 'The team that runs this Truthboard is making updates. Your work and settings are safe.',
+  partMaintenance: 'Maintenance',
 } as const;
 
 /**
@@ -112,3 +116,9 @@ export function instanceErrorCode(value: unknown): string {
   return 'request_failed';
 }
 export const instanceErrorMessage = (value: unknown) => MESSAGES[instanceErrorCode(value)]!;
+
+/** (WS1) The Instance page's maintenance line, by state. Operator-neutral. */
+export const MAINTENANCE_COPY = {
+  off: 'Turn this on during planned updates. Candidates and employers see a maintenance page; this console and the status page stay open.',
+  on: 'Maintenance is on. Candidates and employers see the maintenance page until you end it.',
+} as const;

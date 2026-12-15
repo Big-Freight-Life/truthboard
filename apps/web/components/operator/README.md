@@ -6,9 +6,14 @@ Every change asks for an "Internal reason (not shown to the company)", which goe
 suspension and reinstatement also take an optional "Message to the company", the only text the company sees in its
 review history. The queue lists a company awaiting review only once it was submitted; approved, rejected and suspended companies are always listed.
 
-`operator-header.tsx` is the console's top bar. On a single-company instance it leaves out Companies (the review queue
-isn't used there); the mode comes from the public `api.instance.settings.instance` reader, and the server enforces it.
-On such an instance, `operator-console.tsx` shows "Not used on a single-company instance" instead of the queue.
+`operator-header.tsx` is the console's top bar, the shared WS1 `WorkspaceTopBar`: Home, Companies and Instance. On a
+single-company instance it leaves out Companies (the review queue isn't used there); the mode comes from the public
+`api.instance.settings.instance` reader, and the server enforces it. On such an instance, `operator-console.tsx`
+(at `/operator/companies` since WS1) shows "Not used on a single-company instance" instead of the queue.
+
+`operator-home.tsx` (WS1) is Operator Home at `/operator`, the operator's landing page (prototype system.js
+`opHomePage`): one row per queue the server counts (`api.workspace.shell.operatorHome`), with the open count and the
+oldest item's age. Counts only, never item details. The read is audited and runs once per visit.
 
 `instance-settings.tsx` (IN1) is Operator → Instance: the company mode (single company is unavailable while two or more
 companies count, rejected ones never do, or while the only one is suspended, with the server's reason), the optional
@@ -18,3 +23,7 @@ lists companies waiting for domain verification, which hold setup, so the operat
 (`api.authz.operatorCompanies.queue` and `review`; the server allows only that rejection there). Every read and change
 is audited; each audited read runs once per page load (a ref keeps React's development double-mount from repeating it).
 Wording lives in `lib/operator/instance-copy.ts`.
+
+WS1 adds the Maintenance section to the Instance page: an audited toggle (`api.instance.settings.setMaintenance`). While
+it is on, every candidate and employer page shows Maintenance from the server-side gate; this console and the public
+pages, including the status page, stay open so it can be ended.

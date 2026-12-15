@@ -49,9 +49,17 @@ export type InstanceSettingsView = {
   companyCount: number;
   companyId: Id<"companies"> | null;
   updatedAt: number | null;
+  /** (WS1) Maintenance, as an operator enum. */
+  maintenance: "on" | "off";
 };
 /** (IN1) `public.instance`: the instance name, and the company a single-company instance is run for once approved. */
-export type PublicInstance = { mode: InstanceMode; instanceName: string | null; runFor: { name: string; domain: string | null } | null };
+export type PublicInstance = {
+  mode: InstanceMode;
+  instanceName: string | null;
+  runFor: { name: string; domain: string | null } | null;
+  /** (WS1) Maintenance is on: candidate and employer pages show Maintenance; the status page says so. */
+  maintenance: boolean;
+};
 /** (IN1) `public.status`: the status page's incidents, newest first. Never who posted them. */
 export type PublicIncident = { id: Id<"incidents">; title: string; part: StatusPart; state: IncidentState; detail: string | null; postedAt: number; resolvedAt: number | null };
 export type PublicStatus = { incidents: PublicIncident[] };
@@ -75,6 +83,11 @@ async function settingsForWrite(ctx: QueryCtx): Promise<Doc<"instanceSettings"> 
 }
 
 /** The settings row when it is the one, unambiguous row; else `null`. For readers. */
+/** (WS1) Maintenance is on: an explicit `true` on the one settings row. No row, or more than one, is off. */
+export async function maintenanceOn(ctx: QueryCtx): Promise<boolean> {
+  return (await settingsRow(ctx))?.maintenance === true;
+}
+
 async function settingsRow(ctx: QueryCtx): Promise<Doc<"instanceSettings"> | null> {
   const rows = await ctx.db.query("instanceSettings").withIndex("by_creation_time").take(2);
   return rows.length === 1 ? rows[0]! : null;
@@ -151,8 +164,9 @@ export async function readInstanceSettings(ctx: MutationCtx) {
       companyCount,
       companyId: row?.companyId ?? null,
       updatedAt: row?.updatedAt ?? null,
+      maintenance: row?.maintenance === true ? "on" : "off",
     };
-    return operatorFields(capability, view, ["mode", "blocked", "companyCount", "companyId", "updatedAt"]);
+    return operatorFields(capability, view, ["mode", "blocked", "companyCount", "companyId", "updatedAt", "maintenance"]);
   });
 }
 
@@ -198,6 +212,32 @@ export async function setInstanceName(ctx: MutationCtx, name: string | null): Pr
     await appendAudit(ctx, { actorId: actor.userId, action: checked.name ? "instance.name.set" : "instance.name.clear", targetKind: "instance", targetId: "settings" });
     return null;
   });
+}
+
+/**
+ * (WS1) Turn maintenance on or off. Candidate and employer pages then show Maintenance from the workspace gate; the
+ * operator workspace and the public pages stay reachable, so it can be ended. Audited; unchanged writes nothing. With no
+ * settings row yet the instance stays multiple: maintenance never picks a mode.
+ */
+export async function setMaintenance(ctx: MutationCtx, on: boolean): Promise<void> {
+  await operatorRead(ctx, { op: "instance.settings" }, async (capability) => {
+    const actor = requireActor(capability);
+    const row = await settingsForWrite(ctx);
+    if ((row?.maintenance === true) === on) return null;
+    const now = Date.now();
+    if (row) await ctx.db.patch(row._id, { maintenance: on, updatedAt: now });
+    else await ctx.db.insert("instanceSettings", { mode: "multiple", maintenance: on, updatedAt: now });
+    await appendAudit(ctx, { actorId: actor.userId, action: on ? "instance.maintenance.on" : "instance.maintenance.off", targetKind: "instance", targetId: "settings" });
+    return null;
+  });
+}
+
+/** (WS1) e2e cleanup only (`e2eSeed.endMaintenance`): maintenance off, without an audit entry. */
+export async function endMaintenanceForE2e(ctx: MutationCtx): Promise<boolean> {
+  const row = await settingsForWrite(ctx);
+  if (!row || row.maintenance !== true) return false;
+  await ctx.db.patch(row._id, { maintenance: false, updatedAt: Date.now() });
+  return true;
 }
 
 /**
@@ -250,6 +290,7 @@ export async function publicInstance(ctx: QueryCtx): Promise<PublicInstance> {
     mode,
     instanceName: row?.instanceName ?? null,
     runFor: company?.status === "approved" ? { name: company.name, domain: company.domain ?? null } : null,
+    maintenance: row?.maintenance === true,
   };
 }
 

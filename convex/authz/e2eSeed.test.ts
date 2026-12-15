@@ -144,7 +144,7 @@ describe("e2e seed: J1 company fixtures", () => {
     vi.stubEnv("CONVEX_CLOUD_URL", "http://127.0.0.1:3210");
   });
   afterEach(() => vi.unstubAllEnvs());
-  const seedCompany = (t: ReturnType<typeof convexTest>, scenario: "newcomer" | "admin" | "needs-info" | "invitee" | "unverified" | "approved", subject = "e2e-admin") =>
+  const seedCompany = (t: ReturnType<typeof convexTest>, scenario: "newcomer" | "admin" | "needs-info" | "invitee" | "unverified" | "approved" | "member", subject = "e2e-admin") =>
     t.mutation(internal.authz.e2eSeed.seedCompany, { subject, email: `sam@larkspur.example`, domain: "larkspur.example", scenario });
   const homeOf = (t: ReturnType<typeof convexTest>, subject = "e2e-admin") =>
     t.withIdentity({ subject, issuer: STAND_IN_ISSUER, email: "sam@larkspur.example", emailVerified: true }).query(api.employer.company.home, {});
@@ -177,6 +177,26 @@ describe("e2e seed: J1 company fixtures", () => {
     await seedCompany(t, "needs-info");
     const home = await homeOf(t);
     expect(home).toMatchObject({ state: "admin", company: { status: "needs-info" } });
+  });
+
+  it("(WS1) seeds a Recruiter of the company, whom the gate denies Admin", async () => {
+    const t = convexTest(schema, modules);
+    await seedCompany(t, "member");
+    expect(await homeOf(t)).toMatchObject({ state: "member", companyName: "Larkspur Labs", role: "recruiter" });
+    const as = t.withIdentity({ subject: "e2e-admin", issuer: STAND_IN_ISSUER });
+    expect((await as.query(api.workspace.shell.gate, { area: "recruiter", page: "company" })).decision).toEqual({ kind: "access-denied", need: "Admin", as: "recruiter", back: "/recruiter" });
+    expect(await t.run((ctx) => ctx.db.query("invitations").collect())).toEqual([]);
+  });
+
+  it("(WS1) starts the seeded recruiter with Getting started shown again", async () => {
+    const t = convexTest(schema, modules);
+    await seedCompany(t, "admin");
+    const as = t.withIdentity({ subject: "e2e-admin", issuer: STAND_IN_ISSUER });
+    await as.mutation(api.workspace.shell.setGettingStarted, { dismissed: true });
+    expect(await homeOf(t)).toMatchObject({ gettingStarted: { dismissed: true } });
+    await seedCompany(t, "admin");
+    expect(await homeOf(t)).toMatchObject({ gettingStarted: { dismissed: false } });
+    expect(await t.run((ctx) => ctx.db.query("userPrefs").collect())).toEqual([]);
   });
 
   it("refuses to make a recruiter out of a seeded candidate's identity, and keeps every gate", async () => {
@@ -248,5 +268,36 @@ describe("e2e seed: IN1 operator", () => {
     vi.stubEnv("TRUTHBOARD_E2E_SEED", "0");
     expect(await outcome(t.mutation(internal.authz.e2eSeed.isolateInstanceFixture, {}))).toMatch(/not enabled/);
     expect(await outcome(t.mutation(internal.authz.e2eSeed.restoreCompanies, { changed }))).toMatch(/not enabled/);
+  });
+});
+
+describe("e2e seed: WS1 maintenance cleanup", () => {
+  beforeEach(() => {
+    vi.stubEnv("TRUTHBOARD_E2E_SEED", "1");
+    vi.stubEnv("CONVEX_CLOUD_URL", "http://127.0.0.1:3210");
+  });
+  afterEach(() => vi.unstubAllEnvs());
+  const end = (t: ReturnType<typeof convexTest>) => t.mutation(internal.authz.e2eSeed.endMaintenance, {});
+
+  it("ends maintenance left on, keeps the mode, writes no audit entry, and is a no-op otherwise", async () => {
+    const t = convexTest(schema, modules);
+    expect(await end(t)).toEqual({ changed: false });
+    await t.run((ctx) => ctx.db.insert("instanceSettings", { mode: "single", maintenance: true, updatedAt: 1 }));
+    expect(await end(t)).toEqual({ changed: true });
+    const rows = await t.run((ctx) => ctx.db.query("instanceSettings").collect());
+    expect(rows).toEqual([expect.objectContaining({ mode: "single", maintenance: false })]);
+    expect(await end(t)).toEqual({ changed: false });
+    expect(await t.run((ctx) => ctx.db.query("auditLog").collect())).toEqual([]);
+  });
+
+  it("refuses without every seed gate", async () => {
+    const t = convexTest(schema, modules);
+    await t.run((ctx) => ctx.db.insert("instanceSettings", { mode: "multiple", maintenance: true, updatedAt: 1 }));
+    vi.stubEnv("TRUTHBOARD_E2E_SEED", "0");
+    expect(await outcome(end(t))).toMatch(/not enabled/);
+    vi.stubEnv("TRUTHBOARD_E2E_SEED", "1");
+    vi.stubEnv("CONVEX_CLOUD_URL", "https://happy-animal-123.convex.cloud");
+    expect(await outcome(end(t))).toMatch(/non-local/);
+    expect(await t.run((ctx) => ctx.db.query("instanceSettings").collect())).toEqual([expect.objectContaining({ maintenance: true })]);
   });
 });

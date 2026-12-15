@@ -1,7 +1,7 @@
 import { expect, type Page } from '@playwright/test';
 import { runSeed } from './candidate';
 
-export type CompanyScenario = 'newcomer' | 'admin' | 'needs-info' | 'invitee' | 'unverified' | 'approved';
+export type CompanyScenario = 'newcomer' | 'admin' | 'needs-info' | 'invitee' | 'unverified' | 'approved' | 'member';
 
 /** Resets one recruiter's company state (local deployment only). Each test uses its own subject and domain. */
 export function seedCompany(scenario: CompanyScenario, subject: string, email: string, domain: string) {
