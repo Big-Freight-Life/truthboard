@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { DenyReason } from "./contract";
 import { authorize } from "./index";
 import { buildWorld, who } from "./world.test-helper";
+import { jobRowFields, starterDraft } from "./employerJobs";
 
 type World = Awaited<ReturnType<typeof buildWorld>>;
 const as = (w: World, name: string) => w.t.withIdentity(who(name));
@@ -81,7 +82,7 @@ describe("employer.maskedCandidates", () => {
   it("denies a job that does not exist", async () => {
     const w = await buildWorld();
     const gone = await w.t.run(async (ctx) => {
-      const id = await ctx.db.insert("jobs", { companyId: w.ids.company, status: "published" });
+      const id = await ctx.db.insert("jobs", { companyId: w.ids.company, status: "published", ...jobRowFields(starterDraft("Test job"), 1) });
       await ctx.db.delete(id);
       return id;
     });

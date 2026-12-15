@@ -93,8 +93,8 @@ export const NOTE_FROM: Record<string, string> = { operator: 'Reviewer', company
 
 export const METHOD_LABEL: Record<string, string> = { dns_txt: 'DNS TXT', well_known: 'Well-known file' };
 
-/** Jobs have no titles until J2, so they are named by a short id. */
-export const jobLabel = (id: string) => `Job ${id.slice(-6)}`;
+/** A job by its title (J2); a job not in the list (closed since) falls back to a short id. */
+export const jobLabel = (id: string, jobs: readonly { id: string; title: string }[] = []) => jobs.find((job) => job.id === id)?.title || `Job ${id.slice(-6)}`;
 
 export const dateOf = (at: number) => new Date(at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
 

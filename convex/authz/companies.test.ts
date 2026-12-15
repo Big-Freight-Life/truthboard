@@ -20,6 +20,7 @@ import { Refusal } from "./guards";
 import { authorize } from "./index";
 import { CONSENT_IN_FORCE, insertUser, tokenOf } from "./world.test-helper";
 import { NAME_BLOCK_PAGE, releaseOtherClaims } from "./companies";
+import { jobRowFields, starterDraft } from "./employerJobs";
 
 /**
  * J1: company setup, domain verification and the team, enforced in convex/authz. People sign in with a work email the
@@ -141,9 +142,9 @@ describe("the company profile and its name key", () => {
     const ids = await w.t.run(async (ctx) => {
       // Unreviewed: an approved or suspended company cannot be renamed by its Admin (name_locked).
       await ctx.db.patch(id, { domainVerified: true });
-      const job = await ctx.db.insert("jobs", { companyId: id, status: "published" });
+      const job = await ctx.db.insert("jobs", { companyId: id, status: "published", ...jobRowFields(starterDraft("Test job"), 1) });
       const rival = await ctx.db.insert("companies", { name: "Rival", nameKey: "rival", website: "", domainVerified: true, status: "approved", revealQuota: 5 });
-      const rivalJob = await ctx.db.insert("jobs", { companyId: rival, status: "published" });
+      const rivalJob = await ctx.db.insert("jobs", { companyId: rival, status: "published", ...jobRowFields(starterDraft("Test job"), 1) });
       const other = await insertUser(ctx, "otherCandidate", "candidate");
       await ctx.db.insert("candidateSettings", { userId: other, visible: true, deleted: false, consent: CONSENT_IN_FORCE, rightsAttestedAt: 1 });
       for (const c of [w.ids.candidate, other]) {
@@ -218,9 +219,9 @@ describe("operator review: submit and reply", () => {
     expect(await submit()).toBe("domain_unverified");
     await verify(w, id);
     expect(await submit()).toBe("published_job_required");
-    await w.t.run((ctx) => ctx.db.insert("jobs", { companyId: id, status: "draft" }));
+    await w.t.run((ctx) => ctx.db.insert("jobs", { companyId: id, status: "draft", ...jobRowFields(starterDraft("Test job"), 1) }));
     expect(await submit()).toBe("published_job_required");
-    await w.t.run((ctx) => ctx.db.insert("jobs", { companyId: id, status: "published" }));
+    await w.t.run((ctx) => ctx.db.insert("jobs", { companyId: id, status: "published", ...jobRowFields(starterDraft("Test job"), 1) }));
     expect(await submit()).toBe("ok");
     expect((await company(w, id)).submittedAt).toEqual(expect.any(Number));
     expect(await submit()).toBe("invalid_transition");
@@ -233,7 +234,7 @@ describe("operator review: submit and reply", () => {
     const w = await buildCompanyWorld();
     const id = await create(w);
     await verify(w, id);
-    await w.t.run((ctx) => ctx.db.insert("jobs", { companyId: id, status: "published" }));
+    await w.t.run((ctx) => ctx.db.insert("jobs", { companyId: id, status: "published", ...jobRowFields(starterDraft("Test job"), 1) }));
     await as(w, "sam").mutation(api.employer.company.submitForReview, { companyId: id });
     expect(await outcome(as(w, "sam").mutation(api.employer.company.replyToReviewer, { companyId: id, text: "Here you go." }))).toBe("invalid_transition");
     await w.t.withIdentity({ subject: "operator", issuer: ISSUER }).mutation(api.authz.operatorCompanies.review, { companyId: id, outcome: "needs-info", reason: "Registry lookup found no match", message: "Please share your business registration." });
@@ -255,7 +256,7 @@ describe("the operator's internal reason never reaches the company (review fix 2
     const w = await buildCompanyWorld();
     const id = await create(w);
     await verify(w, id);
-    await w.t.run((ctx) => ctx.db.insert("jobs", { companyId: id, status: "published" }));
+    await w.t.run((ctx) => ctx.db.insert("jobs", { companyId: id, status: "published", ...jobRowFields(starterDraft("Test job"), 1) }));
     await as(w, "sam").mutation(api.employer.company.submitForReview, { companyId: id });
     const operator = w.t.withIdentity({ subject: "operator", issuer: ISSUER });
     const secrets = ["INTERNAL-needs-info-7f3", "INTERNAL-approve-2c9", "INTERNAL-suspend-a11", "INTERNAL-reinstate-e05"];
@@ -281,7 +282,7 @@ describe("team invitations", () => {
   async function verifiedCompany(w: World) {
     const id = await create(w);
     await verify(w, id);
-    const job = await w.t.run((ctx) => ctx.db.insert("jobs", { companyId: id, status: "published" }));
+    const job = await w.t.run((ctx) => ctx.db.insert("jobs", { companyId: id, status: "published", ...jobRowFields(starterDraft("Test job"), 1) }));
     return { id, job };
   }
   const invite = (w: World, companyId: Id<"companies">, input: { email: string; role: "admin" | "recruiter" | "hiring_manager"; jobIds?: Id<"jobs">[] }, by = "sam") =>
@@ -292,10 +293,10 @@ describe("team invitations", () => {
     const id = await create(w);
     expect(await outcome(invite(w, id, { email: "lee@northwind.example", role: "recruiter" }))).toBe("domain_unverified");
     await verify(w, id);
-    const job = await w.t.run((ctx) => ctx.db.insert("jobs", { companyId: id, status: "published" }));
+    const job = await w.t.run((ctx) => ctx.db.insert("jobs", { companyId: id, status: "published", ...jobRowFields(starterDraft("Test job"), 1) }));
     const otherCompanyJob = await w.t.run(async (ctx) => {
       const other = await ctx.db.insert("companies", { name: "Other", nameKey: "other", website: "", domainVerified: true, status: "approved", revealQuota: 5 });
-      return ctx.db.insert("jobs", { companyId: other, status: "published" });
+      return ctx.db.insert("jobs", { companyId: other, status: "published", ...jobRowFields(starterDraft("Test job"), 1) });
     });
     expect(await outcome(invite(w, id, { email: "lee@gmail.com", role: "recruiter" }))).toBe("email_wrong_domain");
     expect(await outcome(invite(w, id, { email: "lee@eu.northwind.example", role: "recruiter" }))).toBe("email_wrong_domain");
@@ -501,7 +502,7 @@ describe("applying name blocks after a rename is bounded (review fix 6)", () => 
     const w = await buildCompanyWorld();
     const id = await create(w);
     const ids = await w.t.run(async (ctx) => {
-      const job = await ctx.db.insert("jobs", { companyId: id, status: "published" });
+      const job = await ctx.db.insert("jobs", { companyId: id, status: "published", ...jobRowFields(starterDraft("Test job"), 1) });
       const people: Id<"users">[] = [];
       for (let i = 0; i <= NAME_BLOCK_PAGE; i++) {
         const c = await insertUser(ctx, `blocker${i}`, "candidate");
@@ -561,7 +562,7 @@ describe("invitation expiry, inviter and jobs at accept time (review fix 3)", ()
   async function verifiedCompany(w: World) {
     const id = await create(w);
     await verify(w, id);
-    const job = await w.t.run((ctx) => ctx.db.insert("jobs", { companyId: id, status: "published" }));
+    const job = await w.t.run((ctx) => ctx.db.insert("jobs", { companyId: id, status: "published", ...jobRowFields(starterDraft("Test job"), 1) }));
     return { id, job };
   }
   const invite = (w: World, companyId: Id<"companies">, input: { email: string; role: "admin" | "recruiter" | "hiring_manager"; jobIds?: Id<"jobs">[] }, by = "sam") =>
@@ -613,7 +614,7 @@ describe("invitation expiry, inviter and jobs at accept time (review fix 3)", ()
   it("refuses a hiring-manager invitation whose jobs have all closed, so nobody joins with no job", async () => {
     const w = await buildCompanyWorld();
     const { id, job } = await verifiedCompany(w);
-    const second = await w.t.run((ctx) => ctx.db.insert("jobs", { companyId: id, status: "published" }));
+    const second = await w.t.run((ctx) => ctx.db.insert("jobs", { companyId: id, status: "published", ...jobRowFields(starterDraft("Test job"), 1) }));
     const { invitationId } = await invite(w, id, { email: "lee@northwind.example", role: "hiring_manager", jobIds: [job, second] });
     await w.t.run((ctx) => ctx.db.patch(job, { status: "closed" }));
     await w.t.run((ctx) => ctx.db.patch(second, { status: "closed" }));

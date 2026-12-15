@@ -44,8 +44,9 @@ describe('company page copy', () => {
     expect(NOTE_FROM).toEqual({ operator: 'Reviewer', company: 'Company', system: 'Truthboard' });
   });
 
-  it('labels a job by a short id until jobs have titles', () => {
-    expect(jobLabel('k57abcdefghijk123456')).toBe('Job 123456');
+  it('labels a job by its title, or by a short id when it is no longer listed', () => {
+    expect(jobLabel('k57abcdefghijk123456', [{ id: 'k57abcdefghijk123456', title: 'Support Automation Engineer' }])).toBe('Support Automation Engineer');
+    expect(jobLabel('k57abcdefghijk123456', [])).toBe('Job 123456');
   });
 
   // Ported from prototype/test.mjs (instance.js): a single-company instance's company page never mentions a review.
