@@ -5,6 +5,7 @@ import { REAL_ISSUER_ENV as ISSUER_ENV, STAND_IN_ISSUER } from "../identity/auth
 import schema from "../schema";
 import { modules } from "../test.setup";
 import { isLoopbackUrl } from "./e2eSeed";
+import { maintenanceOn } from "./instance";
 
 const seed = (t: ReturnType<typeof convexTest>, subject = "e2e-candidate") =>
   t.mutation(internal.authz.e2eSeed.seedCandidate, { subject, scenario: "default" });
@@ -306,6 +307,34 @@ describe("e2e seed: WS1 maintenance cleanup", () => {
     const rows = await t.run((ctx) => ctx.db.query("instanceSettings").collect());
     expect(rows).toEqual([expect.objectContaining({ mode: "single", maintenance: false })]);
     expect(await end(t)).toEqual({ changed: false });
+    expect(await t.run((ctx) => ctx.db.query("auditLog").collect())).toEqual([]);
+  });
+
+  it("clears duplicate settings rows (which hold maintenance on), keeping the oldest row and its mode", async () => {
+    const t = convexTest(schema, modules);
+    await t.run(async (ctx) => {
+      await ctx.db.insert("instanceSettings", { mode: "single", maintenance: false, updatedAt: 1 });
+      await ctx.db.insert("instanceSettings", { mode: "multiple", maintenance: false, updatedAt: 2 });
+      await ctx.db.insert("instanceSettings", { mode: "multiple", maintenance: true, updatedAt: 3 });
+    });
+    expect(await t.run((ctx) => maintenanceOn(ctx))).toBe(true);
+    expect(await end(t)).toEqual({ changed: true });
+    const rows = await t.run((ctx) => ctx.db.query("instanceSettings").collect());
+    expect(rows).toEqual([expect.objectContaining({ mode: "single", maintenance: false, updatedAt: 1 })]);
+    expect(await t.run((ctx) => maintenanceOn(ctx))).toBe(false);
+    expect(await end(t)).toEqual({ changed: false });
+  });
+
+  it("ends maintenance on the oldest row when a duplicate is cleared too", async () => {
+    const t = convexTest(schema, modules);
+    const oldest = await t.run(async (ctx) => {
+      const id = await ctx.db.insert("instanceSettings", { mode: "multiple", maintenance: true, updatedAt: 1 });
+      await ctx.db.insert("instanceSettings", { mode: "single", maintenance: false, updatedAt: 2 });
+      return id;
+    });
+    expect(await end(t)).toEqual({ changed: true });
+    const rows = await t.run((ctx) => ctx.db.query("instanceSettings").collect());
+    expect(rows).toEqual([expect.objectContaining({ _id: oldest, mode: "multiple", maintenance: false })]);
     expect(await t.run((ctx) => ctx.db.query("auditLog").collect())).toEqual([]);
   });
 

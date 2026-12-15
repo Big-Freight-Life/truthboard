@@ -64,7 +64,10 @@ export function ageLabel(days: number | null): string {
   if (days === null) return 'Nothing waiting';
   return `Oldest ${days === 0 ? 'Today' : days === 1 ? '1 day' : `${days} days`}`;
 }
-/** A queue's open count; a count that stopped at the server's read cap shows with a "+" (for example "1000+"). */
+/**
+ * A queue's open count; a count that stopped at the server's read cap shows with a "+" (for example "1000+"). The cap
+ * is on the rows read, not on the open items, so a small count can carry the "+" too ("12+"): see `readOperatorHome`.
+ */
 export function openCountText(count: number, capped: boolean): string {
   return capped ? `${count}+` : `${count}`;
 }

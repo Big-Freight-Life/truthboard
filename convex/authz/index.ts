@@ -88,6 +88,10 @@ const allow = <R extends AuthzRequest>(
  * and not deleted, has the current consent in force and rights attested (C4), does not block the company by id or by
  * name, and has an allowing eligibility decision. Per-row filters for
  * list reads must call this for every candidate, on every read.
+ *
+ * TODO(R1, HM1, SR1, I1, RS1): the `employer.maskedCandidates` list readers and the count readers
+ * (`employer.inviteTallies`, `employer.results`, `employer.resultsSummary`) must call this per candidate, so a
+ * candidate on policy hold (RC1) or without consent in force (C4) is neither listed nor counted. See the README.
  */
 export async function candidateGate(
   ctx: QueryCtx,
@@ -126,6 +130,14 @@ export async function candidateGate(
 
 /** Admins and Recruiters review a job's candidates (spec 6b). Hiring managers only see what was shared with them. */
 const canReview = (role: CompanyRole) => role === "admin" || role === "recruiter";
+
+/**
+ * How many of a user's membership rows are read to find the active one. A user has one row per company they ever
+ * joined (a rejoin reuses the row), so this is far above any real account; past it the active one is not found, and
+ * the caller gets the no-company answer, never another company's. `employer.companySetup` fails closed at the cap
+ * instead: a full scan with no active row can't show the account has none, so setup is refused.
+ */
+export const MEMBERSHIP_SCAN = 100;
 
 /**
  * The actor's membership of a company: active, and holding a company role. `viewer` (the dropped Reviewer role) is
@@ -268,8 +280,8 @@ export const authorize: Authorize = async (ctx, request) => {
     // J1: a recruiter with no active membership anywhere sets up a company or joins one by invitation.
     case "employer.companySetup": {
       if (actor.role !== "recruiter") return deny("wrong_role");
-      const memberships = await ctx.db.query("memberships").withIndex("by_user", (q) => q.eq("userId", actor.userId)).collect();
-      if (memberships.some((m) => m.status === "active")) return deny("already_member");
+      const memberships = await ctx.db.query("memberships").withIndex("by_user", (q) => q.eq("userId", actor.userId)).take(MEMBERSHIP_SCAN);
+      if (memberships.length >= MEMBERSHIP_SCAN || memberships.some((m) => m.status === "active")) return deny("already_member");
       return allow(request, actor, { userId: actor.userId });
     }
 

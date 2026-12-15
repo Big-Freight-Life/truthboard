@@ -325,6 +325,25 @@ describe("the candidate's records: Activity and export", () => {
     expect(await outcome(w.t.query(api.policy.policies.records, {}))).toBe("forbidden");
   });
 
+  it("keeps the newest 200 across both kinds when a person has more", async () => {
+    const w = await buildRolesWorld();
+    await publish(w, "candidate", "1.0");
+    await publish(w, "employer", "1.0");
+    await w.t.run(async (ctx) => {
+      const versionOf = async (kind: "candidate" | "employer") => (await ctx.db.query("policyVersions").withIndex("by_kind", (q) => q.eq("kind", kind)).first())!._id;
+      const candidateVersion = await versionOf("candidate");
+      const employerVersion = await versionOf("employer");
+      // Older rows of the kind that sorts last, inserted after newer rows of the other kind: neither index order nor
+      // insertion order alone puts the newest first.
+      for (let i = 0; i < 205; i++) await ctx.db.insert("policyAcceptances", { userId: w.ids.candidate, kind: "candidate", versionId: candidateVersion, version: "1.0", at: 1000 + i });
+      for (let i = 0; i < 3; i++) await ctx.db.insert("policyAcceptances", { userId: w.ids.candidate, kind: "employer", versionId: employerVersion, version: "1.0", at: 1 + i });
+    });
+    const records = await as(w, "candidate").query(api.policy.policies.records, {});
+    expect(records.acceptances).toHaveLength(200);
+    expect(records.acceptances[0]).toEqual({ kind: "candidate", version: "1.0", at: 1204 });
+    expect(records.acceptances[199]).toEqual({ kind: "candidate", version: "1.0", at: 1005 });
+  });
+
   it("puts them in the candidate's export, and nobody else's", async () => {
     const w = await buildRolesWorld();
     await publish(w, "candidate", "1.1");
