@@ -51,6 +51,8 @@ const screeningValidator = v.union(
   v.object({ outcome: v.literal("clean"), type: v.union(v.literal("text"), v.literal("markdown"), v.literal("pdf")), scanner: v.string() }),
   v.object({ outcome: v.literal("infected"), scanner: v.string(), signature: v.string() }),
   v.object({ outcome: v.literal("waiting"), scanner: v.string(), result: v.union(v.literal("unavailable"), v.literal("error")) }),
+  // The stored original was gone before it could be read: nothing to screen, nothing left to delete.
+  v.object({ outcome: v.literal("missing") }),
 );
 
 /**
@@ -70,7 +72,7 @@ export const screenSource = internalAction({
       const scanner = configuredScanner(process.env);
       scannerName = scanner?.name ?? NO_SCANNER;
       const file = await ctx.storage.get(storageId);
-      if (!file) return await ctx.runMutation(internal.candidate.sources.applyIngestion, { ...args, status: "failed", message: ORIGINAL_MISSING_MESSAGE });
+      if (!file) return await ctx.runMutation(internal.candidate.documents.recordScreening, { ...args, storageId, screening: { outcome: "missing" } });
       const screening = await screenUpload(new Uint8Array(await file.arrayBuffer()), source.originalName ?? "", scanner);
       return await ctx.runMutation(internal.candidate.documents.recordScreening, { ...args, storageId, screening });
     } catch {
@@ -100,6 +102,10 @@ export const recordScreening = internalMutation({
     const source = await ctx.db.get(sourceId);
     if (!isCurrentDocumentSource(source, candidateId, generation) || source?.screening !== "quarantined" || source.storageId !== storageId) return "discarded";
     const now = Date.now();
+    if (screening.outcome === "missing") {
+      await ctx.db.patch(sourceId, { status: "failed", failureMessage: ORIGINAL_MISSING_MESSAGE, storageId: undefined, screening: undefined });
+      return "missing";
+    }
     if (screening.outcome === "refused") {
       await ctx.storage.delete(storageId);
       await ctx.db.patch(sourceId, { status: screening.code === "too_large" ? "failed" : "unreadable", failureMessage: DOCUMENT_FAILURE_MESSAGES[screening.code], storageId: undefined, screening: undefined });

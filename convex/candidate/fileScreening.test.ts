@@ -65,8 +65,26 @@ describe("FS1 screening of uploads", () => {
       const row = await source(t, sourceId);
       expect(row).toMatchObject({ status: "failed", failureMessage: ORIGINAL_MISSING_MESSAGE });
       expect(row.screening).not.toBe("clean");
+      expect(row.storageId).toBeUndefined();
       expect(await rows(t, "fileScans")).toEqual([]);
       expect(await rows(t, "excerpts")).toEqual([]);
+      await t.withIdentity(who("candidate")).mutation(sources.remove as any, { sourceId });
+      expect(await source(t, sourceId)).toMatchObject({ status: "removed", originalName: "notes.txt" });
+    });
+
+    it("removes a source whose stored original is already gone, deleting nothing", async () => {
+      const { t } = await buildWorld();
+      const { storageId, sourceId } = await register(t, "notes.txt", "I shipped the thing.");
+      // A row that still names its file after the file went (as a missing original did before FS1's review fix).
+      await t.run((ctx: any) => ctx.storage.delete(storageId));
+      expect((await source(t, sourceId)).storageId).toBe(storageId);
+      // convex-test ignores a delete of a missing file, so this shows removal succeeds and leaves a clean tombstone; the
+      // existence check in sources.remove is what keeps the real backend from throwing (and rolling removal back) here.
+      await t.run(async (ctx: any) => { expect(await ctx.db.system.get("_storage", storageId)).toBeNull(); });
+      await t.withIdentity(who("candidate")).mutation(sources.remove as any, { sourceId });
+      const row = await source(t, sourceId);
+      expect(row).toMatchObject({ status: "removed", originalName: "notes.txt" });
+      expect(row.storageId).toBeUndefined();
     });
 
     it("deletes an infected original, records the signature, and never parses it", async () => {

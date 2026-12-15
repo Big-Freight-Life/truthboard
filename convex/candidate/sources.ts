@@ -113,7 +113,9 @@ export const remove = mutation({
     // (FS1) Its scan records go too: the tombstone keeps only the source's own metadata.
     for (const scan of await ctx.db.query("fileScans").withIndex("by_source", (q) => q.eq("sourceId", sourceId)).collect()) await ctx.db.delete(scan._id);
     if (source.kind === "document" && source.storageId) {
-      await ctx.storage.delete(source.storageId);
+      // (FS1) The original may already be gone (deleted by screening, or missing when screened): removal must still
+      // succeed, so it deletes only a file that exists.
+      if (await ctx.db.system.get("_storage", source.storageId)) await ctx.storage.delete(source.storageId);
       await ctx.db.patch(sourceId, { status: "removed", failureMessage: undefined, storageId: undefined });
     } else await ctx.db.patch(sourceId, { status: "removed", failureMessage: undefined });
     return "removed";

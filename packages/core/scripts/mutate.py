@@ -1514,11 +1514,13 @@ MC = [
     ("convex/authz/employer.ts", "  const job = jobId ? await ctx.db.get(jobId) : null;\n  if (!jobId || !job) throw new ConvexError(FORBIDDEN);\n  return { jobId, capability: await requireCompanyJobs(ctx, job.companyId, access) };", "  const job = jobId ? await ctx.db.get(jobId) : null;\n  if (!jobId || !job) throw new ConvexError(FORBIDDEN);\n  return { jobId, capability: await requireCompanyJobs(ctx, job.companyId, \"draft\" as A) };"),
     # FS1: upload screening (size, sniffed type, scanner gates, quarantine), the parse gate, removal of scan rows and the
     # orphan-file sweep, and the screening failure paths. Not listed: the sweep's `until <= from` guard (an empty range
-    # reads nothing either way).
+    # reads nothing either way), and the file-exists check before sources.remove deletes an original (convex-test
+    # ignores a delete of a missing file, so only the real backend can tell; the missing-file path now clears the id).
     ('convex/candidate/fileSafety.ts', '  if (realIssuerConfigured(env)) return null;\n', ''),
     ('convex/candidate/documents.ts', '      scannerName = scanner?.name ?? NO_SCANNER;\n', ''),
     ('convex/candidate/documents.ts', '      const failed = { outcome: "waiting", scanner: scannerName, result: "error" } as const;\n      return await ctx.runMutation(internal.candidate.documents.recordScreening, { ...args, storageId, screening: failed });\n', '      throw new Error("screening_failed");\n'),
-    ('convex/candidate/documents.ts', 'if (!file) return await ctx.runMutation(internal.candidate.sources.applyIngestion, { ...args, status: "failed", message: ORIGINAL_MISSING_MESSAGE });', 'if (!file) return "discarded";'),
+    ('convex/candidate/documents.ts', 'if (!file) return await ctx.runMutation(internal.candidate.documents.recordScreening, { ...args, storageId, screening: { outcome: "missing" } });', 'if (!file) return "discarded";'),
+    ('convex/candidate/documents.ts', 'failureMessage: ORIGINAL_MISSING_MESSAGE, storageId: undefined, screening: undefined });', 'failureMessage: ORIGINAL_MISSING_MESSAGE, screening: undefined });'),
     ('convex/candidate/fileSafety.ts', 'if (bytes.byteLength > maxUploadBytes()) return', 'if (bytes.byteLength > maxUploadBytes() + 1) return'),
     ('convex/candidate/fileSafety.ts', '  if (bytes.byteLength > maxUploadBytes()) return { outcome: "refused", code: "too_large" };\n', ''),
     ('convex/candidate/fileSafety.ts', '  if (!type.ok) return { outcome: "refused", code: type.code };\n', ''),
