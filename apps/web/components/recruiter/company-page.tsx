@@ -50,15 +50,17 @@ export function CompanyPage() {
   }
   const stage = companyStage(home.state === 'admin' ? home.company : null);
   const { mode } = home;
-  return <Frame title="Admin & team" lead={stageLead(stage, mode)}>
+  // E1: only an Admin sees the Settings link; the server refuses Settings to anyone else whatever the link says.
+  const settingsLink = home.state === 'admin' ? <a className="rc-btn" href="/recruiter/settings/roles">Settings</a> : undefined;
+  return <Frame title="Admin & team" lead={stageLead(stage, mode)} actions={settingsLink}>
     <Stepper stage={stage} mode={mode} />
     {home.state === 'none' ? <div className="rc-split"><section className="rc-stack"><Invitations invitations={home.invitations} /><CreateForm canCreate={home.canCreate} blocked={home.blocked} email={home.email} mode={mode} runFor={home.runFor} /></section><aside className="rc-rail">{mode === 'multiple' && <ReviewRail />}</aside></div>
       : <AdminView home={home} stage={stage} />}
   </Frame>;
 }
 
-function Frame({ title, lead, children }: { title: string; lead: string; children: ReactNode }) {
-  return <RecruiterFrame title={title} lead={lead} current="company">{children}</RecruiterFrame>;
+function Frame({ title, lead, actions, children }: { title: string; lead: string; actions?: ReactNode; children: ReactNode }) {
+  return <RecruiterFrame title={title} lead={lead} current="company" actions={actions}>{children}</RecruiterFrame>;
 }
 
 function Stepper({ stage, mode }: { stage: CompanyStage; mode: InstanceMode }) {

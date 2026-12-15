@@ -4,6 +4,7 @@ import type { Id } from "../_generated/dataModel";
 import { mutation, type MutationCtx } from "../_generated/server";
 import { FORBIDDEN, type RequestFor } from "./contract";
 import { authorize } from "./index";
+import { appendCompanyAudit } from "./companyAudit";
 import { appendAudit } from "./logs";
 import { companyApprovalRoute, instanceMode } from "./instance";
 
@@ -129,6 +130,8 @@ export const review = mutation({
     await ctx.db.patch(companyId, { status: outcome });
     await companyNote(ctx, companyId, REVIEW_LABEL[outcome], toCompany);
     await appendAudit(ctx, { actorId: actor.userId, action: `company.review.${outcome}`, targetKind: "company", targetId: companyId, reason: why });
+    // (E1) The company's own audit log: Truthboard, the outcome and the status change. Never the internal reason.
+    await appendCompanyAudit(ctx, { companyId, area: "company", action: `company.review.${outcome}`, changes: [{ field: "status", from: company.status, to: outcome }] });
   },
 });
 
@@ -164,6 +167,7 @@ export const suspend = mutation({
     await revokeActiveGrants(ctx, companyId);
     await companyNote(ctx, companyId, "Suspended", toCompany);
     await appendAudit(ctx, { actorId: actor.userId, action: "company.suspend", targetKind: "company", targetId: companyId, reason: why });
+    await appendCompanyAudit(ctx, { companyId, area: "company", action: "company.suspended", changes: [{ field: "status", from: company.status, to: "suspended" }] });
   },
 });
 
@@ -183,5 +187,6 @@ export const reinstate = mutation({
     await ctx.db.patch(companyId, { status: company.statusBeforeSuspension ?? "needs-info", statusBeforeSuspension: undefined });
     await companyNote(ctx, companyId, "Reinstated", toCompany);
     await appendAudit(ctx, { actorId: actor.userId, action: "company.reinstate", targetKind: "company", targetId: companyId, reason: why });
+    await appendCompanyAudit(ctx, { companyId, area: "company", action: "company.reinstated", changes: [{ field: "status", from: "suspended", to: company.statusBeforeSuspension ?? "needs-info" }] });
   },
 });

@@ -17,4 +17,5 @@ export * from "./workspace";
 export * from "./policy";
 export * from "./job";
 export * from "./reveal-limit";
+export * from "./settings";
 export * from "./ai-ratings";

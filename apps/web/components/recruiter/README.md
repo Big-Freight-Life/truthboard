@@ -16,3 +16,10 @@ from the server before any of this code loads) and uses the shared `WorkspaceTop
 (prototype system.js `gsChecklist`): the steps the server reads from the company, and Dismiss and Undo, saved for that
 Admin through `api.workspace.shell.setGettingStarted`. `TODO(J2, I1, R1)`: the job, requirements, invite and review
 steps join once their pages exist.
+
+`settings-page.tsx` is company Settings (E1), ported from the prototype's `settings.js`: Roles and permissions (a
+read-only matrix the server builds from Z1's `rights.ts`), Approvals, Notification templates (with a live preview that
+composes through core `composeEmail`, so the required lines shown are the ones every send adds), Company defaults and
+the company Audit log. Reminders (EN1) and Records (CP2) join with their slices. The routes render inside the `Workspace`
+gate with page `rsettings`, which only an Admin opens; every query and save is authorized again on the server
+(`api.employer.settings`). The "Settings" link on Admin & team is shown to Admins only, for convenience.

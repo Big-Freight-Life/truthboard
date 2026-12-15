@@ -139,6 +139,9 @@ async function removeCompanyFor(ctx: MutationCtx, domain: string) {
     for (const row of await ctx.db.query("memberships").withIndex("by_company_user", (q) => q.eq("companyId", company._id)).collect()) await ctx.db.delete(row._id);
     for (const row of await ctx.db.query("invitations").withIndex("by_company_status", (q) => q.eq("companyId", company._id)).collect()) await ctx.db.delete(row._id);
     for (const row of await ctx.db.query("companyReviewNotes").withIndex("by_company", (q) => q.eq("companyId", company._id)).collect()) await ctx.db.delete(row._id);
+    // E1: the company's settings and its own audit log.
+    for (const row of await ctx.db.query("companySettings").withIndex("by_company", (q) => q.eq("companyId", company._id)).collect()) await ctx.db.delete(row._id);
+    for (const row of await ctx.db.query("companyAudit").withIndex("by_company", (q) => q.eq("companyId", company._id)).collect()) await ctx.db.delete(row._id);
     for (const job of await ctx.db.query("jobs").withIndex("by_company", (q) => q.eq("companyId", company._id)).collect()) {
       for (const row of await ctx.db.query("jobAccess").withIndex("by_job_user", (q) => q.eq("jobId", job._id)).collect()) await ctx.db.delete(row._id);
       for (const row of await ctx.db.query("jobVersions").withIndex("by_job", (q) => q.eq("jobId", job._id)).collect()) await ctx.db.delete(row._id);

@@ -14,6 +14,7 @@ import type { DatabaseReader, DatabaseWriter, MutationCtx, QueryCtx } from "../_
 import { FORBIDDEN, type InstanceMode } from "./contract";
 import { operatorFields, operatorRead, requireActor } from "./guards";
 import { authorize } from "./index";
+import { appendCompanyAudit } from "./companyAudit";
 import { appendAudit } from "./logs";
 import type { Migration } from "./migrations";
 
@@ -160,6 +161,7 @@ export async function approveSingleCompany(ctx: MutationCtx, company: Doc<"compa
     await ctx.db.patch(company._id, { status: "approved" });
     await ctx.db.insert("companyReviewNotes", { companyId: company._id, from: "system", action: "Company approved automatically", at: Date.now() });
     await appendAudit(ctx, { actorId: "system", action: "company.approve.auto", targetKind: "company", targetId: company._id });
+    await appendCompanyAudit(ctx, { companyId: company._id, area: "company", action: "company.review.approved", changes: [{ field: "status", from: company.status, to: "approved" }] });
   } else if (!(company.status === "approved" && company.domainVerified)) {
     return false;
   }
