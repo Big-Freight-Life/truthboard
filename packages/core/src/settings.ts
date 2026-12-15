@@ -105,8 +105,10 @@ export function templateProblem(text: TemplateText): TemplateProblem | null {
   if (HIDDEN.test(subject) || HIDDEN.test(intro.replace(/\n/g, ""))) return "template_characters";
   if (textLength(subject) > SUBJECT_MAX) return "subject_too_long";
   if (textLength(intro) > INTRO_MAX) return "intro_too_long";
-  if (LINK.test(`${subject} ${intro}`)) return "template_link";
-  if (REQUIRED_WORDING.test(`${subject} ${intro}`)) return "template_required_wording";
+  // {job} and {company} become a neutral letter first, so "{company}.com" reads as the link it will become.
+  const filled = `${subject} ${intro}`.replace(/\{(?:job|company)\}/g, "x");
+  if (LINK.test(filled)) return "template_link";
+  if (REQUIRED_WORDING.test(filled)) return "template_required_wording";
   if (otherPlaceholder(`${subject} ${intro}`) !== null) return "template_placeholder";
   return null;
 }
@@ -118,13 +120,18 @@ export function otherPlaceholder(text: string): string | null {
 
 /** A line break in the subject: line feed, carriage return, next line, line and paragraph separators. */
 const SUBJECT_LINE_BREAK = /[\n\r\u0085\u2028\u2029]/;
-/** Control (Cc) and format (Cf) characters, and the line and paragraph separators. */
-const HIDDEN = /[\p{Cc}\p{Cf}\u2028\u2029]/u;
-/** Top-level domains common enough that "name.tld" is treated as a link even without a scheme or path. */
-const COMMON_TLDS = "com|net|org|io|co|ai|app|dev|ly|me|us|uk|ca|de|eu|au|in|info|biz|xyz|site|online|tech|link|page|gg|tv|to|gov|edu";
+/**
+ * Characters that can hide a dot, a space or a letter, checked after NFKC: control (Cc), format (Cf), combining marks
+ * (M, including variation selectors and the combining grapheme joiner; an accent NFKC composes into its letter is
+ * gone by then), lone surrogates (Cs), the line and paragraph separators, and the blank-looking Hangul fillers and
+ * braille blank.
+ */
+const HIDDEN = /[\p{Cc}\p{Cf}\p{M}\p{Cs}\u2028\u2029\u115F\u1160\u3164\uFFA0\u2800]/u;
 /**
  * A link: Truthboard adds the invite link itself (prototype `templateError`). Any `scheme://`, `mailto:`, `www.`, a
- * scheme-relative `//host`, an IPv4 address, `name.tld` for a common top-level domain, or `name.tld/` with any path.
+ * scheme-relative `//host`, an IPv4 address, or, structurally, a letter, digit or hyphen, a dot and a letter with no
+ * space between them, in any script ("evil.click", "аррlе.com"). That also refuses "e.g." and "Node.js": an accepted
+ * false positive the Admin can rephrase. Deliberately not a list of top-level domains.
  */
 const LINK = new RegExp(
   [
@@ -133,10 +140,9 @@ const LINK = new RegExp(
     String.raw`\bwww\.`,
     String.raw`(?:^|[\s(<"'])\/\/[a-z0-9]`,
     String.raw`\b(?:\d{1,3}\.){3}\d{1,3}\b`,
-    String.raw`\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:${COMMON_TLDS})\b`,
-    String.raw`\b[a-z0-9-]+\.[a-z]{2,}\/`,
+    String.raw`[\p{L}\p{N}-]\.\p{L}`,
   ].join("|"),
-  "i",
+  "iu",
 );
 /** Wording that says taking part is required: it is always optional (spec 6c). Any run of whitespace between words. */
 const REQUIRED_WORDING = /\b(?:mandatory|compulsory|obligatory|must|(?:is|are)\s+required|required\s+to|(?:have|has)\s+to|needs?\s+to)\b/i;

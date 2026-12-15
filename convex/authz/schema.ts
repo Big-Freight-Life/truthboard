@@ -278,7 +278,7 @@ export const authzTables = {
   }).index("by_company", ["companyId"]),
 
   // E1 (spec 6h): the company's own audit log, shown to its Admins in Settings: every settings, team and company change,
-  // who made it and when. Written only by `appendCompanyAudit` (convex/authz/companySettings.ts), next to the hash-chained
+  // who made it and when. Written only by `appendCompanyAudit` (convex/authz/companyAudit.ts), next to the hash-chained
   // auditLog entry for the same change; a save that changes nothing writes neither. `actorId` unset: a Truthboard
   // operator or the system (never their reason text). Never read for a candidate.
   companyAudit: defineTable({

@@ -63,7 +63,7 @@ test.describe('company settings (E1)', () => {
 
     await page.getByLabel('Intro').fill('See https://example.com for more.');
     await page.getByRole('button', { name: 'Save template' }).click();
-    await expect(problem(page)).toHaveText('Leave out links. Truthboard adds the invite link.');
+    await expect(problem(page)).toHaveText('Leave out links. Truthboard adds the invite link. Text such as “e.g.” or “Node.js” also counts as a link here, so rephrase it.');
 
     await page.getByLabel('Subject').fill('Your work for {job}');
     await page.getByLabel('Intro').fill('Hello from {company}. Show us your work for {job}.');

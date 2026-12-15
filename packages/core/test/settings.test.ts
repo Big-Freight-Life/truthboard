@@ -135,7 +135,7 @@ describe("what a saved template may say: bypasses closed in review (E1 must-fix 
       "Write to mailto:jobs@acme.example", "ftp://files.acme.example", "Open //evil.com now", "Try git+ssh://host/repo", "Reach 192.168.0.1 directly",
       "Docs at notes.example/path", "HTTPS://EXAMPLE.COM", "Visit www.acmecareers.example", "Open //intranet/jobs",
     ]) expect(problem(text), text).toBe("template_link");
-    for (const text of ["Thanks for applying.", "You can share a repository or a write-up.", "Show us work, e.g. a walkthrough.", "Node and React work is welcome.", "We're at 3.5 stars, version 2.0."]) expect(problem(text), text).toBeNull();
+    for (const text of ["Thanks for applying.", "You can share a repository or a write-up.", "Show us work, for example a walkthrough.", "Node and React work is welcome.", "We're at 3.5 stars, version 2.0."]) expect(problem(text), text).toBeNull();
   });
 
   it("checks the text after NFKC, so full-width letters can't hide a link or wording", () => {
@@ -169,6 +169,40 @@ describe("what a saved template may say: bypasses closed in review (E1 must-fix 
     for (const text of ["You  must share.", "You\nmust share.", "Sharing is\n\nrequired.", "Applicants must share work.", "Sharing is compulsory.", "This step is obligatory.", "You need to share your work.", "Everyone needs to share.", "Each person has to share."]) expect(problem(text), JSON.stringify(text)).toBe("template_required_wording");
     expect(problem("Fine.", "You  must  apply")).toBe("template_required_wording");
     expect(problem("Share what you like. Nothing else is needed.")).toBeNull();
+  });
+});
+
+describe("what a saved template may say: the structural link rule and look-alikes (E1 re-review)", () => {
+  const problem = (intro: string, subject = "S") => templateProblem(normalizeTemplate({ subject, intro }));
+
+  it("treats any letters or digits, a dot and a letter with no space as a link, whatever the ending or script", () => {
+    for (const text of ["Apply at evil.click", "See evil.ru", "Visit аррlе.com", "Mail jobs at acme.example", "Our page: {company}.com", "Go to {job}.jobs", "See 1.example", "Write to MAILTO:hr", "Open FTP://intranet", "Visit www.2048"]) expect(problem(text), text).toBe("template_link");
+    expect(problem("Fine.", "Apply via {company}.com")).toBe("template_link");
+  });
+
+  it("refuses 'e.g.', 'i.e.' and 'Node.js' too: an accepted false positive the Admin can rephrase", () => {
+    for (const text of ["Show us work, e.g. a walkthrough.", "Short, i.e. a page.", "Node.js work is welcome."]) expect(problem(text), text).toBe("template_link");
+    for (const text of ["We're at 3.5 stars.", "Thanks. See you soon.", "Version 2.0 shipped."]) expect(problem(text), text).toBeNull();
+  });
+
+  it("refuses combining marks, surrogates and the blank-looking fillers, which can hide a dot or a space", () => {
+    expect(problem("Visit apple͏.com")).toBe("template_characters");
+    expect(problem("Visit apple️.com")).toBe("template_characters");
+    expect(problem("Circled a⃝")).toBe("template_characters");
+    expect(problem("Broken \uD800 text")).toBe("template_characters");
+    for (const filler of ["ᅟ", "ᅠ", "ㅤ", "ﾠ", "⠀"]) {
+      expect(problem(`You${filler}must share.`), filler.codePointAt(0)!.toString(16)).toBe("template_characters");
+      expect(problem("Fine.", `Subject${filler}here`), filler.codePointAt(0)!.toString(16)).toBe("template_characters");
+    }
+    // NFKC maps U+3164 and U+FFA0 to U+1160; templateProblem refuses each even if a caller skips normalizeTemplate.
+    for (const filler of ["\u115F", "\u1160", "\u3164", "\uFFA0", "\u2800"]) expect(templateProblem({ subject: "S", intro: `You${filler}must share.` }), filler.codePointAt(0)!.toString(16)).toBe("template_characters");
+    // A combining accent that NFKC composes into one letter stays allowed.
+    expect(problem("Café meetups are fine.")).toBeNull();
+  });
+
+  it("checks wording with {job} and {company} filled by a neutral letter", () => {
+    expect(problem("{company} must see your work.")).toBe("template_required_wording");
+    expect(problem("Thanks for applying for {job} at {company}.")).toBeNull();
   });
 });
 
