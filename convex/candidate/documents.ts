@@ -3,8 +3,8 @@ import { internalAction, internalMutation, internalQuery, mutation } from "../_g
 import { internal } from "../_generated/api";
 import { requireCandidate } from "../authz/candidate";
 import { MAX_NEW_SOURCES_PER_DAY, MAX_SOURCES_PER_CANDIDATE } from "./sourceLimits";
-import { DOCUMENT_FAILURE_MESSAGES, MAX_OPEN_UPLOAD_TICKETS, SCREENING_WAITING_MESSAGE, UPLOAD_TICKET_TTL_MS } from "./documentLimits";
-import { configuredScanner, maxUploadBytes, screenUpload } from "./fileSafety";
+import { DOCUMENT_FAILURE_MESSAGES, MAX_OPEN_UPLOAD_TICKETS, ORIGINAL_MISSING_MESSAGE, SCREENING_WAITING_MESSAGE, UPLOAD_TICKET_TTL_MS } from "./documentLimits";
+import { NO_SCANNER, configuredScanner, maxUploadBytes, screenUpload } from "./fileSafety";
 import { consumeOpenTicket, parseDocument, isCurrentDocumentSource, sanitizeOriginalName, extensionHint, withinUploadSize } from "./documentLogic";
 
 export const requestUpload = mutation({
@@ -53,16 +53,30 @@ const screeningValidator = v.union(
   v.object({ outcome: v.literal("waiting"), scanner: v.string(), result: v.union(v.literal("unavailable"), v.literal("error")) }),
 );
 
-/** (FS1) Screens a quarantined upload: reads its bytes once, privately, for the type check and the scanner only. */
+/**
+ * (FS1) Screens a quarantined upload: reads its bytes once, privately, for the type check and the scanner only.
+ * Convex does not retry a scheduled action, so a failure after the source is known (reading the file, screening,
+ * recording the verdict) is recorded as a scanner error instead: the file stays quarantined, never clean, and the
+ * candidate sees the waiting message. A missing original can never be screened, so that source fails with its reason.
+ */
 export const screenSource = internalAction({
   args: { candidateId: v.id("users"), sourceId: v.id("sources"), generation: v.number() },
   handler: async (ctx, args): Promise<string> => {
     const source = await ctx.runQuery(internal.candidate.documents.getQuarantined, args);
     if (!source || !source.storageId) return "discarded";
-    const file = await ctx.storage.get(source.storageId);
-    if (!file) return await ctx.runMutation(internal.candidate.sources.applyIngestion, { ...args, status: "failed", message: "The original file could not be read." });
-    const screening = await screenUpload(new Uint8Array(await file.arrayBuffer()), source.originalName ?? "", configuredScanner(process.env));
-    return await ctx.runMutation(internal.candidate.documents.recordScreening, { ...args, storageId: source.storageId, screening });
+    const storageId = source.storageId;
+    let scannerName = NO_SCANNER;
+    try {
+      const scanner = configuredScanner(process.env);
+      scannerName = scanner?.name ?? NO_SCANNER;
+      const file = await ctx.storage.get(storageId);
+      if (!file) return await ctx.runMutation(internal.candidate.sources.applyIngestion, { ...args, status: "failed", message: ORIGINAL_MISSING_MESSAGE });
+      const screening = await screenUpload(new Uint8Array(await file.arrayBuffer()), source.originalName ?? "", scanner);
+      return await ctx.runMutation(internal.candidate.documents.recordScreening, { ...args, storageId, screening });
+    } catch {
+      const failed = { outcome: "waiting", scanner: scannerName, result: "error" } as const;
+      return await ctx.runMutation(internal.candidate.documents.recordScreening, { ...args, storageId, screening: failed });
+    }
   },
 });
 

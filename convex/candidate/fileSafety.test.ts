@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { REAL_ISSUER_ENV } from "../identity/authProviders";
+import { REAL_ISSUER_ENV, assertStandInAllowed } from "../identity/authProviders";
+import { DEVELOPMENT_ISSUER } from "../identity/issuers.test-helper";
 import { MAX_DOCUMENT_BYTES } from "./documentLimits";
 import { FAKE_SCANNER_ENV, FAKE_SCANNER_NAME, NO_SCANNER, checkUploadType, configuredScanner, fakeScanner, maxUploadBytes, screenUpload, type FileScanner } from "./fileSafety";
 
@@ -60,6 +61,10 @@ describe("FS1 scanner: the fake runs only on a local test deployment", () => {
     expect(configuredScanner({ ...LOCAL, [FAKE_SCANNER_ENV]: "true" })).toBeNull();
     expect(configuredScanner({ ...LOCAL, [FAKE_SCANNER_ENV]: undefined })).toBeNull();
     expect(configuredScanner({ ...LOCAL, [REAL_ISSUER_ENV]: "https://issuer.example.com" })).toBeNull();
+    // A development instance of the real provider: the stand-in is allowed beside it, the fake scanner is not.
+    const development = { ...LOCAL, [REAL_ISSUER_ENV]: DEVELOPMENT_ISSUER };
+    expect(() => assertStandInAllowed(development)).not.toThrow();
+    expect(configuredScanner(development)).toBeNull();
     expect(configuredScanner({ ...LOCAL, TRUTHBOARD_STAND_IN_JWKS: undefined })).toBeNull();
     expect(configuredScanner({ ...LOCAL, CONVEX_CLOUD_URL: "https://happy-animal-123.convex.cloud" })).toBeNull();
     expect(configuredScanner({ ...LOCAL, CONVEX_CLOUD_URL: undefined })).toBeNull();

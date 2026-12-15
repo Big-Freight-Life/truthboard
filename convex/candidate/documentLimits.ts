@@ -21,4 +21,6 @@ export const DOCUMENT_FAILURE_MESSAGES = {
 } as const;
 
 /** (FS1) Shown on an upload that is quarantined: no scanner has checked it yet. It stays private and unread. */
+/** (FS1) The stored original was gone before it could be screened. */
+export const ORIGINAL_MISSING_MESSAGE = "The original file could not be read.";
 export const SCREENING_WAITING_MESSAGE = "Waiting for a safety check. The file stays private and is not read until it passes.";

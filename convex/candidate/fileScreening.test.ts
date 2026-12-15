@@ -3,7 +3,7 @@ import { internal } from "../_generated/api";
 import { buildWorld, who } from "../authz/world.test-helper";
 import * as documents from "./documents";
 import * as sources from "./sources";
-import { DOCUMENT_FAILURE_MESSAGES, SCREENING_WAITING_MESSAGE } from "./documentLimits";
+import { DOCUMENT_FAILURE_MESSAGES, ORIGINAL_MISSING_MESSAGE, SCREENING_WAITING_MESSAGE } from "./documentLimits";
 import { FAKE_SCANNER_ENV } from "./fileSafety";
 
 /**
@@ -55,6 +55,18 @@ describe("FS1 screening of uploads", () => {
       expect(await source(t, sourceId)).toMatchObject({ status: "ingested", screening: "clean", documentType: "markdown" });
       expect(await rows(t, "fileScans")).toEqual([expect.objectContaining({ sourceId, storageId, scanner: "fake", result: "clean" })]);
       expect((await rows(t, "excerpts")).length).toBeGreaterThan(0);
+    });
+
+    it("fails a source whose original is gone before screening, never releasing or parsing it", async () => {
+      const { t } = await buildWorld();
+      const { storageId, sourceId } = await register(t, "notes.txt", "I shipped the thing.");
+      await t.run((ctx: any) => ctx.storage.delete(storageId));
+      await t.finishAllScheduledFunctions(() => {});
+      const row = await source(t, sourceId);
+      expect(row).toMatchObject({ status: "failed", failureMessage: ORIGINAL_MISSING_MESSAGE });
+      expect(row.screening).not.toBe("clean");
+      expect(await rows(t, "fileScans")).toEqual([]);
+      expect(await rows(t, "excerpts")).toEqual([]);
     });
 
     it("deletes an infected original, records the signature, and never parses it", async () => {
