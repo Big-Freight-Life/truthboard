@@ -33,6 +33,8 @@ export const PROTECTED = new Set([
   'rateBuckets',
   // JOB1: the job run record. Only convex/authz/jobs.ts reads and writes it (and the TEST-ONLY jobsSmoke.ts, locally).
   'scheduledRuns',
+  // FS1: the orphan-file sweep's cursor. Only convex/authz/storageSweep.ts reads and writes it.
+  'storageSweeps',
   // Z2 (rev 9): every table the rev 9 slices add for protected data. They land with their slices; registering them
   // now means each slice reads and writes them only through convex/authz and the operations Z2 adds.
   ...Z2_TABLES,
@@ -53,7 +55,7 @@ const OPERATOR_OP_HOMES = new Set(['convex/authz/contract.ts', 'convex/authz/ind
 export const OPERATOR_PAYLOAD_NAMES = Object.freeze(['OperatorPayload', 'OperatorResult', 'pickOperatorFields']);
 const OPERATOR_PAYLOAD_HOMES = new Set(['convex/authz/contract.ts', 'convex/authz/guards.ts']);
 // Tables owned by the candidate domain (convex/candidate): reachable only from there and from convex/authz.
-export const CANDIDATE_OWNED = new Set(['sources', 'excerpts', 'receipts', 'uploadTickets']);
+export const CANDIDATE_OWNED = new Set(['sources', 'excerpts', 'receipts', 'uploadTickets', 'fileScans']);
 // Tables owned by the identity adapter (convex/identity, ID1): reachable only from there and from convex/authz.
 export const IDENTITY_OWNED = new Set(['identities', 'webhookEvents']);
 const CANDIDATE_VALIDATOR_TABLES = new Set([...CANDIDATE_OWNED, 'users', '_storage']);

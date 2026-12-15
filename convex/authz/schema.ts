@@ -423,4 +423,12 @@ export const authzTables = {
     missed: v.number(),
     error: v.union(v.string(), v.null()),
   }).index("by_job_key", ["job", "key"]).index("by_job_slot", ["job", "slotAt"]),
+
+  // (FS1) How far the orphan-file sweep has read stored files, by creation time: one row. Every stored file created
+  // before `cursor` has been checked once; a file behind a source is deleted with that source, never by the sweep.
+  // Read and written only by convex/authz/storageSweep.ts.
+  storageSweeps: defineTable({
+    cursor: v.number(),
+    updatedAt: v.number(),
+  }),
 };
