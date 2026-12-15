@@ -23,3 +23,5 @@ export const restoreCompanies = (changed: Changed) => runSeedJson<{ restored: nu
 export const endMaintenance = () => runSeedJson<{ changed: boolean }>('endMaintenance', {});
 /** (RC1) Removes every policy version, acceptance and GPC record (local deployment only). */
 export const clearPolicies = () => runSeedJson<{ removed: number }>('clearPolicies', {});
+/** Puts the instance back to multiple companies (local deployment only): the switch-to-single spec's cleanup. */
+export const resetInstanceToMultiple = () => runSeedJson<{ changed: boolean }>('resetInstanceToMultiple', {});

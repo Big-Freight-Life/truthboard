@@ -6,7 +6,7 @@ import { internalMutation } from "../_generated/server";
 import { inputsHashFor, viewHashFor } from "../candidate/hashes";
 import { assertStandInAllowed, realIssuerConfigured, STAND_IN_ISSUER } from "../identity/authProviders";
 import { findLink } from "../identity/resolveSession";
-import { endMaintenanceForE2e } from "./instance";
+import { endMaintenanceForE2e, resetToMultipleForE2e } from "./instance";
 import { appendAccess } from "./logs";
 
 /**
@@ -307,5 +307,17 @@ export const clearPolicies = internalMutation({
     ];
     for (const row of rows) await ctx.db.delete(row._id);
     return { removed: rows.length };
+  },
+});
+
+/**
+ * (IN1 follow-up) The switch-to-single e2e's cleanup: whatever the test did, the shared deployment goes back to
+ * multiple companies for later specs and CI steps. Local deployment only.
+ */
+export const resetInstanceToMultiple = internalMutation({
+  args: {},
+  handler: async (ctx) => {
+    assertSeedingAllowed();
+    return { changed: await resetToMultipleForE2e(ctx) };
   },
 });

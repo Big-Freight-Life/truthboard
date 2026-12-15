@@ -264,10 +264,49 @@ describe("single company: approval once the domain is verified", () => {
     const id = await create(w, "sam");
     await verify(w, id);
     expect((await company(w, id)).status).toBe("approved");
-    // The rejected company can no longer verify a domain here: the instance is run for Northwind.
+    // The rejected company can no longer verify a domain (a rejected company never does).
     const target = await as(w, "ana").mutation(internal.authz.companies.beginDomainCheck, { companyId: squatter, now: 0 });
-    expect(await outcome(as(w, "ana").mutation(internal.authz.companies.recordDomainCheck, { companyId: squatter, domain: target.domain, token: target.token, method: "dns_txt" }))).toBe("instance_has_company");
+    expect(await outcome(as(w, "ana").mutation(internal.authz.companies.recordDomainCheck, { companyId: squatter, domain: target.domain, token: target.token, method: "dns_txt" }))).toBe("company_rejected");
     expect(await company(w, squatter)).toMatchObject({ domainVerified: false, status: "rejected" });
+  });
+
+  it("backstop: on an instance already run for a company, another open company can't verify a domain or be approved", async () => {
+    // The server's own rules don't produce this state (setup is closed in single mode, and the switch to single is
+    // refused while two companies are open), so it is written straight in, as a stale or hand-edited row could be.
+    const w = await buildInstanceWorld();
+    const other = await create(w, "ana", ACME);
+    const target = await as(w, "ana").mutation(internal.authz.companies.beginDomainCheck, { companyId: other, now: 0 });
+    const runFor = await create(w);
+    await verify(w, runFor);
+    await w.t.run((ctx) => ctx.db.insert("instanceSettings", { mode: "single", companyId: runFor }));
+    const before = (await audit(w)).length;
+    expect(await outcome(as(w, "ana").mutation(internal.authz.companies.recordDomainCheck, { companyId: other, domain: target.domain, token: target.token, method: "dns_txt" }))).toBe("instance_has_company");
+    expect(await company(w, other)).toMatchObject({ domainVerified: false, status: "unreviewed" });
+    expect((await settingsRows(w)).map((r) => r.companyId)).toEqual([runFor]);
+    expect(await audit(w)).toHaveLength(before);
+  });
+
+  it("a rejected company can't verify a domain, so it can't release a later company's claim to that domain", async () => {
+    const w = await buildInstanceWorld();
+    await setMode(w, "single");
+    const squatter = await create(w, "ana", ACME);
+    const target = await as(w, "ana").mutation(internal.authz.companies.beginDomainCheck, { companyId: squatter, now: 0 });
+    await as(w, "operator").mutation(api.authz.operatorCompanies.review, { companyId: squatter, outcome: "rejected", reason: "Not this instance's company", message: "This Truthboard is run for another organization." });
+    // The real company claims the same domain (an unverified claim blocks no one), then the rejected one tries to verify.
+    const real = await create(w, "cal", { ...ACME, name: "Acme Two" });
+    const claim = await as(w, "cal").mutation(internal.authz.companies.beginDomainCheck, { companyId: real, now: 0 });
+    const record = () => as(w, "ana").mutation(internal.authz.companies.recordDomainCheck, { companyId: squatter, domain: target.domain, token: target.token, method: "dns_txt" });
+    expect(await outcome(record())).toBe("company_rejected");
+    expect(await company(w, squatter)).toMatchObject({ domainVerified: false, status: "rejected" });
+    expect(await company(w, real)).toMatchObject({ domain: ACME.domain, verifyToken: claim.token, domainVerified: false });
+    expect((await audit(w)).map((a) => a.action)).not.toContain("company.domain.released");
+    // Also on a multiple-company instance.
+    await setMode(w, "multiple");
+    expect(await outcome(record())).toBe("company_rejected");
+    // The real company still verifies and, back on single, is approved.
+    await setMode(w, "single");
+    await as(w, "cal").mutation(internal.authz.companies.recordDomainCheck, { companyId: real, domain: claim.domain, token: claim.token, method: "dns_txt" });
+    expect(await company(w, real)).toMatchObject({ domainVerified: true, status: "approved" });
   });
 
   it("the operator can't reject a verified company on a single-company instance", async () => {

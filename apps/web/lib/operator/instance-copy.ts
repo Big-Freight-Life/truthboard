@@ -83,6 +83,7 @@ export const UNVERIFIED_COPY = {
   none: 'No company is waiting for domain verification.',
   reason: 'Reason (audit log only)',
   message: 'Message to the company',
+  warning: 'Rejecting can’t be undone: the company can’t be reviewed again or verify its domain here.',
   rejected: 'Company rejected. Setup is open again.',
 } as const;
 
