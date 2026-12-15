@@ -4,7 +4,7 @@
  * page is decided here, before any workspace page renders, never by hiding a link.
  */
 import type { CompanyStatusName } from "./instance";
-import type { PolicyKind } from "./policy";
+import { policyKindFor, type PolicyKind } from "./policy";
 
 /** The four signed-in workspaces. Employers work in `recruiter` (Admin, Recruiter) or `manager` (Hiring manager). */
 export const WORKSPACE_AREAS = Object.freeze(["candidate", "recruiter", "manager", "operator"] as const);
@@ -122,6 +122,10 @@ export function workspaceGate(facts: GateFacts): GateDecision {
   if ((area === "recruiter" || area === "manager") && facts.companyStatus === "suspended" && !facts.single && isEvidencePage(page)) {
     return { kind: "account-suspended" };
   }
+  // (RC1) A newer version of the account's own policy is accepted before any page of its workspace; only after every
+  // access rule above, so it never opens what they refuse. An operator, or an account with no role yet, has none.
+  const policy = policyKindFor(role);
+  if (policy !== null && facts.policyDue === policy) return { kind: "policy-update", policy };
   return { kind: "open" };
 }
 

@@ -16,6 +16,7 @@ import { operatorFields, operatorRead, requireActor } from "./guards";
 import { authorize } from "./index";
 import { companyApprovalRoute, instanceMode, maintenanceOn } from "./instance";
 import { appendAudit } from "./logs";
+import { duePolicy } from "./policyState";
 
 /**
  * WS1: the workspace shell's server-side gate (prototype system.js `sysGate`). The web app asks it on the server before
@@ -63,7 +64,8 @@ export async function workspaceView(ctx: QueryCtx, request: { area: WorkspaceAre
     teamRole: null,
     companyStatus: null,
     single: companyApprovalRoute(await instanceMode(ctx)) !== "operator_review",
-    policyDue: null, // RC1 contract stub
+    // RC1: a newer version of the account's policy than it accepted.
+    policyDue: session.state === "ready" ? await duePolicy(ctx, session.userId as Doc<"users">["_id"], session.role) : null,
   };
   let company: Doc<"companies"> | null = null;
   if (session.state === "ready" && session.role === "recruiter") {

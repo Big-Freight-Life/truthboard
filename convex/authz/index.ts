@@ -3,6 +3,7 @@ import type { Id } from "../_generated/dataModel";
 import type { QueryCtx } from "../_generated/server";
 import { resolveSession } from "../identity/resolveSession";
 import type { Doc } from "../_generated/dataModel";
+import { policyAccepted } from "./policyState";
 import { REQUEST_ENUMS, type Actor, type Authorize, type AuthzRequest, type Capability, type CompanyRole, type DenyReason, type Operation, type RequestFor } from "./contract";
 
 /**
@@ -99,6 +100,8 @@ export async function candidateGate(
   if (!settings || !settings.visible) return "candidate_hidden";
   // C4: hidden until the current consent is accepted with every point on and publication rights are attested.
   if (!readyForEmployers({ consent: settings?.consent, rightsAttestedAt: settings?.rightsAttestedAt })) return "consent_not_in_force";
+  // RC1: hidden until the current privacy notice and candidate terms are accepted (nothing is asked before the first).
+  if (!(await policyAccepted(ctx, scope.candidateId, "candidate"))) return "policy_not_accepted";
   const block = await ctx.db
     .query("blocks")
     .withIndex("by_candidate_company", (q) => q.eq("candidateId", scope.candidateId).eq("companyId", scope.companyId))
@@ -212,6 +215,9 @@ async function namedApproverOtherThan(ctx: QueryCtx, companyId: Id<"companies">,
   return false;
 }
 
+/** (RC1) An operation of the employer workspaces: what an employer user can't use until they accept the employer terms. */
+const isEmployerOperation = (op: Operation): boolean => op.startsWith("employer.");
+
 /** (Z2) Public operations: read-only, the same for everyone, so they never look at the session or carry an actor. */
 const PUBLIC_OPS: ReadonlySet<Operation> = new Set<Operation>(["public.status", "public.policyVersions", "public.instance"]);
 
@@ -232,6 +238,11 @@ export const authorize: Authorize = async (ctx, request) => {
   if (session.state === "anonymous") return deny("not_authenticated");
   if (session.state === "needs-role") return deny("needs_role");
   const actor: Actor = { userId: session.userId as Id<"users">, role: session.role, sessionType: session.sessionType };
+  // RC1: an employer user accepts the current employer terms before any employer operation, company setup included.
+  // Their own rows (`self.*`) stay open, so they can read the update and accept it.
+  if (actor.role === "recruiter" && isEmployerOperation(request.op) && !(await policyAccepted(ctx, actor.userId, "employer"))) {
+    return deny("policy_not_accepted");
+  }
 
   switch (request.op) {
     case "candidate.self":
