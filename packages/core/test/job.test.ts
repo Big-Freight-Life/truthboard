@@ -677,6 +677,7 @@ describe("the clarity check", () => {
         "We hire 20-30 seasonal workers each year.",
         "We hire 25-30 new engineers a year.",
         "They will hire 10-12 support agents.",
+        "They hire 10-15 summer interns.",
         "We plan to hire 10-12 support agents.",
         "We'll hire 15-20 contract designers.",
         "Candidates with 20+ years.",
@@ -708,7 +709,7 @@ describe("the clarity check", () => {
         "Candidates must be 40 or over.",
         "Roles suit someone 30 or younger.",
         "We look for 40 or older.",
-        "We look for thirty or younger.",
+        "We look for thirty or older.",
         "Applicants ideally 40 or over.",
       ]) {
         expect(blocks(s), s).toBe(true);
