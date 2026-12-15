@@ -617,6 +617,13 @@ describe("the clarity check", () => {
         "Applicants 25 to 35 receive offers.",
         "Ideally you are 25 to 35.",
         "We want candidates who will be 28.",
+        "We hire 25-35 year olds.",
+        "Hires 25-35 only.",
+        // "hire" as a verb still blocks a range that isn't a count (round 3).
+        "We hire 25-35 only.",
+        "They hire 25-35 only.",
+        // "New hires" is a noun, not the verb.
+        "New hires 25-35 get mentors.",
         "Applicants 25 to 35 of age.",
         "We hire regardless of age. Applicants 25 to 35 get priority.",
       ]) {
@@ -665,6 +672,13 @@ describe("the clarity check", () => {
         "You will handle 20+ inbound tickets.",
         "You will review 20 to 30 pull requests a week.",
         "Hires get 15-20 paid vacation days.",
+        // "hire" as a verb after a pronoun or "to" may have words before the count's noun (round 3).
+        "We hire 10-15 summer interns.",
+        "We hire 20-30 seasonal workers each year.",
+        "We hire 25-30 new engineers a year.",
+        "They will hire 10-12 support agents.",
+        "We plan to hire 10-12 support agents.",
+        "We'll hire 15-20 contract designers.",
         "Candidates with 20+ years.",
         "Someone with 15+ yrs.",
         "You are twenty minutes from downtown.",
@@ -676,7 +690,7 @@ describe("the clarity check", () => {
     });
 
     it("never lets a preference, limit or age word stand before a count's noun (J2 follow-up, round 2)", () => {
-      for (const word of ["only", "preferred", "ideally", "are", "is", "be", "who", "or", "and", "to", "than", "under", "over", "older", "year", "years", "yrs"]) {
+      for (const word of ["only", "preferred", "ideally", "are", "is", "be", "who", "or", "and", "to", "than", "under", "over", "older", "year", "years", "yrs", "old", "olds", "younger", "aged", "ages"]) {
         const s = `We seek candidates, ideally 25-35 ${word} as interns.`;
         expect(blocks(s), s).toBe(true);
       }
@@ -691,10 +705,28 @@ describe("the clarity check", () => {
         "Candidates 40 or older.",
         "Applicants 30 or below.",
         "Hires 21 and above only.",
+        "Candidates must be 40 or over.",
+        "Roles suit someone 30 or younger.",
+        "We look for 40 or older.",
+        "We look for thirty or younger.",
+        "Applicants ideally 40 or over.",
       ]) {
         expect(blocks(s), s).toBe(true);
       }
-      for (const s of ["Items $30 and under ship free.", "We answer within 30 or under minutes.", "Teams of 10 or more."]) {
+      for (const s of [
+        "Items $30 and under ship free.",
+        "We answer within 30 or under minutes.",
+        "Teams of 10 or more.",
+        // Under, over, below and above need a person word close before the number (round 3).
+        "Orders of 50 and over ship free.",
+        "Maintain a CSAT of 90 and above.",
+        "Hit quality scores of 95 or above.",
+        "Keep uptime at 99 and above.",
+        "Temperatures of 60 and below.",
+        // A unit after the comparison is a measure, even with a person word close by.
+        "Hires live 30 or under miles away.",
+        "Candidates type 60 and above words a minute.",
+      ]) {
         expect(blocks(s), s).toBe(false);
       }
     });
