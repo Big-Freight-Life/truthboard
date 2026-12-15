@@ -524,7 +524,7 @@ M = [
     ("job", "      NUMBER_THEN_COMPARE,\n", ""),
     ("job", "const COUNT_LEAD = String.raw`(?!(?:only|prefer\\w*|ideal\\w*|are|is|be|who|or|and|to|than|under|over|younger|older|years?|yrs|olds?|aged?|ages)\\b)[a-z]+\\s+`;", "const COUNT_LEAD = String.raw`(?!(?:only|prefer\\w*|ideal\\w*|are|is|be|who|or|and|to|than|under|over|younger|older|years?|yrs|aged?|ages)\\b)[a-z]+\\s+`;"),
     ("job", "|(?!(?:${NOT_A_NOUN}|years|yrs|olds)\\b)[a-z]+s\\b))`;", "|(?!(?:${NOT_A_NOUN}|years|yrs)\\b)[a-z]+s\\b))`;"),
-    ("job", "NUMBER_THEN_COMPARE = String.raw`(?:${PERSON_BEFORE}(?:${IN_SENTENCE}[\\w'’-]+){0,3}?${IN_SENTENCE}", "NUMBER_THEN_COMPARE = String.raw`(?:(?:"),
+    ("job", "NUMBER_THEN_COMPARE = String.raw`(?:${PERSON_BEFORE}(?:${IN_SENTENCE}[\\w'’-]+){0,3}?${IN_SENTENCE}", "NUMBER_THEN_COMPARE = String.raw`(?:"),
     ("job", "{0,3}?${IN_SENTENCE}(?:${TWO_DIGITS}|${SPELLED_AGE})\\s+(?:and|or)", "{0,0}?${IN_SENTENCE}(?:${TWO_DIGITS}|${SPELLED_AGE})\\s+(?:and|or)"),
     ("job", "${IN_SENTENCE}(?:${TWO_DIGITS}|${SPELLED_AGE})\\s+(?:and|or)\\s+(?:under", "${IN_SENTENCE}(?:${TWO_DIGITS})\\s+(?:and|or)\\s+(?:under"),
     ("job", "\\s+(?:and|or)\\s+(?:under|over|below|above)", "\\s+(?:or)\\s+(?:under|over|below|above)"),
