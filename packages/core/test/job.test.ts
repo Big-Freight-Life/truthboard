@@ -543,6 +543,8 @@ describe("the clarity check", () => {
         "We hire regardless of age, but only some will fit.",
         "We hire regardless of age, though we prefer a long runway.",
         "We hire regardless of age, and 3 of our hires were new to support.",
+        "We hire regardless of age, but ideally someone early in a career.",
+        "We hire regardless of age, and most hires are around thirty.",
       ]) {
         expect(blocks(s), s).toBe(true);
       }
@@ -574,6 +576,8 @@ describe("the clarity check", () => {
         "We hire without regard to race, age or disability. Preferred qualifications are listed above.",
         "We hire without regard to race, age or disability. 10+ years of experience is a plus.",
         "We hire regardless of age. Strong candidates are ideally strong writers.",
+        "We hire regardless of age. We prefer candidates with 10 years of experience.",
+        "We hire regardless of age. Ideally you have shipped over 20 projects.",
         // Two sentences on, the statement stands on its own.
         "People of all ages are welcome. We value craft. Only the work counts.",
         "People of all ages are welcome. We value craft. Our teams have 10 to 12 people.",
