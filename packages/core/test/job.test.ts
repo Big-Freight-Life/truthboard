@@ -563,6 +563,8 @@ describe("the clarity check", () => {
         "We hire regardless of age. We prefer candidates around 30.",
         "We hire regardless of age. Ideally, candidates are around thirty-five.",
         "We hire regardless of age. Must be under 30.",
+        "We hire regardless of age. 21+ only.",
+        "People of all ages are welcome. Twenty to thirty is our sweet spot.",
       ]) {
         expect(blocks(s), s).toBe(true);
       }
@@ -581,8 +583,189 @@ describe("the clarity check", () => {
         // Two sentences on, the statement stands on its own.
         "People of all ages are welcome. We value craft. Only the work counts.",
         "People of all ages are welcome. We value craft. Our teams have 10 to 12 people.",
+        "People of all ages are welcome. We value craft. The company was founded in the 90s.",
       ]) {
         expect(exempt(s), s).toBe(true);
+      }
+    });
+
+    it("blocks a person followed closely by a two-digit range, NN+ or 'who are NN', with no age word (J2 follow-up)", () => {
+      for (const s of [
+        "Applicants 25-35 only.",
+        "Applicants 25 to 35 only.",
+        "Applicants 25–35 preferred.",
+        "We want people who are 28.",
+        "We want someone who is 30.",
+        "Candidates 21+ only.",
+        "You are 28 or younger.",
+        "Applicants must be 18 or older.",
+        "Applicants 25 to 35 years.",
+        "Candidates 25-35 years of age.",
+        "Hires 25 to 35 year olds.",
+        "Ideal candidates are 25-35.",
+        "Ideally you are 28.",
+        "You're 28, ideally.",
+        "You are twenty-eight, ideally.",
+        "Candidates 25-35 preferred as interns.",
+        "Candidates 21+ years old.",
+        "Applicants twenty to thirty.",
+        "Applicants twenty-five to thirty-five only.",
+        "We want people who are twenty-eight.",
+        // Straight after the person word, a range needs its noun or unit next, with no words between (round 2).
+        "Applicants 25-35 should send resumes.",
+        "Candidates 25-35 get priority interviews.",
+        "Applicants 25 to 35 receive offers.",
+        "Ideally you are 25 to 35.",
+        "We want candidates who will be 28.",
+        "We hire 25-35 year olds.",
+        "Hires 25-35 only.",
+        // "hire" as a verb still blocks a range that isn't a count (round 3).
+        "We hire 25-35 only.",
+        "They hire 25-35 only.",
+        // "New hires" is a noun, not the verb.
+        "New hires 25-35 get mentors.",
+        "Applicants 25 to 35 of age.",
+        "We hire regardless of age. Applicants 25 to 35 get priority.",
+      ]) {
+        expect(blocks(s), s).toBe(true);
+      }
+    });
+
+    it("lets a count or measure follow a number near a person (J2 follow-up)", () => {
+      for (const s of [
+        "You will work 32-40 hours a week.",
+        "Applicants 25-35 hours a week.",
+        "Candidates with 20+ years of experience.",
+        "Candidates with 10-15 years in sales.",
+        "Someone with 10+ years' experience.",
+        "Someone with 10+ years’ experience.",
+        "You'll lead 10-15 engineers.",
+        "We have 10-15 people on the team.",
+        "You manage 25-35 accounts.",
+        "You will handle 20+ tickets daily.",
+        "You will earn $50-60 per hour.",
+        "You will earn 50-60 per hour.",
+        "You'll be 40 minutes from downtown.",
+        "Our hires are 60% remote.",
+        "Our hires are 50/50 remote and onsite.",
+        "Candidates from 2020 to 2024.",
+        "Candidates with 10-15 of our certifications.",
+        "You will join our team. 10 to 12 is the usual size.",
+        "Thank you. 10 to 12 is the usual team size.",
+        "You will earn $50-60, depending on experience.",
+        "You will earn $50-60 an hour.",
+        "You will earn 50-60 an hour.",
+        "You will earn 15-25.50 per hour.",
+        "Hires earn $50-60, depending on experience.",
+        "Hires earn 15-25.50, depending on experience.",
+        "Hires handle 20+ inbound tickets.",
+        "Talk to applicants. 10 to 12 is the usual team size.",
+        "Candidates with 10-15 years' experience.",
+        "Pay starts at over 15 an hour.",
+        "Pay starts at over 15 per hour.",
+        // "you" counts only as "you are NN" / "you're NN"; a person noun's number may have two words before its noun.
+        "You will lead 10-15 team members.",
+        "You will handle 20-30 inbound tickets.",
+        "You'll make 40-50 outbound calls a day.",
+        "You will own 10-15 client accounts.",
+        "You will get 15-20 vacation days.",
+        "You will handle 20+ inbound tickets.",
+        "You will review 20 to 30 pull requests a week.",
+        "Hires get 15-20 paid vacation days.",
+        // "hire" as a verb after a pronoun or "to" may have words before the count's noun (round 3).
+        "We hire 10-15 summer interns.",
+        "We hire 20-30 seasonal workers each year.",
+        "We hire 25-30 new engineers a year.",
+        "They will hire 10-12 support agents.",
+        "They hire 10-15 summer interns.",
+        "We plan to hire 10-12 support agents.",
+        "We'll hire 15-20 contract designers.",
+        "Candidates with 20+ years.",
+        "Someone with 15+ yrs.",
+        "You are twenty minutes from downtown.",
+        "You are 15 to 20 minutes from downtown.",
+        "People here are 10 to 15 minutes from the office.",
+      ]) {
+        expect(blocks(s), s).toBe(false);
+      }
+    });
+
+    it("never lets a preference, limit or age word stand before a count's noun (J2 follow-up, round 2)", () => {
+      for (const word of ["only", "preferred", "ideally", "are", "is", "be", "who", "or", "and", "to", "than", "under", "over", "older", "year", "years", "yrs", "old", "olds", "younger", "aged", "ages"]) {
+        const s = `We seek candidates, ideally 25-35 ${word} as interns.`;
+        expect(blocks(s), s).toBe(true);
+      }
+    });
+
+    it("blocks a number then 'and/or under, over, younger, older, below or above' (J2 follow-up, round 2)", () => {
+      for (const s of [
+        "Applicants 30 and under.",
+        "Candidates 50 and over.",
+        "Applicants 30 or younger.",
+        "Applicants thirty and under.",
+        "Candidates 40 or older.",
+        "Applicants 30 or below.",
+        "Hires 21 and above only.",
+        "Candidates must be 40 or over.",
+        "Roles suit someone 30 or younger.",
+        "We look for 40 or older.",
+        "We look for thirty or older.",
+        "Applicants ideally 40 or over.",
+      ]) {
+        expect(blocks(s), s).toBe(true);
+      }
+      for (const s of [
+        "Items $30 and under ship free.",
+        "We answer within 30 or under minutes.",
+        "Teams of 10 or more.",
+        // Under, over, below and above need a person word close before the number (round 3).
+        "Orders of 50 and over ship free.",
+        "Maintain a CSAT of 90 and above.",
+        "Hit quality scores of 95 or above.",
+        "Keep uptime at 99 and above.",
+        "Temperatures of 60 and below.",
+        // A unit after the comparison is a measure, even with a person word close by.
+        "Hires live 30 or under miles away.",
+        "Candidates type 60 and above words a minute.",
+      ]) {
+        expect(blocks(s), s).toBe(false);
+      }
+    });
+
+    it("blocks 'under 30s' and 'the over-50s' (J2 follow-up)", () => {
+      for (const s of ["Under 30s only.", "Under-30s preferred.", "The over-50s need not apply.", "Applicants under 30s preferred.", "Ideal for the under 30’s."]) {
+        expect(blocks(s), s).toBe(true);
+      }
+      for (const s of ["Over 10s of thousands of users.", "Response under 30 seconds."]) {
+        expect(blocks(s), s).toBe(false);
+      }
+    });
+
+    it("lets a unit follow a person's under/over N, but not bare years (J2 follow-up)", () => {
+      for (const s of ["New hires under 90 days get a mentor.", "Candidates under 50 miles from the office.", "Candidates over 10 years of experience preferred.", "Workers over 40 hours a week get overtime."]) {
+        expect(blocks(s), s).toBe(false);
+      }
+      for (const s of ["Candidates over 50 need not apply.", "Applicants over 30 years.", "Applicants under 30 years of age.", "Nobody over 50, please."]) {
+        expect(blocks(s), s).toBe(true);
+      }
+    });
+
+    it("lets 'older systems' and a count range follow an equal-opportunity statement (J2 follow-up)", () => {
+      for (const s of [
+        "We hire regardless of age. We maintain older systems.",
+        "We hire regardless of age. You will modernize older codebases.",
+        "We hire regardless of age. We have 10 or 12 offices.",
+        "We hire regardless of age. Teams of 10-15 engineers.",
+      ]) {
+        expect(exempt(s), s).toBe(true);
+      }
+      for (const s of [
+        "We hire regardless of age. Older applicants may struggle.",
+        "We hire regardless of age. We prefer younger.",
+        "We hire regardless of age. A younger team suits us.",
+        "We hire regardless of age. 25 to 35 year olds preferred.",
+      ]) {
+        expect(blocks(s), s).toBe(true);
       }
     });
 
