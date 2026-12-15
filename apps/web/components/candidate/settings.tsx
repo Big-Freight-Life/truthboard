@@ -6,6 +6,7 @@ import { useConvex, useMutation, useQuery } from 'convex/react';
 import { useEffect, useState } from 'react';
 import { ACCESS_KIND_COPY as ACCESS_LABEL, ALWAYS_SENT, NOTIFICATION_COPY, NOTIFICATION_ORDER, REQUEST_COPY, SETTINGS_TABS, type SettingsTab } from '../../lib/candidate/account-copy';
 import { candidateErrorMessage } from '../../lib/candidate/errors';
+import { GPC_LINE, acceptedLine } from '../../lib/policy/policy-copy';
 import { CandidatePage, type AccountStatus } from './candidate-frame';
 import { ConsentSwitches } from './onboarding';
 
@@ -179,6 +180,20 @@ export function Activity() {
       ? <><span className="candidate-badge suggested">Blocked</span><button className="candidate-btn" disabled={busy} onClick={() => void run(() => unblockCompany({ companyId: entry.companyId! }), `Unblocked ${entry.companyName ?? 'the company'}.`)}>Unblock<span className="candidate-sr"> {entry.companyName}</span></button></>
       : <button className="candidate-btn" disabled={busy} onClick={() => void run(() => blockCompany({ companyId: entry.companyId! }), `Blocked ${entry.companyName ?? 'the company'}. They can no longer see you.`)}>Block<span className="candidate-sr"> {entry.companyName}</span></button>)}</li>)}</ol> : <p className="candidate-fine">No company has opened your work yet. When one does, you’ll see it here.</p>}
     {lines('activity-error')}
-  </div></CandidatePage>;
+  </div><PrivacyRecords /></CandidatePage>;
+}
+
+/** (RC1) The candidate's own policy acceptances and Global Privacy Control record, newest first. Also in the export. */
+function PrivacyRecords() {
+  const records = useQuery(api.policy.policies.records, {});
+  if (records === undefined) return null;
+  const rows = [
+    ...records.acceptances.map((a) => ({ key: `${a.kind}-${a.version}-${a.at}`, text: acceptedLine(a.kind, a.version), at: a.at })),
+    ...(records.globalPrivacyControl ? [{ key: 'gpc', text: GPC_LINE, at: records.globalPrivacyControl.at }] : []),
+  ].sort((x, y) => y.at - x.at);
+  return <section className="candidate-sheet" aria-labelledby="privacy-heading"><h2 id="privacy-heading">Privacy</h2>
+    {rows.length ? <ol className="candidate-timeline">{rows.map((row) => <li key={row.key} className="candidate-co-row"><div><strong>{row.text}</strong><span><time dateTime={new Date(row.at).toISOString()}>{dateOf(row.at)}</time></span></div></li>)}</ol>
+      : <p className="candidate-fine">Policy acceptances and privacy signals from your browser are recorded here.</p>}
+  </section>;
 }
 

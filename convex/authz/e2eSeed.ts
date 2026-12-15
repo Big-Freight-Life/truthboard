@@ -290,3 +290,22 @@ export const endMaintenance = internalMutation({
     return { changed: await endMaintenanceForE2e(ctx) };
   },
 });
+
+/**
+ * (RC1) The policy e2e's setup and cleanup only: removes every published policy version, acceptance and GPC record, so
+ * nobody is asked to accept anything. The test publishes through the Instance page and accepts through the policy
+ * page. Its Playwright project runs alone, after every other spec. No audit entry (the seed gates refuse anywhere real).
+ */
+export const clearPolicies = internalMutation({
+  args: {},
+  handler: async (ctx) => {
+    assertSeedingAllowed();
+    const rows = [
+      ...(await ctx.db.query("policyVersions").withIndex("by_kind").take(1000)),
+      ...(await ctx.db.query("policyAcceptances").withIndex("by_user_kind").take(1000)),
+      ...(await ctx.db.query("gpcSignals").withIndex("by_user").take(1000)),
+    ];
+    for (const row of rows) await ctx.db.delete(row._id);
+    return { removed: rows.length };
+  },
+});

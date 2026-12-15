@@ -2,11 +2,15 @@ import type { ReactNode } from 'react';
 import { AccountAction, PublicShell } from '../../app/public-shell';
 import { deniedHow, pageName, signedInAs, type WorkspaceArea } from '../../lib/workspace/system-copy';
 import { WsIcon, type IconName } from './icon';
+import { PolicyUpdate } from './policy-update';
+import { StandInConvexProvider } from '../session/stand-in-convex-provider';
+import type { PolicyKind } from '../../lib/policy/policy-copy';
 import './workspace.css';
 
 /**
  * WS1: the system pages (prototype system.js), rendered on the server in place of a workspace page when the gate says
- * so. Each is a plain public page: no session data, no client code.
+ * so. Each is a plain public page with no session data or client code, except Policy update (RC1), which reads and
+ * accepts the person's own policy with their session.
  */
 function SystemDoc({ icon, kind, children }: { icon: IconName; kind: string; children: ReactNode }) {
   return <PublicShell><article className={`doc center sys-page sys-${kind}`}><span className="sys-ico"><WsIcon name={icon} /></span>{children}</article></PublicShell>;
@@ -78,3 +82,8 @@ export function CheckEmailPage() {
   </SystemDoc>;
 }
 
+
+/** RC1: the current version of the person's policy, to accept before continuing. Their own session reads and accepts it. */
+export function PolicyUpdatePage({ kind, token }: { kind: PolicyKind; token: string | null }) {
+  return <SystemDoc icon="file" kind="policy"><StandInConvexProvider token={token}><PolicyUpdate kind={kind} /></StandInConvexProvider></SystemDoc>;
+}

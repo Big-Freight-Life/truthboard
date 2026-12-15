@@ -151,6 +151,17 @@ Operators: there is deliberately no candidate-data operation for them, and rev 9
 - **Operator fields per operation (WS1 follow-up):** each rev 9 operator operation's allow-list is the Z2 base list (`OPERATOR_BASE_FIELDS`) plus only the fields its own slice added: `instance.settings` adds `mode`, `blocked`, `companyCount` and `maintenance`; `operator.home` carries `queue`, `openCount`, `capped` and `ageDays` only. A field one operation added never reaches another's list (a test checks every list). `capped` is the one `boolean` kind: no text, number or object passes in it.
 - **Getting started:** `companyHome` gives an Admin the steps whose state exists (core `gettingStartedSteps`: company, verify; `TODO(J2, I1, R1)` add job, requirements, invite and review) and their own dismissal, read from `userPrefs`. `setGettingStartedDismissed` writes it, for an Admin of the caller's active company only.
 
+## Policy versions and re-consent (RC1)
+
+- **Versions:** `policyVersions` holds every published version of the two policies (`candidate`: the privacy notice and candidate terms; `employer`: the employer terms). The newest is the current one and applies the moment it is published; its effective date is shown, not enforced. Publishing (`policies.ts` `publishPolicy`) is `operator.policies` through `operatorRead`, operators only, checked by core `policyDraftProblem` (a version number after the current one, a 10 to 400 character summary, a real calendar date) and audited `policy.publish.<kind>` with the version's id. The public reader (`public.policyVersions`) never names who published.
+- **Before the first version:** nothing is asked and nobody is hidden. Accounts that exist when RC1 lands have accepted nothing; once a version is published they are asked like new ones.
+- **Accepting:** `self.policyAcceptance` only, an explicit call naming the version the page showed: a newer one published since refuses (`policy_version_changed`), so nobody accepts text they weren't shown; accepting again records nothing; another kind's policy refuses (`wrong_policy`). Onboarding records no acceptance. Not audited: it is the person's own record, listed in their Activity and export.
+- **Candidates:** `candidateGate` hides a candidate who hasn't accepted the current candidate version (`policy_not_accepted`), after the C4 consent check, so every employer read that goes through it hides them. A list reader must call `candidateGate` per row. Self-access stays open.
+- **Employer users:** `authorize` refuses every `employer.*` operation, company setup included, until the account accepts the current employer terms (`policy_not_accepted`), whatever its company role. `self.*` stays open so they can read the update and accept it. Acceptance is per person, not per company.
+- **Consent is separate:** C4's consent points stay versioned in code and are accepted in onboarding; the operator's policies are accepted here. A candidate needs both to be visible.
+- **Global Privacy Control:** `recordGpc` (`self.policyAcceptance`) keeps one `gpcSignals` row per account. Truthboard doesn't sell or share personal information, so nothing else changes.
+- **Where it stands:** `policyState.ts` (current version, latest acceptance, records) imports no authorization code, so `authorize`, `candidateGate`, the workspace gate (`policyDue`) and the C4 export can all use it.
+
 ## Known limits (tracked)
 
 - `verifyChain` cannot see removal of the newest entries; it returns `length` so an externally stored checkpoint can (part of the 2B design).

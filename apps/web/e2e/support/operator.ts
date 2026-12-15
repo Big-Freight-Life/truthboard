@@ -21,3 +21,5 @@ export const isolateInstanceFixture = () => runSeedJson<{ changed: Changed }>('i
 export const restoreCompanies = (changed: Changed) => runSeedJson<{ restored: number }>('restoreCompanies', { changed });
 /** (WS1) Ends maintenance if a failed run left it on (local deployment only). */
 export const endMaintenance = () => runSeedJson<{ changed: boolean }>('endMaintenance', {});
+/** (RC1) Removes every policy version, acceptance and GPC record (local deployment only). */
+export const clearPolicies = () => runSeedJson<{ removed: number }>('clearPolicies', {});

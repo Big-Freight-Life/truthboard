@@ -8,6 +8,7 @@ import {
   MAINTENANCE_COPY, MODE_COPY, NEW_INCIDENT_STATES, UNVERIFIED_COPY, PART_LABEL, STATE_LABEL, STATUS_PARTS, SUBPROCESSOR_SENDING_OFF, instanceErrorCode, instanceErrorMessage, modeLabel, singleBlockedText, whoText,
   type InstanceMode, type SingleModeBlock,
 } from '../../lib/operator/instance-copy';
+import { POLICY_COPY, POLICY_PAGE_COPY, currentLine, policyErrorMessage, type PolicyKind } from '../../lib/policy/policy-copy';
 import { OperatorHeader } from './operator-header';
 
 type Settings = { mode: InstanceMode; blocked: SingleModeBlock | null; companyCount: number; companyId: string | null; updatedAt: number | null; maintenance: 'on' | 'off' };
@@ -65,6 +66,7 @@ export function InstanceSettings() {
           <MaintenanceForm on={settings.maintenance === 'on'} onSaved={load} />
           <Incidents />
           <SubprocessorNotices />
+          <Policies />
         </div> : <p role="status">Loading…</p>}
     </div>
   </main>;
@@ -214,4 +216,44 @@ function SubprocessorNotices() {
     <p className="muted-copy" id="subproc-off">Sending is off.</p>
     <div className="operator-row-end"><button className="operator-button primary" type="button" disabled>Announce change</button></div>
   </section>;
+}
+
+/**
+ * (RC1) Policies (prototype claims.js `policiesSection`): publish a new version of the privacy notice and candidate
+ * terms, or of the employer terms. It applies at once: people who accepted an older one are asked again before they
+ * continue, and candidates who haven't accepted it are hidden from employers. The server checks and audits it.
+ */
+function Policies() {
+  const current = useQuery(api.policy.policies.current, {});
+  const publish = useMutation(api.policy.policies.publish);
+  const [form, setForm] = useState<{ kind: PolicyKind; version: string; effective: string; summary: string }>({ kind: 'candidate', version: '', effective: '', summary: '' });
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    setBusy(true); setError(''); setNotice('');
+    try {
+      await publish(form);
+      setNotice(POLICY_PAGE_COPY.published);
+      setForm((f) => ({ ...f, version: '', effective: '', summary: '' }));
+    } catch (cause) { setError(policyErrorMessage(cause, current?.[form.kind]?.version ?? null)); }
+    finally { setBusy(false); }
+  };
+  return <form className="operator-sheet" aria-labelledby="pol-heading" onSubmit={(e) => void submit(e)}>
+    <h2 id="pol-heading">Policies</h2>
+    <p className="muted-copy">{POLICY_PAGE_COPY.publishIntro}</p>
+    {current && <ul className="operator-list">{(Object.keys(POLICY_COPY) as PolicyKind[]).map((kind) => <li key={kind}>
+      <div><strong>{POLICY_COPY[kind][0]}</strong><span>{currentLine(kind, current[kind])}</span>{current[kind] && <span>{current[kind]!.summary}</span>}</div>
+      {current[kind] && <span className="operator-status status-approved">v{current[kind]!.version}</span>}
+    </li>)}</ul>}
+    <div className="operator-form-grid">
+      <label className="operator-field"><span>Policy</span><select name="policy" value={form.kind} onChange={(e) => setForm({ ...form, kind: e.target.value as PolicyKind })}>{(Object.keys(POLICY_COPY) as PolicyKind[]).map((kind) => <option key={kind} value={kind}>{POLICY_COPY[kind][0]}</option>)}</select></label>
+      <label className="operator-field"><span>Version</span><input name="version" maxLength={14} placeholder="1.1" required value={form.version} onChange={(e) => setForm({ ...form, version: e.target.value })} /></label>
+      <label className="operator-field"><span>Effective</span><input name="effective" type="date" required value={form.effective} onChange={(e) => setForm({ ...form, effective: e.target.value })} /></label>
+    </div>
+    <label className="operator-field"><span>What changed</span><textarea name="summary" rows={2} maxLength={400} required value={form.summary} onChange={(e) => setForm({ ...form, summary: e.target.value })} /><small>{POLICY_PAGE_COPY.publishHint}</small></label>
+    <div id="pol-error" className="operator-error" role="alert">{error}</div><p className="operator-saved" role="status">{notice}</p>
+    <div className="operator-row-end"><button className="operator-button primary" type="submit" disabled={busy}>Publish version</button></div>
+  </form>;
 }

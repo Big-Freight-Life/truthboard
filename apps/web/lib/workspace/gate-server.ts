@@ -18,7 +18,8 @@ const ask = (token: string | null, area: WorkspaceArea, page: string) => {
 
 /**
  * WS1: asks the app's own backend, on the server, which page to show before a workspace page renders. The session
- * token is read from the cookie here and never reaches the browser unless the page opens. A token the backend no
+ * token is read from the cookie here and never reaches the browser unless the page opens, or (RC1) the page is
+ * Policy update, which accepts the person's own policy with it. A token the backend no
  * longer accepts (expired, revoked) is an ended session; maintenance still wins over it. Cached per request, so the
  * page and its title share one read. `view: null` means the backend couldn't be asked: the page shows Not available.
  */

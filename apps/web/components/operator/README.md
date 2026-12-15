@@ -27,3 +27,8 @@ Wording lives in `lib/operator/instance-copy.ts`.
 WS1 adds the Maintenance section to the Instance page: an audited toggle (`api.instance.settings.setMaintenance`). While
 it is on, every candidate and employer page shows Maintenance from the server-side gate; this console and the public
 pages, including the status page, stay open so it can be ended.
+
+RC1 adds the Policies section to the Instance page (prototype claims.js `policiesSection`): the current version of the
+privacy notice and candidate terms and of the employer terms, and a form to publish a new one
+(`api.policy.policies.publish`). The server checks the version, summary and date and audits the publish; the form only
+shows its answer. Wording lives in `lib/policy/policy-copy.ts`.
