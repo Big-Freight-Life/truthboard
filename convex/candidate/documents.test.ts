@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { buildWorld, who } from "../authz/world.test-helper";
 import * as documents from "./documents";
 import { MAX_DOCUMENT_BYTES, MAX_OPEN_UPLOAD_TICKETS, UPLOAD_TICKET_TTL_MS } from "./documentLimits";
@@ -94,6 +94,9 @@ describe("document upload tickets and parsing", () => {
   });
 
   describe("upload through storage", () => {
+    // (FS1) A local test deployment, so the fake scanner screens uploads (fileScreening.test.ts covers screening).
+    beforeEach(() => { vi.stubEnv("TRUTHBOARD_FAKE_SCANNER", "1"); vi.stubEnv("CONVEX_CLOUD_URL", "http://127.0.0.1:3210"); });
+    afterEach(() => vi.unstubAllEnvs());
     const upload = async (t: any, name: string, bytes: Uint8Array | string, who_ = "candidate") => {
       const storageId = await t.run((ctx: any) => ctx.storage.store(new Blob([bytes as BlobPart])));
       await t.withIdentity(who(who_)).mutation(documents.requestUpload as any, {});

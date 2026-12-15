@@ -37,6 +37,15 @@ test.describe('candidate workspace (stand-in candidate session, seeded receipts)
     await expect(page.getByText('work.md')).toBeVisible();
   });
 
+  test('deletes an upload that fails the safety check and never reads it', async ({ page }) => {
+    await page.getByRole('button', { name: 'Add evidence' }).click();
+    // The EICAR test string: every scanner, including the local fake, reports it as infected. It is not malware.
+    const eicar = 'X5O!P%@AP[4\\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*';
+    await page.getByLabel('Plain text or Markdown file').setInputFiles({ name: 'flagged.md', mimeType: 'text/markdown', buffer: Buffer.from(eicar) });
+    await expect(page.getByText('flagged.md')).toBeVisible();
+    await expect(page.getByText('This file did not pass the safety check and was deleted.')).toBeVisible();
+  });
+
   test('approves the exact preview and displays server approval capacity', async ({ page }) => {
     await expect(page.getByText(/\d+ of \d+ approved/)).toBeVisible();
     await page.getByRole('button', { name: 'Review and approve' }).first().click();

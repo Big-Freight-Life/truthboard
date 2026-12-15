@@ -15,4 +15,12 @@ export const DOCUMENT_FAILURE_MESSAGES = {
   corrupt: "This file could not be read. Try another copy.",
   timeout: "This file took too long to parse. Try again later.",
   parser_unavailable: "PDF uploads are not available yet.",
+  // FS1
+  type_mismatch: "This file's content does not match its name. Upload plain text, Markdown or PDF.",
+  infected: "This file did not pass the safety check and was deleted.",
 } as const;
+
+/** (FS1) The stored original was gone before it could be screened. */
+export const ORIGINAL_MISSING_MESSAGE = "The original file could not be read.";
+/** (FS1) Shown on an upload that is quarantined: no scanner has checked it yet. It stays private and unread. */
+export const SCREENING_WAITING_MESSAGE = "Waiting for a safety check. The file stays private and is not read until it passes.";

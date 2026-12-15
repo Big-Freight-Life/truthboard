@@ -61,6 +61,9 @@ function main() {
   const convex = (...args) => execFileSync('npx', ['convex', ...args], { cwd: root, env: childEnv(process.env, target.deployment), stdio: ['ignore', 'ignore', 'inherit'] });
   convex('env', 'set', 'TRUTHBOARD_STAND_IN_JWKS', uri);
   convex('env', 'set', 'TRUTHBOARD_E2E_SEED', '1');
+  // FS1: the fake malware scanner, so local uploads leave quarantine. It also refuses unless stand-in sign-in is
+  // allowed and CONVEX_CLOUD_URL is loopback, so it can never screen a production upload.
+  convex('env', 'set', 'TRUTHBOARD_FAKE_SCANNER', '1');
   console.log('local convex prepared for e2e (public key only)');
 }
 
