@@ -31,6 +31,8 @@ export const PROTECTED = new Set([
   'migrations',
   // RL1: rate-limit buckets (hashed keys). Only convex/authz/rateLimit.ts reads and writes them.
   'rateBuckets',
+  // B1: reveals per company per Central day, for the safety limit. Only convex/authz/revealLimit.ts reads and writes it.
+  'revealUsage',
   // JOB1: the job run record. Only convex/authz/jobs.ts reads and writes it (and the TEST-ONLY jobsSmoke.ts, locally).
   'scheduledRuns',
   // FS1: the orphan-file sweep's cursor. Only convex/authz/storageSweep.ts reads and writes it.

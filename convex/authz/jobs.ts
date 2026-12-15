@@ -63,6 +63,11 @@ const HOUR = 3_600_000;
  * TODO(scheduled-runs.prune): a retention task for `scheduledRuns` (about 8,800 rows a year per hourly job), added by
  * the first job or slice that needs the table kept small. Until then rows are kept.
  *
+ * TODO(reveal-usage.prune): a retention task for `revealUsage` (B1: one row per company per day that it reveals
+ * anyone), deleting days before today through `by_company_day` in bounded batches, inside convex/authz/revealLimit.ts
+ * (the table's only reader and writer). Only today's row is ever read, so pruning never changes a limit decision.
+ * Until then rows are kept.
+ *
  * Registration points for the jobs other slices add (each adds its entry here, a cron in convex/crons.ts, and a
  * time-travel test in jobs.test.ts):
  *  - TODO(EN1): reminders (interview, feedback due, job closing, request waiting, follow-up, without-AI due).
