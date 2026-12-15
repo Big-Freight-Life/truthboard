@@ -396,6 +396,17 @@ export const authzTables = {
     cursor: v.union(v.string(), v.null()),
   }).index("by_migration_mode", ["migrationId", "dryRun"]),
 
+  // (B1) How many reveals a company made on one U.S. Central calendar day (`day`, YYYY-MM-DD), for the safety limit of
+  // 100 a day (spec 2b). One row per company and day, checked and incremented by convex/authz/revealLimit.ts in the same
+  // transaction as the grant (R2). Counts only: no candidate, job or person. TODO(reveal-usage.prune) (tracked in jobs.ts
+  // beside TODO(scheduled-runs.prune)): old days can be pruned by a retention job; nothing reads a day but today.
+  revealUsage: defineTable({
+    companyId: v.id("companies"),
+    day: v.string(),
+    used: v.number(),
+    updatedAt: v.number(),
+  }).index("by_company_day", ["companyId", "day"]),
+
   // (RL1) One token bucket per use and subject. `key` is a SHA-256 hash of the use and the subject, so no email, token
   // or user id is stored. Read and written only by convex/authz/rateLimit.ts, one bucket at a time by key.
   rateBuckets: defineTable({

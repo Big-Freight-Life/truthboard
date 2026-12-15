@@ -5,6 +5,7 @@ import type { FunctionReference, FunctionReturnType } from 'convex/server';
 import { useEffect, useState } from 'react';
 import { api } from '../../../../convex/_generated/api';
 import { AccountAction, Icon } from '../../app/public-shell';
+import { whoRunsAnswer } from '../../lib/employers/employers-copy';
 import { INCIDENT_STATUS_COPY, PART_LABEL, STATE_LABEL, STATUS_PARTS } from '../../lib/operator/instance-copy';
 
 type PublicQuery = FunctionReference<'query', 'public', Record<string, never>>;
@@ -36,11 +37,32 @@ export function SetupLink() {
   return <AccountAction className="link">{closed ? 'Sign in to hire' : 'Set up your company'} <Icon kind="arrow" /></AccountAction>;
 }
 
+/**
+ * (B1) For employers' call to action (employers.js `setupCta`): "Set up your company", or on a single-company instance
+ * run for a company, "Sign in to [Company]" (IN1). The server refuses a second company either way. TODO(F1): both go to
+ * sign-in once it opens; until then they are previews.
+ */
+export function EmployerSetupCta({ className }: { className: string }) {
+  const instance = usePublicQuery(api.instance.settings.instance);
+  const runFor = instance.state === 'ready' ? instance.value.runFor : null;
+  return <AccountAction className={className}>{runFor ? `Sign in to ${runFor.name}` : 'Set up your company'}</AccountAction>;
+}
+
 /** Who a single-company instance is run for, under the landing's hiring links (public.js). Nothing otherwise. */
 export function RunForLine() {
   const instance = usePublicQuery(api.instance.settings.instance);
   if (instance.state !== 'ready' || !instance.value.runFor) return null;
   return <p className="fine">This Truthboard is run for {instance.value.runFor.name}. Sign in with your work email.</p>;
+}
+
+/**
+ * (B1) For employers' "Who runs Truthboard?" answer: on a single-company instance run for a company, that company's
+ * name; otherwise (and while loading, or if the read fails) the generic answer.
+ */
+export function WhoRunsAnswer() {
+  const instance = usePublicQuery(api.instance.settings.instance);
+  const runFor = instance.state === 'ready' ? instance.value.runFor : null;
+  return <dd>{whoRunsAnswer(runFor ? runFor.name : null)}</dd>;
 }
 
 const when = (at: number) => new Date(at).toLocaleString('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' });

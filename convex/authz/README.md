@@ -170,6 +170,15 @@ Operators: there is deliberately no candidate-data operation for them, and rev 9
 - **Global Privacy Control:** `recordGpc` (`self.policyAcceptance`) keeps one `gpcSignals` row per account. Truthboard doesn't sell or share personal information, so nothing else changes.
 - **Where it stands:** `policyState.ts` (current version, latest acceptance, records) imports no authorization code, so `authorize`, `candidateGate`, the workspace gate (`policyDue`) and the C4 export can all use it.
 
+## Reveal safety limit (B1)
+
+- **The limit:** at most `REVEAL_SAFETY_LIMIT` (100) reveals per company per U.S. Central calendar day (spec 2b), the same for every company, never sold or raised. Until spec 13a item 2 is decided, a lower operator quota (`companies.revealQuota`) also applies: the effective limit is the lowest (core `effectiveRevealLimit`). A quota that isn't a whole, non-negative number allows none.
+- **The day:** midnight to midnight America/Chicago, computed in core from the U.S. daylight-saving rules, so the backend needs no time-zone database. When a company time zone setting lands, the day should follow it.
+- **The counter:** `revealLimit.ts` is the only reader and writer of `revealUsage` (one row per company and day). `takeRevealAllowance(ctx, companyId)` checks one more reveal and counts it in the caller's transaction. **R2 must call it inside the grant transaction**, after its own checks (approved company, a person who may reveal, a visible candidate) and before writing the grant, the access log entry and the outbox row; if the grant then fails, the count rolls back with it. Two reveals at once both read and write the day's row, so OCC retries one. A refusal writes nothing and returns `reopensAt`, the next Central midnight; there is no way to buy or raise the limit.
+- **The notice:** `revealLimitReached` says nothing until the limit is reached, then which limit and when reveals open again. R3 shows it on the review page (`apps/web/lib/employers/reveal-limit-copy.ts`).
+- **R2 review check:** the reviewer of R2 must confirm that `takeRevealAllowance` is called inside the same mutation (transaction) that writes the grant, before the grant, access log and outbox writes, and that no path writes a grant without it: a call in a separate mutation, an action, or a scheduled function would let a count and a grant drift apart.
+- `TODO(reveal-usage.prune)`, tracked in `jobs.ts` beside `TODO(scheduled-runs.prune)`: old `revealUsage` days can be pruned by a retention job registered in `JOBS`; only today's row is read, so pruning never changes a decision.
+
 ## Known limits (tracked)
 
 - `verifyChain` cannot see removal of the newest entries; it returns `length` so an externally stored checkpoint can (part of the 2B design).

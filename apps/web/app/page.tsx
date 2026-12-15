@@ -32,7 +32,7 @@ export default function Page() {
           <li><Icon />Read the work itself, with its citations.</li>
           <li><Icon />Reveal a person only when you’re ready, and record your own decision.</li>
         </ul>
-        <SetupLink />
+        <SetupLink /> <a className="link" href="/employers">Why teams use Truthboard <Icon kind="arrow" /></a>
         <RunForLine />
       </div>
     </section>

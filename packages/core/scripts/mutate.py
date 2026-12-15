@@ -577,6 +577,15 @@ M = [
     ("job", "const AGE_COMPARE = String.raw`(?:under|over|below|above|younger than|older than)`;", "const AGE_COMPARE = String.raw`(?:under|over)`;"),
     ("job", "const AGE_NUMBER = String.raw`(?:\\d{2}|${SPELLED_AGE})`;", "const AGE_NUMBER = String.raw`(?:\\d{2})`;"),
     ("job", "const SPELLED_AGE = String.raw`(?:twenty|thirty|forty|fifty|", "const SPELLED_AGE = String.raw`(?:twenty|xthirty|forty|xfifty|"),
+    # B1: the reveal safety limit and the U.S. Central day.
+    ("reveal-limit", "export const REVEAL_SAFETY_LIMIT = 100;", "export const REVEAL_SAFETY_LIMIT = 101;"),
+    ("reveal-limit", "used >= 0 && used < limit) return", "used >= 0 && used <= limit) return"),
+    ("reveal-limit", "if (Number.isSafeInteger(used) && used >= 0 && used < limit)", "if (used < limit)"),
+    ("reveal-limit", "return quota < REVEAL_SAFETY_LIMIT ? { limit: quota, kind: \"quota\" }", "return quota < 0 ? { limit: quota, kind: \"quota\" }"),
+    ("reveal-limit", "if (!Number.isSafeInteger(quota) || quota < 0) return { limit: 0, kind: \"quota\" };", ""),
+    ("reveal-limit", "return at >= starts && at < ends ? CDT : CST;", "return CST;"),
+    ("reveal-limit", "const starts = Date.UTC(year, 2, nthSunday(year, 2, 2), 2) - CST;", "const starts = Date.UTC(year, 2, nthSunday(year, 2, 1), 2) - CST;"),
+    ("reveal-limit", "return 1 + ((7 - firstWeekday) % 7) + 7 * (n - 1);", "return 1 + (7 - firstWeekday) + 7 * (n - 1);"),
 ]
 
 CONVEX_ROOT = pathlib.Path(__file__).resolve().parents[3]
@@ -1511,6 +1520,16 @@ MC = [
     ("convex/authz/workspace.ts", 'policyDue: session.state === "ready" ? await duePolicy(', 'policyDue: session.state === "anonymous" ? await duePolicy('),
     ("convex/authz/candidateAccount.ts", 'policyAcceptances: r.acceptances, globalPrivacyControl: r.globalPrivacyControl', 'policyAcceptances: [], globalPrivacyControl: r.globalPrivacyControl'),
     ("convex/authz/candidateAccount.ts", 'globalPrivacyControl: r.globalPrivacyControl })', 'globalPrivacyControl: null })'),
+    # B1: the reveal counter R2 calls inside the grant transaction.
+    ("convex/authz/revealLimit.ts", '  const allowance = revealAllowance(usedOf(rows), company.revealQuota, at);', '  const allowance = revealAllowance(usedOf(rows) - 1, company.revealQuota, at);'),
+    ("convex/authz/revealLimit.ts", '  const allowance = revealAllowance(usedOf(rows), company.revealQuota, at);', '  const allowance = revealAllowance(usedOf(rows), null, at);'),
+    ("convex/authz/revealLimit.ts", 'rows.reduce((sum, row) => sum + row.used, 0)', '(rows[0]?.used ?? 0)'),
+    ("convex/authz/revealLimit.ts", '    for (const row of extra) await ctx.db.delete(row._id);\n', ''),
+    ("convex/authz/revealLimit.ts", '    await ctx.db.patch(first._id, { used: allowance.used, updatedAt: at });', '    await ctx.db.patch(first._id, { updatedAt: at });'),
+    ("convex/authz/revealLimit.ts", '  if (!company) return { allowed: false, limit: 0, kind: "quota", reopensAt: nextCentralMidnight(at) };', '  if (!company) return { allowed: true, limit: 0, used: 0 };'),
+    ("convex/authz/revealLimit.ts", 'q.eq("companyId", companyId).eq("day", day)).take(10)', 'q.eq("companyId", companyId)).take(10)'),
+    ("convex/authz/revealLimit.ts", '  if (company && usedOf(await todayRows(ctx, companyId, centralDay(at))) < limit) return null;', '  if (company && usedOf(await todayRows(ctx, companyId, centralDay(at))) <= limit) return null;'),
+    ("convex/authz/revealLimit.ts", '  const { limit, kind } = effectiveRevealLimit(company ? company.revealQuota : 0);', '  const { limit, kind } = effectiveRevealLimit(null);'),
     ("convex/authz/instance.ts", '  return rows[0]?.maintenance === true;\n}', '  return rows[0]?.maintenance !== undefined;\n}'),
     ("convex/authz/instance.ts", '    if ((row?.maintenance === true) === on) return null;', ''),
     ("convex/authz/instance.ts", '    else await ctx.db.insert("instanceSettings", { mode: "multiple", maintenance: on, updatedAt: now });', '    else await ctx.db.insert("instanceSettings", { mode: "single", maintenance: on, updatedAt: now });'),
