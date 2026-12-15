@@ -245,6 +245,18 @@ describe("JM1 publishing a question set", () => {
     expect(await outcome(op(w).mutation(j.publish, { note: "Clearer ranking question." }))).toBe("below_target");
   });
 
+  it("counts a stored example that no longer passes the checks as a failure, whatever the pass rate", async () => {
+    const w = await buildWorld();
+    for (let i = 0; i < 10; i++) await op(w).mutation(j.addExample, { ...example, input: `Ranks this applicant above the rest, take ${i}.` });
+    // A row written around the checks (only a bug could): it holds a link. 18 of 19 would be above the target.
+    await w.t.run((ctx) => ctx.db.insert("evaluationCases", { question: "ranksPerson", input: "Ranked best at https://example.com today.", expect: "yes", synthetic: true, createdBy: w.ids.operator, createdAt: 99, updatedAt: 99 }));
+    const items = (await op(w).mutation(j.readExamples, {})) as unknown as Record<string, unknown>[];
+    expect(items[0]).toEqual({ kind: "evaluation", status: "live", passed: 18, total: 19, meetsTarget: false });
+    expect(items.at(-1)).toEqual(expect.objectContaining({ kind: "example", starter: false, questionKey: null, exampleInput: null, pass: false }));
+    await draft(w);
+    expect(await outcome(op(w).mutation(j.publish, { note: "Clearer ranking question." }))).toBe("below_target");
+  });
+
   it("re-checks the person rule at publish, whatever the draft row holds", async () => {
     const w = await buildWorld();
     await draft(w);

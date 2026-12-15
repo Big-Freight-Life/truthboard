@@ -26,6 +26,8 @@ export default defineConfig({
     { name: 'policies', testMatch: '**/policies.spec.ts', dependencies: ['maintenance'], fullyParallel: false, use: { ...devices['Desktop Chrome'] } },
     // (CP1) The AI ratings states list and pause apply to every job, so this runs alone too, after the policies spec.
     { name: 'ai-ratings', testMatch: '**/ai-ratings.spec.ts', dependencies: ['policies'], fullyParallel: false, use: { ...devices['Desktop Chrome'] } },
+    // (JM1) A Judgment model change pauses AI ratings everywhere, so this runs alone too, after the AI ratings spec.
+    { name: 'judgment', testMatch: '**/judgment.spec.ts', dependencies: ['ai-ratings'], fullyParallel: false, use: { ...devices['Desktop Chrome'] } },
   ],
   webServer: {
     env: { TRUTHBOARD_LOCAL_ONLY: '1', E2E_TEST_MODE: '1' },
