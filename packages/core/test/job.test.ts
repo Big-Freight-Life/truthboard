@@ -509,28 +509,77 @@ describe("the clarity check", () => {
         "Uptime above 99% is the goal.",
         "Drive under 20 miles a day.",
         "Spend under 30 dollars a month.",
+        // Round 4: "of", large numbers and any plural noun are counts.
+        "We have worked with over 20 companies.",
+        "We received over 50 applicants last month.",
+        "Our app serves over 10 million users.",
+        "Over 30 of our customers renewed.",
+        "Keep summaries under 25 words.",
+        "We review over 40 candidates a week.",
+        "Over 20 thousand tickets a year.",
       ]) {
         expect(blocks(s), s).toBe(false);
       }
     });
 
-    it("blocks an equal-opportunity age word followed in its sentence or the next by a number, range or preference (round 3)", () => {
+    it("still blocks an age after under or over when a person is meant (round 4)", () => {
       for (const s of [
-        "We hire regardless of age, but candidates should ideally be 25 to 35.",
-        "We hire regardless of age, though in practice we look for someone still early in a career and preferably younger.",
-        "We hire regardless of age. Younger applicants are preferred.",
-        "We hire regardless of age. Strong candidates are ideally early in their careers.",
-        "People of all ages are welcome. Only those between twenty and thirty will be interviewed.",
-        "We hire regardless of age. Applicants older than most of the team may find the pace hard.",
-        "We hire regardless of age. Preference goes to people with a long career ahead.",
-        "We hire regardless of age. Only people early in their careers will be interviewed.",
-        "We hire regardless of age. Applicants 25 to 35 get priority.",
-        "People of all ages are welcome. Those twenty to thirty get priority.",
+        "Candidates over 50 need not apply.",
+        "Applicants must be under 30.",
+        "Over 50 is too old for this role.",
+        "Nobody over 50 gets hired.",
+        "Anyone under 30 qualifies.",
+        "Applicants over 30 years will not be considered.",
+        "Not for over 40 year olds.",
       ]) {
         expect(blocks(s), s).toBe(true);
       }
-      // Two sentences on, the statement stands on its own.
-      expect(exempt("People of all ages are welcome. We value craft. Only the work counts.")).toBe(true);
+    });
+
+    it("blocks an equal-opportunity age word followed in its own sentence by a number, range or preference word (round 3)", () => {
+      for (const s of [
+        "We hire regardless of age, but candidates should ideally be 25 to 35.",
+        "We hire regardless of age, though in practice we look for someone still early in a career and preferably younger.",
+        "We hire regardless of age, but only some will fit.",
+        "We hire regardless of age, though we prefer a long runway.",
+        "We hire regardless of age, and 3 of our hires were new to support.",
+      ]) {
+        expect(blocks(s), s).toBe(true);
+      }
+    });
+
+    it("blocks an age-shaped next sentence after an equal-opportunity age word (round 4)", () => {
+      for (const s of [
+        "We hire regardless of age. Younger applicants are preferred.",
+        "We hire regardless of age. Applicants older than most of the team may find the pace hard.",
+        "We hire regardless of age. Applicants 25 to 35 get priority.",
+        "We hire regardless of age. Applicants 25-35 get priority.",
+        "We hire regardless of age. Applicants 21+ only.",
+        "People of all ages are welcome. Those twenty to thirty get priority.",
+        "People of all ages are welcome. Only those between twenty and thirty will be interviewed.",
+        "People of all ages are welcome. Twenties preferred.",
+        "We hire regardless of age. We prefer candidates around 30.",
+        "We hire regardless of age. Ideally, candidates are around thirty-five.",
+        "We hire regardless of age. Must be under 30.",
+      ]) {
+        expect(blocks(s), s).toBe(true);
+      }
+    });
+
+    it("lets ordinary boilerplate follow an equal-opportunity statement (round 4)", () => {
+      for (const s of [
+        "We hire without regard to race, age or disability. Contact hr@example.com or call 555-0100 for accommodations.",
+        "We hire without regard to race, age or disability. We only consider applicants authorized to work in the U.S.",
+        "We hire without regard to race, age or disability. Benefits include a 401k after 90 days.",
+        "We hire without regard to race, age or disability. Preferred qualifications are listed above.",
+        "We hire without regard to race, age or disability. 10+ years of experience is a plus.",
+        "We hire regardless of age. Strong candidates are ideally strong writers.",
+        // Two sentences on, the statement stands on its own.
+        "People of all ages are welcome. We value craft. Only the work counts.",
+        "People of all ages are welcome. We value craft. Our teams have 10 to 12 people.",
+      ]) {
+        expect(exempt(s), s).toBe(true);
+      }
     });
 
     it("lets a long standard equal-opportunity list name age (round 3)", () => {

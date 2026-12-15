@@ -138,15 +138,25 @@ export type PersonCategory = "age" | "fit" | "personality" | "personal" | "appea
 const AGE_COMPARE = String.raw`(?:under|over|below|above|younger than|older than)`;
 /** A two-digit number or a spelled-out one from twenty to ninety-nine. */
 const AGE_NUMBER = String.raw`(?:\d{2}|(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[- ](?:one|two|three|four|five|six|seven|eight|nine))?)`;
-/** What a count or a measure is followed by, so "over 40 hours" and "under 50 lbs" are not ages. Years are left to the years-old and age-word parts. */
-const COUNT_OR_MEASURE = String.raw`(?![\s+]*(?:%|(?:percent|years?|yrs|hours?|hrs?|minutes?|mins?|seconds?|secs?|days?|weeks?|months?|miles?|mi|km|kilomet\w*|meters?|metres?|feet|ft|lbs?|pounds?|kg|kilos?|dollars?|usd|people|persons|employees|staff|customers|clients|users|members|engineers|agents|tickets|calls|countries|states|cities|languages|locations|stores|sites|projects|products|teams)\b))`;
+/** Short words ending in "s" that are not plural nouns, so "over 50 is too old" is not read as a count. */
+const NOT_A_NOUN = String.raw`(?:is|was|has|as|us|this|its|his|hers|ours|plus|less|unless|across|always|perhaps|thus|yes|does)`;
+/**
+ * What a count or a measure is followed by, so the number is not an age: "%", "of" ("over 30 of our customers"),
+ * hundred/thousand/million/billion, a unit ("hours", "lbs", "miles", "people"...), years (not "year olds"; years are left
+ * to the years-old and person parts), or any other plural noun ("over 20 companies", "over 50 applicants").
+ */
+const COUNT_OR_MEASURE = String.raw`(?![\s+]*(?:%|(?:years?|yrs)\b(?![\s-]*olds?\b)|(?:percent|of|hundred|thousand|million|billion|k|mi|km|ft|lbs?|kg|usd|hours?|hrs?|minutes?|mins?|seconds?|secs?|days?|weeks?|months?|miles?|meters?|metres?|feet|pounds?|kilos?|dollars?|people|persons|staff|personnel)\b|(?!${NOT_A_NOUN}\b)[a-z]+s\b))`;
+/** A person, before under/over N: then the number is an age whatever follows ("candidates over 50 need not apply"). */
+const PERSON_BEFORE = String.raw`(?:anyone|anybody|someone|somebody|nobody|everyone|people|persons?|candidates?|applicants?|hires?|workers?|individuals?|graduates?|those|men|women)`;
 const DECADES = String.raw`(?:twenties|thirties|forties|fifties|sixties|seventies|eighties|nineties|[2-9]0s)`;
 
 /**
  * The age rule. Longer forms come before the single words, so the whole preference is the match:
  * - a person being under or over N years ("must be under 30 years");
+ * - a person under or over N, whatever follows ("candidates over 50 need not apply", "applicants over 30 years");
  * - under, over, below, above, younger than or older than a two-digit or spelled-out number that isn't a count or a
- *   measure ("applicants must be under 30", "over 50 need not apply"; not "over 40 hours", "under 50 lbs");
+ *   measure ("applicants must be under 30", "over 50 is too old"; not "over 40 hours", "under 50 lbs", "over 20
+ *   companies", "over 30 of our customers", "over 10 million users": round 4);
  * - N years old, N years of age, N yrs old, a 30-year-old;
  * - "in their twenties", "late thirties", "mid-forties", "their 20s";
  * - then the age words. A bare "age", "ages" or "aged" may be part of an equal-opportunity statement (see
@@ -158,6 +168,7 @@ const AGE_RULE = new RegExp(
   String.raw`\b(` +
     [
       String.raw`(?:be|are|is)\s+${AGE_COMPARE}\s+${AGE_NUMBER}\s*(?:years?|yrs)`,
+      String.raw`${PERSON_BEFORE}\s+${AGE_COMPARE}\s+${AGE_NUMBER}\b`,
       String.raw`${AGE_COMPARE}\s+${AGE_NUMBER}\b${COUNT_OR_MEASURE}`,
       String.raw`\d+[\s-]*(?:years?|yrs)\.?[\s-]+(?:old|of age)`,
       String.raw`(?:in\s+(?:their|your|his|her)\s+|(?:early|mid|late)[- ])${DECADES}`,
@@ -426,8 +437,27 @@ const MAX_TRAIT_WORDS = 3;
 const ALL_OR_ANY = /\b(?:all|any)\s+$/i;
 /** How many words before the age word, in its sentence, are checked for a number. */
 const AGE_WINDOW = 4;
-/** After an exempt age word, anything here in the rest of its sentence or the next one makes it a preference. */
+/** After an exempt age word, anything here in the rest of its own sentence makes it a preference. */
 const AGE_PREFERENCE_AFTER = /\d|\b(?:under|over|below|above|younger|older|prefer\w*|ideal\w*|only|between|range|limits?|requirements?|minimum|maximum|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|twenties|thirties|forties|fifties|sixties|seventies|eighties|nineties)\b/i;
+/**
+ * In the sentence after an exempt age word, only age-shaped wording makes it a preference (round 4), so ordinary
+ * boilerplate ("call 555-0100", "a 401k after 90 days", "we only consider applicants authorized to work") follows a
+ * statement without blocking it: a range of two-digit or spelled-out ages ("25 to 35", "25-35", "twenty to thirty"),
+ * "21+" (not "10+ years"), a decade ("twenties"), "younger" or "older", or a preference word tied to an age within five
+ * words ("we prefer candidates around 30"). The age rule's own parts ("under 30", "30 years old", "in their twenties")
+ * are matches of their own, so they block wherever they are.
+ */
+const AGE_SHAPED_NEXT = new RegExp(
+  [
+    String.raw`\b\d{2}\s*(?:-|–|—|to|and|or)\s*\d{2}\b`,
+    String.raw`\b\d{2}\s*\+(?!\s*(?:years?|yrs)\b)`,
+    String.raw`\b(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[- ]\w+)?\s+(?:-|–|to|and|or)\s+(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)`,
+    String.raw`\b${DECADES}\b`,
+    String.raw`\b(?:younger|older)\b`,
+    String.raw`\b(?:prefer\w*|ideal\w*|only|between)\W+(?:\w+\W+){0,4}?${AGE_NUMBER}\b${COUNT_OR_MEASURE}`,
+  ].join("|"),
+  "i",
+);
 const words = (text: string): string[] => text.match(/[^\s.,;:!?()]+/gu) ?? [];
 /** Where the sentence that `text` begins in ends (just past its full stop), or the text's length. */
 const sentenceEnd = (text: string): number => {
@@ -448,10 +478,11 @@ function inEqualOpportunityList(before: string): boolean {
 /**
  * Whether an age word is only part of an equal-opportunity statement: a bare "age" or "ages" after "regardless of /
  * without regard to / irrespective of / no matter" and a list of short traits, or after "all" or "any"; with no
- * number among the four words before it (in its sentence), and no number, spelled-out age, range, limit or preference
- * word ("under", "older", "preferably", "ideally", "only", "between"...) in the rest of its sentence or the next one.
+ * number among the four words before it (in its sentence), no number, spelled-out age, range, limit or preference
+ * word ("under", "older", "preferably", "ideally", "only", "between"...) in the rest of its sentence, and nothing
+ * age-shaped in the next sentence (`AGE_SHAPED_NEXT`).
  * So "aged 25", "ages 20-30", "age limit", "age under 30", "age of 18" and "regardless of age, but ideally 25 to 35"
- * never are. Anything else (when in doubt) is a preference and a must-fix (re-review of J2, rounds 2 and 3).
+ * never are. Anything else (when in doubt) is a preference and a must-fix (re-review of J2, rounds 2 to 4).
  */
 function equalOpportunityAge(text: string, word: string, index: number): boolean {
   if (!BARE_AGE.test(word)) return false;
@@ -460,9 +491,10 @@ function equalOpportunityAge(text: string, word: string, index: number): boolean
   if (!inEqualOpportunityList(before) && !ALL_OR_ANY.test(before)) return false;
   if (words(before).slice(-AGE_WINDOW).some((w) => /\d/.test(w))) return false;
   const after = text.slice(index + word.length);
-  const thisSentence = sentenceEnd(after);
-  const scope = after.slice(0, thisSentence + sentenceEnd(after.slice(thisSentence)));
-  return !AGE_PREFERENCE_AFTER.test(scope);
+  const own = sentenceEnd(after);
+  if (AGE_PREFERENCE_AFTER.test(after.slice(0, own))) return false;
+  const next = after.slice(own);
+  return !AGE_SHAPED_NEXT.test(next.slice(0, sentenceEnd(next)));
 }
 
 /** Whether every age match in the text is only part of an equal-opportunity statement. */
