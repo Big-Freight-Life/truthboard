@@ -10,6 +10,8 @@
  *  - Defaults are bounded: 1 to 4 samples for "Enough evidence" on new jobs, and a U.S. time zone.
  */
 
+import { MIN_SAMPLES_RANGE } from "./job";
+
 export const TEMPLATE_KINDS = ["invite", "referral", "update"] as const;
 export type TemplateKind = (typeof TEMPLATE_KINDS)[number];
 
@@ -77,20 +79,43 @@ export type TemplateText = { subject: string; intro: string };
 
 /** The saved form of a subject and intro: the subject trimmed, the intro trimmed with carriage returns removed. */
 export function normalizeTemplate(input: { subject?: unknown; intro?: unknown }): TemplateText {
-  void input;
-  throw new Error("not implemented");
+  const text = (value: unknown) => (typeof value === "string" ? value : "");
+  return { subject: text(input.subject).trim(), intro: text(input.intro).replace(/\r/g, "").trim() };
 }
 
 /** Length in code points, so an emoji counts once. */
 export function textLength(text: string): number {
-  void text;
-  throw new Error("not implemented");
+  return [...text].length;
 }
 
 /** The first problem with a normalized subject and intro, or null when it can be saved. */
 export function templateProblem(text: TemplateText): TemplateProblem | null {
-  void text;
-  throw new Error("not implemented");
+  const { subject, intro } = text;
+  if (!subject) return "subject_missing";
+  if (!intro) return "intro_missing";
+  if (textLength(subject) > SUBJECT_MAX) return "subject_too_long";
+  if (textLength(intro) > INTRO_MAX) return "intro_too_long";
+  if (LINK.test(`${subject} ${intro}`)) return "template_link";
+  if (REQUIRED_WORDING.test(`${subject} ${intro}`)) return "template_required_wording";
+  if (otherPlaceholder(`${subject} ${intro}`) !== null) return "template_placeholder";
+  return null;
+}
+
+/** The first placeholder other than {job} and {company} in a text (to name it in the error), or null. */
+export function otherPlaceholder(text: string): string | null {
+  return OTHER_PLACEHOLDER.exec(text)?.[0] ?? null;
+}
+
+/** A link: Truthboard adds the invite link itself (prototype `templateError`). */
+const LINK = /https?:\/\/|www\./i;
+/** Wording that says taking part is required: it is always optional (spec 6c). */
+const REQUIRED_WORDING = /\b(mandatory|you must|is required|are required|required to|have to)\b/i;
+/** Any placeholder other than {job} and {company}. */
+const OTHER_PLACEHOLDER = /\{(?!job\}|company\})[^}]*\}/;
+
+/** Fills `{name}` placeholders from `values` in one pass, so a filled value is never filled again. */
+function fill(text: string, values: Readonly<Record<string, string | undefined>>): string {
+  return text.replace(/\{(\w+)\}/g, (whole, name: string) => (Object.prototype.hasOwnProperty.call(values, name) ? values[name] ?? "" : whole));
 }
 
 export type EmailContext = { job: string; company: string; link?: string; update?: string };
@@ -101,10 +126,12 @@ export type ComposedEmail = { subject: string; intro: string; locked: string[]; 
  * `{job}` and `{company}` only; the locked lines always come from `TEMPLATES` and are always added.
  */
 export function composeEmail(kind: TemplateKind, context: EmailContext, saved?: TemplateText | null): ComposedEmail {
-  void kind;
-  void context;
-  void saved;
-  throw new Error("not implemented");
+  const template = TEMPLATES[kind];
+  const userText = { job: context.job, company: context.company };
+  const subject = fill(saved?.subject || template.subject, userText);
+  const intro = fill(saved?.intro || template.intro, userText);
+  const locked = template.locked.map((line) => fill(line, { ...userText, link: context.link, update: context.update }));
+  return { subject, intro, locked, body: [intro, ...locked].join("\n\n") };
 }
 
 /** U.S. time zones a company can choose (prototype settings.js `TIME_ZONES`): value and label. */
@@ -122,20 +149,20 @@ export const DEFAULT_TIME_ZONE: TimeZone = "America/Chicago";
 
 /** Whether a value is one of the U.S. time zones. */
 export function isTimeZone(value: unknown): value is TimeZone {
-  void value;
-  throw new Error("not implemented");
+  return TIME_ZONES.some(([zone]) => zone === value);
 }
 
 /** The label of a time zone ("Central"), or the value itself when unknown. */
 export function timeZoneLabel(value: string): string {
-  void value;
-  throw new Error("not implemented");
+  return TIME_ZONES.find(([zone]) => zone === value)?.[1] ?? value;
 }
 
 export type DefaultsProblem = "min_samples_invalid" | "time_zone_invalid";
 
 /** The first problem with company defaults, or null. */
 export function defaultsProblem(input: { minSamples: unknown; timeZone: unknown }): DefaultsProblem | null {
-  void input;
-  throw new Error("not implemented");
+  const n = input.minSamples;
+  if (typeof n !== "number" || !Number.isInteger(n) || n < MIN_SAMPLES_RANGE[0] || n > MIN_SAMPLES_RANGE[1]) return "min_samples_invalid";
+  if (!isTimeZone(input.timeZone)) return "time_zone_invalid";
+  return null;
 }

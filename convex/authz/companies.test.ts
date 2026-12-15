@@ -691,17 +691,22 @@ describe("company and team changes go in the company's own audit log (E1, spec 6
     await ok(as(w, "lee").mutation(api.employer.company.acceptInvitation, { invitationId: invitations.find((i) => i.email === EMAILS.lee)!._id }));
     const lee = (await w.t.run((ctx) => ctx.db.query("memberships").collect())).find((m) => m.userId === w.ids.lee)!;
     await ok(as(w, "sam").mutation(api.employer.company.removeMember, { companyId: id, membershipId: lee._id }));
-    await w.t.withIdentity({ subject: "operator", issuer: ISSUER }).mutation(api.authz.operatorCompanies.review, { companyId: id, outcome: "needs-info", reason: "Registry lookup found no match", message: "Please share your business registration." });
+    // Submitting needs a published job; mark it submitted directly, so the operator can review it.
+    await w.t.run((ctx) => ctx.db.patch(id, { submittedAt: 1 }));
+    const operator = w.t.withIdentity({ subject: "operator", issuer: ISSUER });
+    await operator.mutation(api.authz.operatorCompanies.review, { companyId: id, outcome: "needs-info", reason: "Registry lookup found no match", message: "Please share your business registration." });
     await ok(as(w, "sam").mutation(api.employer.company.replyToReviewer, { companyId: id, text: "Attached." }));
+    await operator.mutation(api.authz.operatorCompanies.suspend, { companyId: id, reason: "Fraud signal under review" });
+    await operator.mutation(api.authz.operatorCompanies.reinstate, { companyId: id, reason: "Signal cleared" });
     const log = await entries(w, id);
     expect(log.map((e) => e.action)).toEqual([
-      "company.created", "company.domain.verified", "team.invited", "team.invited", "team.invite.cancelled", "team.joined", "team.removed", "company.review.needs-info", "company.review.reply",
+      "company.created", "company.domain.verified", "team.invited", "team.invited", "team.invite.cancelled", "team.joined", "team.removed", "company.review.needs-info", "company.review.reply", "company.suspended", "company.reinstated",
     ]);
     expect(log.find((e) => e.action === "team.invited")).toMatchObject({ area: "team", changes: [{ field: "member", from: "", to: EMAILS.lee }, { field: "role", from: "", to: "recruiter" }] });
     expect(log.find((e) => e.action === "team.joined")).toMatchObject({ actorId: w.ids.lee });
     expect(log.find((e) => e.action === "team.removed")).toMatchObject({ actorId: w.ids.sam, changes: [{ field: "member", from: EMAILS.lee, to: "" }] });
-    const operator = log.find((e) => e.action === "company.review.needs-info")!;
-    expect(operator.actorId).toBeUndefined();
-    expect(JSON.stringify(log)).not.toContain("Registry lookup");
+    for (const action of ["company.review.needs-info", "company.suspended", "company.reinstated"]) expect(log.find((e) => e.action === action)!.actorId, action).toBeUndefined();
+    expect(log.find((e) => e.action === "company.review.needs-info")!.changes).toEqual([{ field: "status", from: "unreviewed", to: "needs-info" }]);
+    for (const reason of ["Registry lookup", "Fraud signal", "Signal cleared"]) expect(JSON.stringify(log)).not.toContain(reason);
   });
 });

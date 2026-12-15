@@ -46,6 +46,13 @@ describe("templates keep their required lines", () => {
     expect(body).toContain("\n\nL\n\n");
   });
 
+  it("saved text fills only {job} and {company}: a stored {link} or {update} is never filled", () => {
+    const m = composeEmail("invite", { job: "J", company: "C", link: "LINK", update: "UPDATE" }, { subject: "{job} {link}", intro: "{company} {update}" });
+    expect(m.subject).toBe("J {link}");
+    expect(m.intro).toBe("C {update}");
+    expect(m.locked[0]).toBe("LINK");
+  });
+
   it("the update carries the update in its fixed wording", () => {
     const update = `${CANDIDATE_UPDATE_WORDING.talk[0]}. ${CANDIDATE_UPDATE_WORDING.talk[1]}`;
     const m = composeEmail("update", { job: "J", company: "C", update }, { subject: "News about {job}", intro: "An update from {company}." });

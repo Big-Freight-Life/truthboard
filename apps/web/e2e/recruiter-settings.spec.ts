@@ -96,13 +96,15 @@ test.describe('company settings (E1)', () => {
     await expect(page.getByRole('heading', { name: 'Changed company defaults: enough evidence from 2 to 3 samples for new jobs; time zone from Central to Mountain' })).toBeVisible();
   });
 
-  test('a Recruiter has no Settings button and can’t open Settings', async ({ page }) => {
-    await start(page, 'member', 'e2e-set-member', 'set-member.example', '/recruiter/company');
-    await expect(page.getByRole('heading', { name: 'Admin & team' })).toBeVisible();
-    await expect(page.getByRole('link', { name: 'Settings', exact: true })).toHaveCount(0);
-    await page.goto('/recruiter/settings/approvals');
-    await expect(page.getByText('Only Admins can open Settings.')).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Save approvals' })).toHaveCount(0);
+  test('a Recruiter gets Access denied from the server for Settings, and its content never arrives', async ({ page }) => {
+    seedCompany('member', 'e2e-set-member', 'sam@set-member.example', 'set-member.example');
+    await signInAsRecruiter(page, 'e2e-set-member', 'sam@set-member.example');
+    const response = await page.goto('/recruiter/settings/approvals');
+    const html = await response!.text();
+    expect(html).not.toContain('Save approvals');
+    expect(html).not.toContain('Job requests are approved by');
+    await expect(page).toHaveTitle('Truthboard · Access denied');
+    await expect(page.getByText('Company settings needs the Admin role. You’re signed in as a recruiter.')).toBeVisible();
   });
 
   test('Settings opens on Roles and permissions, and an unknown tab is not found', async ({ page }) => {

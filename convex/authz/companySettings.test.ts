@@ -238,7 +238,6 @@ describe("the company audit log", () => {
     const w = await world();
     const me = await membershipOf(w, w.ids.admin);
     const steps = async () => {
-      await save.approvals(w, { approver: "any", secondOk: true });
       await save.approvals(w, { approver: me, secondOk: true });
       await save.template(w, "update", "News about {job}", "An update from {company}.");
       await save.defaults(w, 1, "America/Denver");
@@ -255,7 +254,7 @@ describe("the company audit log", () => {
     const entries = await companyAudit(w);
     expect(entries.every((e) => e.actor.kind === "member" && e.actor.email === EMAIL.admin && e.actor.you)).toBe(true);
     expect(entries.map((e) => e.action).slice(0, 7).reverse()).toEqual([
-      "secondOk.on", "approver.named", "template.saved", "defaults.changed", "template.reset", "template.saved", "template.reset",
+      "approver.named", "secondOk.on", "template.saved", "defaults.changed", "template.reset", "template.saved", "template.reset",
     ]);
   });
 

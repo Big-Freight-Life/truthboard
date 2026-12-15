@@ -586,6 +586,25 @@ M = [
     ("reveal-limit", "return at >= starts && at < ends ? CDT : CST;", "return CST;"),
     ("reveal-limit", "const starts = Date.UTC(year, 2, nthSunday(year, 2, 2), 2) - CST;", "const starts = Date.UTC(year, 2, nthSunday(year, 2, 1), 2) - CST;"),
     ("reveal-limit", "return 1 + ((7 - firstWeekday) % 7) + 7 * (n - 1);", "return 1 + (7 - firstWeekday) + 7 * (n - 1);"),
+    # E1: company settings, templates and defaults.
+    ("settings", 'if (!subject) return "subject_missing";', ""),
+    ("settings", 'if (!intro) return "intro_missing";', ""),
+    ("settings", "if (textLength(subject) > SUBJECT_MAX)", "if (textLength(subject) > SUBJECT_MAX + 1)"),
+    ("settings", "if (textLength(intro) > INTRO_MAX)", "if (textLength(intro) > INTRO_MAX + 1)"),
+    ("settings", "export const SUBJECT_MAX = 120;", "export const SUBJECT_MAX = 121;"),
+    ("settings", "export const INTRO_MAX = 600;", "export const INTRO_MAX = 601;"),
+    ("settings", "return [...text].length;", "return text.length;"),
+    ("settings", "const LINK = /https?:\\/\\/|www\\./i;", "const LINK = /https?:\\/\\//i;"),
+    ("settings", "const REQUIRED_WORDING = /\\b(mandatory|you must|is required|are required|required to|have to)\\b/i;", "const REQUIRED_WORDING = /\\b(mandatory|is required|are required|required to|have to)\\b/i;"),
+    ("settings", "const OTHER_PLACEHOLDER = /\\{(?!job\\}|company\\})[^}]*\\}/;", "const OTHER_PLACEHOLDER = /\\{(?!job\\}|company\\}|link\\})[^}]*\\}/;"),
+    ("settings", "const locked = template.locked.map(", "const locked = (saved ? [] : template.locked).map("),
+    ("settings", "const userText = { job: context.job, company: context.company };", "const userText = { ...context };"),
+    ("settings", 'intro: text(input.intro).replace(/\\r/g, "").trim()', "intro: text(input.intro).trim()"),
+    ("settings", "!Number.isInteger(n) || ", ""),
+    ("settings", "n < MIN_SAMPLES_RANGE[0] ||", "n < 0 ||"),
+    ("settings", "n > MIN_SAMPLES_RANGE[1]) return", "n > 5) return"),
+    ("settings", 'if (!isTimeZone(input.timeZone)) return "time_zone_invalid";', ""),
+    ("settings", 'export const DEFAULT_TIME_ZONE: TimeZone = "America/Chicago";', 'export const DEFAULT_TIME_ZONE: TimeZone = "America/New_York";'),
 ]
 
 CONVEX_ROOT = pathlib.Path(__file__).resolve().parents[3]
@@ -1601,6 +1620,23 @@ MC = [
     ("convex/authz/employerJobs.ts", '  if (job.status !== "closed") fail("invalid_transition");\n', ""),
     ("convex/authz/employerJobs.ts", '  const draft = await authorize(ctx, { op: "employer.jobs", companyId: membership.companyId, access: "draft" });\n  if (!draft.allowed) return { state: "member", role: membership.role };', '  const draft = await authorize(ctx, { op: "employer.jobs", companyId: membership.companyId, access: "draft" });\n  if (!draft.allowed) return { state: "forbidden" };'),
     ("convex/authz/employer.ts", "  const job = jobId ? await ctx.db.get(jobId) : null;\n  if (!jobId || !job) throw new ConvexError(FORBIDDEN);\n  return { jobId, capability: await requireCompanyJobs(ctx, job.companyId, access) };", "  const job = jobId ? await ctx.db.get(jobId) : null;\n  if (!jobId || !job) throw new ConvexError(FORBIDDEN);\n  return { jobId, capability: await requireCompanyJobs(ctx, job.companyId, \"draft\" as A) };"),
+    # E1: company settings writers, the approver fallback and the company audit log.
+    ("convex/authz/companySettings.ts", 'if (!chosen || !isActiveAdmin(chosen)) fail("approver_invalid");', 'if (!chosen) fail("approver_invalid");'),
+    ("convex/authz/companySettings.ts", "members.filter(isRevealer).length < 2) fail(", "members.filter(isRevealer).length < 1) fail("),
+    ("convex/authz/companySettings.ts", 'const isRevealer = (m: Doc<"memberships">) => m.status === "active" && (m.role === "admin" || m.role === "recruiter");', 'const isRevealer = (m: Doc<"memberships">) => m.role === "admin" || m.role === "recruiter";'),
+    ("convex/authz/companySettings.ts", 'const isActiveAdmin = (m: Doc<"memberships">) => m.status === "active" && m.role === "admin";', 'const isActiveAdmin = (m: Doc<"memberships">) => m.role === "admin";'),
+    ("convex/authz/companySettings.ts", "  if (problem) fail(problem);\n  const row = await settingsRow(ctx, companyId);\n  const current", "  const row = await settingsRow(ctx, companyId);\n  const current"),
+    ("convex/authz/companySettings.ts", "  if (problem) fail(problem);\n  const row = await settingsRow(ctx, companyId);\n  const was", "  const row = await settingsRow(ctx, companyId);\n  const was"),
+    ("convex/authz/companySettings.ts", "  if (changes.length === 0) return;\n  const target = await writableRow(ctx, companyId);\n  // Only", "  const target = await writableRow(ctx, companyId);\n  // Only"),
+    ("convex/authz/companySettings.ts", "  if (changes.length === 0) return;\n  const target = await writableRow(ctx, companyId);\n  await ctx.db.patch(target._id, { defaultMinSamples", "  const target = await writableRow(ctx, companyId);\n  await ctx.db.patch(target._id, { defaultMinSamples"),
+    ("convex/authz/companySettings.ts", "{ subject: text.subject, intro: text.intro } } });", "{ subject: input.subject, intro: input.intro } } });"),
+    ("convex/authz/companySettings.ts", "rightsFor(role)[right]])", 'rightsFor("admin")[right]])'),
+    ("convex/authz/companySettings.ts", '.withIndex("by_company", (q) => q.eq("companyId", companyId)).order("desc").take(200);', '.withIndex("by_company", (q) => q.eq("companyId", companyId)).order("asc").take(200);'),
+    ("convex/authz/companySettings.ts", "active: isActiveAdmin(named) }", "active: true }"),
+    ("convex/authz/companySettings.ts", "secondOk: row?.secondRevealOk === true,\n      revealers", "secondOk: false,\n      revealers"),
+    ("convex/authz/companySettings.ts", "  await appendAudit(ctx, { actorId, action: `settings.${entry.action}`, targetKind: \"company\", targetId: entry.companyId });\n", ""),
+    ("convex/authz/companies.ts", "  if (settings?.jobRequestApproverId === membership.userId) {", "  if (false) {"),
+    ("convex/authz/companies.ts", '  if (changes.length > 0) await appendCompanyAudit(ctx, { companyId, actorId, area: "company", action: "company.profile", changes });', '  await appendCompanyAudit(ctx, { companyId, actorId, area: "company", action: "company.profile", changes });'),
 ]
 
 # Egress package mutations (J1 review): the DNS TXT lookup's name rules and limits. Run from packages/egress.
