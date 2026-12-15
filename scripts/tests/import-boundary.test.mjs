@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { convexFiles, findBadModuleNames, findUnboundedReads, findUnindexedQueries, findViolations, listFullReads, MAX_TAKE, OPERATOR_PAYLOAD_NAMES, REV9_OPERATOR_OPS, SIMULATED_JUDGE_NAMES, Z2_TABLES } from '../import-boundary.mjs';
+import { convexFiles, findBadModuleNames, findUnboundedReads, findUnindexedQueries, findViolations, findSimulatedJudgeUse, listFullReads, MAX_TAKE, OPERATOR_PAYLOAD_NAMES, REV9_OPERATOR_OPS, SIMULATED_JUDGE_NAMES, Z2_TABLES } from '../import-boundary.mjs';
 
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 
@@ -365,6 +365,39 @@ test('(JM1) the simulated judge is named only where the evaluation set runs', ()
     assert.equal(has(file, 'import { checkExample } from "@truthboard/core"; export const f = (e) => checkExample(e);'), false, `${file} other core rule`);
   }
   assert.equal(has('convex/authz/judgment.ts', 'import { runEvaluation, simulatedAnswer } from "@truthboard/core"; export const f = (e, w) => runEvaluation(e, w);'), false, 'home');
+  // The module itself, under any name.
+  for (const file of ['convex/authz/evaluations.ts', 'convex/judgment/run.ts']) {
+    assert.ok(has(file, 'import * as judge from "@truthboard/core/simulated-judge"; export const f = judge;'), `${file} subpath`);
+    assert.ok(has(file, 'import * as judge from "../../packages/core/src/simulated-judge"; export const f = judge;'), `${file} relative`);
+    assert.ok(has(file, 'export const f = () => import("@truthboard/core/simulated-judge.ts");'), `${file} dynamic`);
+  }
+  assert.equal(has('convex/authz/judgment.ts', 'import { runEvaluation } from "@truthboard/core/simulated-judge";'), false, 'home subpath');
+});
+
+test('(JM1) apps/web and the other packages never reach the simulated judge', async () => {
+  const roots = ['apps/web', 'packages'];
+  const walk = async (dir) => {
+    const entries = await readdir(dir, { withFileTypes: true });
+    const nested = await Promise.all(entries.map(async (e) => {
+      const full = path.join(dir, e.name);
+      if (e.isDirectory()) return ['node_modules', '.next', 'test-results', 'playwright-report'].includes(e.name) ? [] : walk(full);
+      return /\.(ts|tsx|js|mjs|cjs)$/.test(e.name) ? [full] : [];
+    }));
+    return nested.flat();
+  };
+  const files = (await Promise.all(roots.map((r) => walk(path.join(repo, r))))).flat();
+  const sources = await Promise.all(files.map(async (file) => ({ file: path.relative(repo, file), text: await readFile(file, 'utf8') })));
+  assert.ok(sources.some((s) => s.file.startsWith('apps/web/')) && sources.some((s) => s.file.startsWith('packages/judgment/')), 'scan must find files');
+  assert.ok(sources.some((s) => s.file === 'packages/core/src/simulated-judge.ts'), 'scan must see the module itself');
+  assert.deepEqual(findSimulatedJudgeUse(sources), []);
+  // The rule itself.
+  assert.deepEqual(findSimulatedJudgeUse([
+    { file: 'apps/web/lib/x.ts', text: 'import { runEvaluation } from "@truthboard/core/simulated-judge";' },
+    { file: 'packages/judgment/x.ts', text: 'import * as j from "@truthboard/core/simulated-judge";' },
+    { file: 'apps/web/lib/y.ts', text: 'core.simulatedAnswer(q, t, w)' },
+    { file: 'packages/core/test/x.test.ts', text: 'import { runEvaluation } from "../src/simulated-judge";' },
+    { file: 'apps/web/lib/z.ts', text: 'import { checkExample } from "@truthboard/core";' },
+  ]), ['apps/web/lib/x.ts', 'packages/judgment/x.ts', 'apps/web/lib/y.ts']);
 });
 
 test('C4 tables: profiles, consent history and name blocks are protected; upload tickets are candidate-owned (requests and notification choices are Z2 tables)', () => {

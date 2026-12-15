@@ -15,12 +15,13 @@ import {
   checkSettingsInForce,
   checkThresholds,
   checkUsageLimits,
-  runEvaluation,
   sameExample,
   type SettingsProblem,
   type EvaluationExample,
   type QuestionKey,
 } from "@truthboard/core";
+// The simulated judge is not in the core index: only this file may run it (import-boundary rule).
+import { runEvaluation } from "@truthboard/core/simulated-judge";
 import { ConvexError } from "convex/values";
 import type { Doc, Id } from "../_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "../_generated/server";

@@ -2,9 +2,11 @@ import { describe, expect, it } from "vitest";
 import {
   ANCHORS_V1, CONFIG_TEXT_MAX, EVALUATION_TARGET, EXAMPLE_ANSWERS, JEV_PINNED_MODEL, JUDGMENT_DEFAULTS, JUDGMENT_MODELS, JUDGMENT_PROVIDERS,
   QUESTION_KEYS, QUESTION_SET_V1, STARTER_EXAMPLES, THRESHOLD_BOUNDS, changeNote, checkExample, checkModelChoice, checkQuestionSetDraft,
-  checkSettingsInForce, checkThresholds, checkUsageLimits, configText, neverJudgesHit, runEvaluation, sameExample, simulatedAnswer, wordDiff,
+  checkSettingsInForce, checkThresholds, checkUsageLimits, configText, neverJudgesHit, sameExample, wordDiff,
   type QuestionKey,
 } from "../src/index";
+import * as core from "../src/index";
+import { runEvaluation, simulatedAnswer } from "../src/simulated-judge";
 
 const current = { provider: "jev", model: JEV_PINNED_MODEL };
 
@@ -284,5 +286,13 @@ describe("JM1 the settings in force", () => {
     expect(checkSettingsInForce({ ...ok, no: 0.05 })).toEqual({ problem: "no_out_of_bounds" });
     expect(checkSettingsInForce({ ...ok, yes: 0.705 })).toEqual({ problem: "too_precise" });
     expect(checkSettingsInForce({ ...ok, no: "0.3" })).toEqual({ problem: "not_numbers" });
+  });
+});
+
+describe("JM1 the simulated judge stays out of the core index", () => {
+  it("is not exported from the index, only from its own subpath", () => {
+    expect(Object.keys(core)).not.toContain("simulatedAnswer");
+    expect(Object.keys(core)).not.toContain("runEvaluation");
+    expect(typeof runEvaluation).toBe("function");
   });
 });

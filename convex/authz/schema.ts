@@ -15,6 +15,10 @@ const questionWordingValidator = v.object({
   ranksPerson: v.string(),
   namesProtectedCharacteristic: v.string(),
 });
+
+/** E1: a saved template text (subject up to 120 code points, intro up to 600), checked by core `templateProblem`. */
+const savedTemplate = v.object({ subject: v.string(), intro: v.string() });
+
 const consentPointsValidator = v.object({ age: v.boolean(), score: v.boolean(), reveal: v.boolean(), human: v.boolean() });
 const consentRecordValidator = v.object({ version: v.string(), acceptedAt: v.number(), points: consentPointsValidator });
 const notificationChannels = v.object({ app: v.boolean(), email: v.boolean() });
@@ -270,14 +274,37 @@ export const authzTables = {
     interviewerIds: v.array(v.id("users")),
   }).index("by_job", ["jobId"]),
 
-  // Z1 stub (E1 extends): company settings. `jobRequestApproverId` names the only Admin who may decide job requests
-  // while they are an active Admin; unset means any active Admin.
+  // Company settings (Z1, E1; spec 6h): one row per company at most, written only by convex/authz/companySettings.ts
+  // (and cleared by companies.ts when the named approver is removed). Admins only; never read for a candidate.
+  // `jobRequestApproverId` names the only Admin who may decide job requests while they are an active Admin; unset means
+  // any active Admin (authorize falls back to any Admin when the named one leaves or changes role).
   companySettings: defineTable({
     companyId: v.id("companies"),
     jobRequestApproverId: v.optional(v.id("users")),
     // J2 reads it (E1 edits it, spec 6h): samples needed for "Enough evidence" on new jobs, 1 to 4; unset means 2.
     defaultMinSamples: v.optional(v.number()),
+    // E1: a second teammate's OK before a reveal (spec 6.5, 6h). Stored here only; R2's reveal path reads it. Unset: off.
+    secondRevealOk: v.optional(v.boolean()),
+    // E1: the company's U.S. time zone (core TIME_ZONES). Unset: America/Chicago.
+    timeZone: v.optional(v.string()),
+    // E1: saved subject and intro per template. There is no field for the required lines: they live in code
+    // (@truthboard/core TEMPLATES) and are added on every send, so a saved template can't drop one.
+    templates: v.optional(v.object({ invite: v.optional(savedTemplate), referral: v.optional(savedTemplate), update: v.optional(savedTemplate) })),
   }).index("by_company", ["companyId"]),
+
+  // E1 (spec 6h): the company's own audit log, shown to its Admins in Settings: every settings, team and company change,
+  // who made it and when. Written only by `appendCompanyAudit` (convex/authz/companyAudit.ts), next to the hash-chained
+  // auditLog entry for the same change; a save that changes nothing writes neither. `actorId` unset: a Truthboard
+  // operator or the system (never their reason text). Never read for a candidate.
+  companyAudit: defineTable({
+    companyId: v.id("companies"),
+    at: v.number(),
+    actorId: v.optional(v.id("users")),
+    area: v.union(v.literal("approvals"), v.literal("templates"), v.literal("defaults"), v.literal("team"), v.literal("company")),
+    action: v.string(),
+    // What changed, old and new, as display text (a name, an email, a label); never candidate data.
+    changes: v.optional(v.array(v.object({ field: v.string(), from: v.string(), to: v.string() }))),
+  }).index("by_company", ["companyId", "at"]),
 
   // Z1, IN1: one row at most. No row (or more than one) means `multiple`: an operator reviews every company, until the
   // operator chooses. Written only by convex/authz/instance.ts.

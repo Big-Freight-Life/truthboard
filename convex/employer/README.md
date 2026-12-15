@@ -12,3 +12,6 @@ company an Admin acts on, which `authorize` checks against their membership.
   through the internal step that re-checks the domain and token. A click alone never verifies a domain.
 - `domainCheckLogic.ts`: the pure order of those two checks, with injected lookups for tests. `WELL_KNOWN_FETCH` pins how
   the file is fetched: no redirects (a redirect could send the check to a host the claimant controls), at most 4 KB, 5 s.
+- `settings.ts` (E1): company settings for Admins (`home`, `rolesMatrix`, `audit`, `saveApprovals`, `saveTemplate`,
+  `resetTemplate`, `saveDefaults`). Each authorizes with `requireCompanyAdmin` and passes the capability to
+  `convex/authz/companySettings.ts`; the page's tabs are display only.

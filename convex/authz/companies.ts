@@ -24,6 +24,7 @@ import { internal } from "../_generated/api";
 import { internalMutation, type MutationCtx, type QueryCtx } from "../_generated/server";
 import { verifiedEmail } from "../identity/verifiedEmail";
 import { FORBIDDEN, type Capability, type InstanceMode } from "./contract";
+import { appendCompanyAudit } from "./companyAudit";
 import { requireActor, requireCapability } from "./guards";
 import { authorize } from "./index";
 import { requireCompanyAdmin } from "./employer";
@@ -115,6 +116,7 @@ export async function releaseOtherClaims(ctx: MutationCtx, domain: string): Prom
     await ctx.db.patch(row._id, { domain: undefined, verifyToken: undefined, lastCheckAt: undefined });
     await note(ctx, row._id, "system", "Domain claim released", `Another company verified control of ${domain}, so this company's claim to it was removed. If ${domain} is your company's domain, contact support.`);
     await appendAudit(ctx, { actorId: "system", action: "company.domain.released", targetKind: "company", targetId: row._id });
+    await appendCompanyAudit(ctx, { companyId: row._id, area: "company", action: "company.domain.released", changes: [{ field: "domain", from: domain, to: "" }] });
   }
 }
 
@@ -163,6 +165,7 @@ export async function createCompany(ctx: MutationCtx, capability: Setup, input: 
   // A new company holds no grants yet, so there is nothing for candidates' name blocks to revoke: the gate denies them
   // through the name key from the first request on.
   await appendAudit(ctx, { actorId: actor.userId, action: "company.create", targetKind: "company", targetId: companyId });
+  await appendCompanyAudit(ctx, { companyId, actorId: actor.userId, area: "company", action: "company.created" });
   return { companyId };
 }
 
@@ -219,6 +222,7 @@ export async function acceptInvitation(ctx: MutationCtx, capability: Setup, rawI
   }
   await ctx.db.patch(invitation._id, { status: "accepted", decidedAt: now });
   await appendAudit(ctx, { actorId: actor.userId, action: "team.invitation.accept", targetKind: "invitation", targetId: invitation._id });
+  await appendCompanyAudit(ctx, { companyId: company._id, actorId: actor.userId, area: "team", action: "team.joined", changes: [{ field: "member", from: "", to: email }, { field: "role", from: "", to: invitation.role }] });
 }
 
 // ---- The company, for its Admins ----
@@ -297,7 +301,13 @@ export async function updateCompanyProfile(ctx: MutationCtx, capability: Setting
   }
   if (profile.nameKey !== company.nameKey) await applyNameBlocksFrom(ctx, companyId, profile.nameKey, null);
   await appendAudit(ctx, { actorId, action: domainChanged ? "company.profile.domain" : "company.profile", targetKind: "company", targetId: companyId });
+  // (E1) The company's own audit log gets only what changed: a save that changes nothing adds nothing there.
+  const changes = PROFILE_FIELDS.filter((field) => (profile[field] ?? "") !== (company[field] ?? "")).map((field) => ({ field, from: company[field] ?? "", to: profile[field] ?? "" }));
+  if (changes.length > 0) await appendCompanyAudit(ctx, { companyId, actorId, area: "company", action: "company.profile", changes });
 }
+
+/** The profile fields an Admin edits, in form order (the company audit log lists changes in this order). */
+const PROFILE_FIELDS = ["name", "domain", "website", "industry", "size", "city", "state"] as const;
 
 export async function submitForReview(ctx: MutationCtx, capability: Settings): Promise<void> {
   const { actorId, companyId } = settingsCompany(capability);
@@ -311,6 +321,7 @@ export async function submitForReview(ctx: MutationCtx, capability: Settings): P
   await ctx.db.patch(companyId, { submittedAt: Date.now() });
   await note(ctx, companyId, "company", "Company submitted for review");
   await appendAudit(ctx, { actorId, action: "company.review.submit", targetKind: "company", targetId: companyId });
+  await appendCompanyAudit(ctx, { companyId, actorId, area: "company", action: "company.review.submit" });
 }
 
 /** Answer the reviewer's question: a `needs-info` company goes back to review. */
@@ -323,6 +334,7 @@ export async function replyToReviewer(ctx: MutationCtx, capability: Settings, te
   await ctx.db.patch(companyId, { status: "unreviewed", submittedAt: Date.now() });
   await note(ctx, companyId, "company", "Company replied", visibleText(text));
   await appendAudit(ctx, { actorId, action: "company.review.reply", targetKind: "company", targetId: companyId });
+  await appendCompanyAudit(ctx, { companyId, actorId, area: "company", action: "company.review.reply" });
 }
 
 // ---- Team ----
@@ -360,6 +372,7 @@ export async function inviteTeammate(
   for (const row of pending) if (row.email === email) await ctx.db.patch(row._id, { status: "expired", decidedAt: now });
   const invitationId = await ctx.db.insert("invitations", { companyId, email, role: input.role, jobIds, status: "pending", invitedBy: actorId, createdAt: now, expiresAt: now + INVITE_TTL_MS });
   await appendAudit(ctx, { actorId, action: `team.invite.${input.role}`, targetKind: "invitation", targetId: invitationId });
+  await appendCompanyAudit(ctx, { companyId, actorId, area: "team", action: "team.invited", changes: [{ field: "member", from: "", to: email }, { field: "role", from: "", to: input.role }] });
   return { invitationId };
 }
 
@@ -370,6 +383,7 @@ export async function cancelInvitation(ctx: MutationCtx, capability: Settings, r
   if (!invitation || invitation.companyId !== companyId || invitation.status !== "pending") return fail("not_found");
   await ctx.db.patch(invitation._id, { status: "cancelled", decidedAt: Date.now() });
   await appendAudit(ctx, { actorId, action: "team.invitation.cancel", targetKind: "invitation", targetId: invitation._id });
+  await appendCompanyAudit(ctx, { companyId, actorId, area: "team", action: "team.invite.cancelled", changes: [{ field: "member", from: invitation.email, to: "" }] });
 }
 
 /** Remove a member: their access ends at once (authz reads memberships on every request) and their job assignments end. */
@@ -386,6 +400,18 @@ export async function removeMember(ctx: MutationCtx, capability: Settings, rawMe
     if (access && access.status === "active") await ctx.db.patch(access._id, { status: "removed" });
   }
   await appendAudit(ctx, { actorId, action: "team.member.remove", targetKind: "membership", targetId: membership._id });
+  await appendCompanyAudit(ctx, { companyId, actorId, area: "team", action: "team.removed", changes: [{ field: "member", from: membership.email ?? "", to: "" }] });
+  // TODO(R2): removing someone can leave the second OK for reveals on with fewer than two active Admins or Recruiters
+  // (it needs two to turn on, but stays on). R2 must treat "on with fewer than two eligible approvers" safely: a reveal
+  // waits rather than skipping the second OK, and the page says no one can approve until another teammate joins.
+  // (E1) A removed Admin no longer approves job requests: clear them as the named approver (authorize would fall back to
+  // any Admin anyway), so rejoining later doesn't silently make them the approver again.
+  const settings = await ctx.db.query("companySettings").withIndex("by_company", (q) => q.eq("companyId", companyId)).first();
+  if (settings?.jobRequestApproverId === membership.userId) {
+    await ctx.db.patch(settings._id, { jobRequestApproverId: undefined });
+    await appendAudit(ctx, { actorId, action: "settings.approver.cleared", targetKind: "company", targetId: companyId });
+    await appendCompanyAudit(ctx, { companyId, actorId, area: "approvals", action: "approver.cleared", changes: [{ field: "jobRequestApprover", from: membership.email ?? "a former teammate", to: "any" }] });
+  }
 }
 
 // ---- The page: what the signed-in recruiter sees ----
@@ -472,6 +498,7 @@ export const recordDomainCheck = internalMutation({
     if (await singleInstanceCompany(ctx)) fail("instance_has_company");
     await ctx.db.patch(companyId, { domainVerified: true, verifiedAt: Date.now(), verifiedMethod: method });
     await appendAudit(ctx, { actorId, action: `company.domain.verified.${method}`, targetKind: "company", targetId: companyId });
+    await appendCompanyAudit(ctx, { companyId, actorId, area: "company", action: "company.domain.verified", changes: [{ field: "domain", from: "", to: domain }] });
     await releaseOtherClaims(ctx, domain);
     // (IN1) A single-company instance approves the company now, with no operator review.
     await approveSingleCompany(ctx, (await ctx.db.get(companyId))!);
