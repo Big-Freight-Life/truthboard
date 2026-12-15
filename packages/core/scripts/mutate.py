@@ -586,6 +586,29 @@ M = [
     ("reveal-limit", "return at >= starts && at < ends ? CDT : CST;", "return CST;"),
     ("reveal-limit", "const starts = Date.UTC(year, 2, nthSunday(year, 2, 2), 2) - CST;", "const starts = Date.UTC(year, 2, nthSunday(year, 2, 1), 2) - CST;"),
     ("reveal-limit", "return 1 + ((7 - firstWeekday) % 7) + 7 * (n - 1);", "return 1 + (7 - firstWeekday) + 7 * (n - 1);"),
+    # CP1: the AI ratings switch (showRatings, the states list, the pause, the note and the bias audit record).
+    ("ai-ratings", "return jobStateOn === true && paused === false && optedOut === false;", "return jobStateOn === true && paused === false;"),
+    ("ai-ratings", "return jobStateOn === true && paused === false && optedOut === false;", "return jobStateOn === true && optedOut === false;"),
+    ("ai-ratings", "return jobStateOn === true && paused === false && optedOut === false;", "return Boolean(jobStateOn) && !paused && !optedOut;"),
+    ("ai-ratings", "    if (!LOCATION_CODES.has(row.state)) continue;\n", ""),
+    ("ai-ratings", "seen.set(row.state, (seen.get(row.state) ?? true) && on);", "seen.set(row.state, on);"),
+    ("ai-ratings", "seen.set(row.state, (seen.get(row.state) ?? true) && on);", "seen.set(row.state, (seen.get(row.state) ?? false) || on);"),
+    ("ai-ratings", "const on = row.on === true;", "const on = Boolean(row.on);"),
+    ("ai-ratings", ".map(([state]) => state).sort();", ".map(([state]) => state);"),
+    ("ai-ratings", "  if (paused !== false) return false;\n  return LOCATION_CODES.has(code)", "  return LOCATION_CODES.has(code)"),
+    ("ai-ratings", "return LOCATION_CODES.has(code) && onStates.includes(code);", "return onStates.includes(code);"),
+    ("ai-ratings", "  if (rows.length === 0) return false;\n", "  if (rows.length === 0) return true;\n"),
+    ("ai-ratings", "return rows.length > 1 || rows[0]!.paused !== false;", "return rows[0]!.paused !== false;"),
+    ("ai-ratings", "return rows.length > 1 || rows[0]!.paused !== false;", "return rows.length > 1 || rows[0]!.paused === true;"),
+    ("ai-ratings", "if (Array.from(note).length > RATING_NOTE_MAX) return", "if (Array.from(note).length > RATING_NOTE_MAX + 1) return"),
+    ("ai-ratings", "if (required && note === \"\") return", "if (note === \"\") return"),
+    ("ai-ratings", "const note = typeof value === \"string\" ? visibleText(value) : \"\";", "const note = typeof value === \"string\" ? value.trim() : \"\";"),
+    ("ai-ratings", "if (auditor === \"\") return { problem: \"auditor_required\" };", ""),
+    ("ai-ratings", "if (Array.from(auditor).length > AUDITOR_MAX) return", "if (Array.from(auditor).length > AUDITOR_MAX + 1) return"),
+    ("ai-ratings", "if (auditedOn > startOfDay(context.now)) return", "if (auditedOn > context.now + DAY_MS) return"),
+    ("ai-ratings", "if (auditedOn < startOfDay(context.pausedSince)) return", "if (auditedOn < context.pausedSince) return"),
+    ("ai-ratings", "if (auditedOn < startOfDay(context.pausedSince)) return", "if (auditedOn < startOfDay(context.pausedSince) - DAY_MS) return"),
+    ("ai-ratings", "if (Number.isNaN(ms) || new Date(ms).toISOString().slice(0, 10) !== value) return null;", "if (Number.isNaN(ms)) return null;"),
 ]
 
 CONVEX_ROOT = pathlib.Path(__file__).resolve().parents[3]
@@ -743,7 +766,7 @@ MC = [
     ("convex/authz/instance.ts", 'return mode === "single" ? "domain_verification" : "operator_review";', 'return "operator_review";'),
     ("convex/authz/operatorCompanies.ts", 'if (companyApprovalRoute(await instanceMode(ctx)) !== "operator_review") throw new ConvexError("single_company_instance");', ''),
     # (Z2) rev 9 operations
-    ("convex/authz/index.ts", 'new Set<Operation>(["public.status", "public.policyVersions", "public.instance"])', 'new Set<Operation>(["public.status", "public.policyVersions", "public.instance", "self.account"])'),
+    ("convex/authz/index.ts", 'new Set<Operation>(["public.status", "public.policyVersions", "public.instance", "public.ratingStates"])', 'new Set<Operation>(["public.status", "public.policyVersions", "public.instance", "public.ratingStates", "self.account"])'),
     ("convex/authz/index.ts", '  if (PUBLIC_OPS.has(request.op)) return allowPublic(request);\n', ''),
     ("convex/authz/index.ts", 'capability: { op: request.op, actor: null } as unknown', 'capability: { ...request, actor: null } as unknown'),
     ("convex/authz/index.ts", '    case "instance.settings":\n    case "operator.aiConfig":', '    case "operator.aiConfig":'),
@@ -785,7 +808,7 @@ MC = [
     ("convex/authz/contract.ts", '  companyId: "id",\n', '  companyId: "enum",\n'),
     ("convex/authz/contract.ts", 'export const OPERATOR_FIELD_KINDS = Object.freeze({', 'export const OPERATOR_FIELD_KINDS = ({'),
     ("convex/authz/contract.ts", 'routedTo: values("employer", "operator"),', 'routedTo: values("employer", "operator", "Please look again at my Python evidence"),'),
-    ("convex/authz/contract.ts", 'area: Object.freeze(["agent", "judgment"] as const)', 'area: Object.freeze(["agent", "judgment", "both"] as const)'),
+    ("convex/authz/contract.ts", 'area: Object.freeze(["agent", "judgment", "ratings"] as const)', 'area: Object.freeze(["agent", "judgment", "ratings", "both"] as const)'),
     # (Z2) operator payloads are checked at runtime, not only by type
     ("convex/authz/guards.ts", '  MADE_BY_OPERATOR_FIELDS.add(payload);\n', ''),
     ("convex/authz/guards.ts", 'return checkOperatorResult(await read(decision.capability));', 'return read(decision.capability);'),
@@ -1601,6 +1624,35 @@ MC = [
     ("convex/authz/employerJobs.ts", '  if (job.status !== "closed") fail("invalid_transition");\n', ""),
     ("convex/authz/employerJobs.ts", '  const draft = await authorize(ctx, { op: "employer.jobs", companyId: membership.companyId, access: "draft" });\n  if (!draft.allowed) return { state: "member", role: membership.role };', '  const draft = await authorize(ctx, { op: "employer.jobs", companyId: membership.companyId, access: "draft" });\n  if (!draft.allowed) return { state: "forbidden" };'),
     ("convex/authz/employer.ts", "  const job = jobId ? await ctx.db.get(jobId) : null;\n  if (!jobId || !job) throw new ConvexError(FORBIDDEN);\n  return { jobId, capability: await requireCompanyJobs(ctx, job.companyId, access) };", "  const job = jobId ? await ctx.db.get(jobId) : null;\n  if (!jobId || !job) throw new ConvexError(FORBIDDEN);\n  return { jobId, capability: await requireCompanyJobs(ctx, job.companyId, \"draft\" as A) };"),
+    # CP1: the switch every rating surface reads, the operator's audited list, the pause and the bias audit.
+    # Not listed, equivalent: dropping authorize in publicRatingStates (a public operation is always allowed; the
+    # PUBLIC_OPS mutant above covers which operations are public), and pauseRatings asking for area "ratings" instead
+    # of "judgment" (every operator may use every operator.aiConfig area today; JM1's review checks the area).
+    ("convex/authz/aiRatings.ts", "  return { rows, capped: rows.length >= 1000 };", "  return { rows, capped: false };"),
+    ("convex/authz/aiRatings.ts", "  return { onStates: capped ? [] : ratingStatesOn(rows), paused };", "  return { onStates: ratingStatesOn(rows), paused: false };"),
+    ("convex/authz/aiRatings.ts", "  return showRatings(stateRatingsOn(ratings.onStates, false, code), ratings.paused, false);", "  return stateRatingsOn(ratings.onStates, false, code);"),
+    ("convex/authz/aiRatings.ts", "    await appendAudit(ctx, { actorId: actor.userId, action: \"ratings.read\", targetKind: \"ratings\", targetId: \"states\" });\n", ""),
+    ("convex/authz/aiRatings.ts", "        updatedAt: row?.changedAt ?? null,", "        updatedAt: null,"),
+    ("convex/authz/aiRatings.ts", "    if (out.length + point.length > AUDIT_REASON_MAX) break;", "    if (out.length >= AUDIT_REASON_MAX) break;"),
+    ("convex/authz/aiRatings.ts", "    if (out.length + point.length > AUDIT_REASON_MAX) break;", "    if (out.length + 1 > AUDIT_REASON_MAX) break;"),
+    ("convex/authz/aiRatings.ts", "    const paused = rows.filter((row) => row.paused !== false);", "    const paused = rows;"),
+    ("convex/authz/aiRatings.ts", "Math.min(...paused.map((row) => row.pausedSince ?? row.updatedAt))", "Math.min(...paused.map((row) => row.pausedSince ?? 0))"),
+    ("convex/authz/aiRatings.ts", ": Math.max(...rows.map((row) => row.updatedAt));", ": Math.min(...rows.map((row) => row.updatedAt));"),
+    ("convex/authz/aiRatings.ts", "    if (!LOCATION_CODES.has(input.state)) return fail(\"unknown_state\");\n", ""),
+    ("convex/authz/aiRatings.ts", "    const checked = ratingNote(input.note, input.on === true);", "    const checked = ratingNote(input.note, false);"),
+    ("convex/authz/aiRatings.ts", "    if (input.on === true && pauseInForce(await pauseRowsForWrite(ctx))) return fail(\"ratings_paused\");\n", ""),
+    ("convex/authz/aiRatings.ts", "    if (isOn === (input.on === true)) return fail(isOn ? \"already_on\" : \"already_off\");\n", ""),
+    ("convex/authz/aiRatings.ts", "    for (const extra of rest) await ctx.db.delete(extra._id);\n    await appendAudit(ctx, {\n      actorId: actor.userId,\n      action: input.on === true", "    await appendAudit(ctx, {\n      actorId: actor.userId,\n      action: input.on === true"),
+    ("convex/authz/aiRatings.ts", "      action: input.on === true ? \"ratings.state.on\" : \"ratings.state.off\",", "      action: \"ratings.state.on\","),
+    ("convex/authz/aiRatings.ts", '    if (!(PAUSE_REASONS as readonly string[]).includes(reason)) return fail("invalid_request");\n', ''),
+    ("convex/authz/aiRatings.ts", "    const fields = { paused: true, reason, pausedSince: since.length > 0 ? Math.min(...since) : now,", "    const fields = { paused: true, reason, pausedSince: now,"),
+    ("convex/authz/aiRatings.ts", "    await appendAudit(ctx, { actorId: actor.userId, action: \"ratings.pause\", targetKind: \"ratings\", targetId: \"pause\", reason });\n", ""),
+    ("convex/authz/aiRatings.ts", "    if (!pauseInForce(rows)) return fail(\"no_audit_pending\");\n", ""),
+    ("convex/authz/aiRatings.ts", "    const checked = biasAuditRecord(input, { pausedSince: since, now });", "    const checked = biasAuditRecord(input, { pausedSince: 0, now });"),
+    ("convex/authz/aiRatings.ts", "    for (const extra of rest) await ctx.db.delete(extra._id);\n    const day = new Date", "    const day = new Date"),
+    ("convex/authz/aiRatings.ts", "    await appendAudit(ctx, { actorId: actor.userId, action: \"ratings.audit.recorded\",", "    if (0) await appendAudit(ctx, { actorId: actor.userId, action: \"ratings.audit.recorded\","),
+    ("convex/authz/employerJobs.ts", "    ratingsOn: jobRatingsOn(await ratingsSwitch(ctx), job.draft.location),", "    ratingsOn: jobRatingsOn({ ...(await ratingsSwitch(ctx)), paused: false }, job.draft.location),"),
+    ("convex/employer/jobs.ts", "      locations: JOB_LOCATIONS.map(([code, name]) => ({ code, name, ratingsOn: jobRatingsOn(ratings, code) })),", "      locations: JOB_LOCATIONS.map(([code, name]) => ({ code, name, ratingsOn: ratings.onStates.includes(code) })),"),
     # FS1: upload screening (size, sniffed type, scanner gates, quarantine), the parse gate, removal of scan rows and the
     # orphan-file sweep, and the screening failure paths. Not listed: the sweep's `until <= from` guard (an empty range
     # reads nothing either way), and the file-exists check before sources.remove deletes an original (convex-test

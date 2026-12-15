@@ -14,7 +14,6 @@ import {
   jobLocationLabel,
   personWording,
   publishProblems,
-  ratingsOnByDefault,
   requirementBounds,
   requirementKey,
   suggestRequirements,
@@ -83,10 +82,6 @@ describe("job locations", () => {
     expect(jobLocationLabel("NYC", "")).toBe("New York City, New York");
     expect(jobLocationLabel("TX", "Austin")).toBe("Austin, Texas");
     expect(jobLocationLabel("CO", "  ")).toBe("Colorado");
-  });
-  it("turns AI ratings on only in Texas until operators manage the list (CP1); unknown codes are off", () => {
-    expect(ratingsOnByDefault("TX")).toBe(true);
-    for (const code of ["CO", "NYC", "CA", "", "tx", "constructor", "__proto__"]) expect(ratingsOnByDefault(code), code).toBe(false);
   });
 });
 

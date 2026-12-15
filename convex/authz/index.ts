@@ -57,6 +57,8 @@ const ASKED = {
   "operator.home": [],
   "public.status": [],
   "public.policyVersions": [],
+  // CP1
+  "public.ratingStates": [],
   // IN1
   "public.instance": [],
   // J1
@@ -231,7 +233,7 @@ async function namedApproverOtherThan(ctx: QueryCtx, companyId: Id<"companies">,
 const isEmployerOperation = (op: Operation): boolean => op.startsWith("employer.");
 
 /** (Z2) Public operations: read-only, the same for everyone, so they never look at the session or carry an actor. */
-const PUBLIC_OPS: ReadonlySet<Operation> = new Set<Operation>(["public.status", "public.policyVersions", "public.instance"]);
+const PUBLIC_OPS: ReadonlySet<Operation> = new Set<Operation>(["public.status", "public.policyVersions", "public.instance", "public.ratingStates"]);
 
 const allowPublic = <R extends AuthzRequest>(request: R) => ({ allowed: true as const, capability: { op: request.op, actor: null } as unknown as Capability<R["op"], R> });
 
