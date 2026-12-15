@@ -202,9 +202,12 @@ export async function recordBiasAudit(ctx: MutationCtx, input: { auditor: string
     // which then sees the new pause (and its start), so an audit never lifts a pause it was not checked against.
     const rows = await pauseRowsForWrite(ctx);
     if (!pauseInForce(rows)) return fail("no_audit_pending");
-    // The audit must postdate the earliest pause. A row with no recorded start (only a bug or a duplicate writes one)
-    // counts from its last update, never from earlier, so the bound is never looser than the rows can show.
-    const since = Math.min(...rows.map((row) => row.pausedSince ?? row.updatedAt));
+    // The audit must postdate the earliest pause, counted over the paused rows only: a stale cleared duplicate (paused
+    // false, from an older audit) can't loosen the bound. A paused row with no recorded start (only a bug or a
+    // duplicate writes one) counts from its last update. When only cleared duplicates hold the pause, the bound is the
+    // latest update among them. Never looser than the rows can show.
+    const paused = rows.filter((row) => row.paused !== false);
+    const since = paused.length > 0 ? Math.min(...paused.map((row) => row.pausedSince ?? row.updatedAt)) : Math.max(...rows.map((row) => row.updatedAt));
     const now = Date.now();
     const checked = biasAuditRecord(input, { pausedSince: since, now });
     if ("problem" in checked) return fail(checked.problem);

@@ -191,6 +191,31 @@ describe("CP1 the audit pause", () => {
     expect(await record(today())).toBe("ok");
   });
 
+  it("ignores a stale cleared duplicate when bounding the audit date, so it can't loosen the bound", async () => {
+    const w = await buildWorld();
+    const startOfToday = Date.parse(`${today()}T00:00:00Z`);
+    await w.t.run(async (ctx) => {
+      await ctx.db.insert("aiPause", { paused: false, auditedOn: 1, updatedAt: 1 });
+      await ctx.db.insert("aiPause", { paused: true, reason: "model", pausedSince: Date.now(), updatedAt: Date.now() });
+    });
+    const record = (auditedOn: string) => outcome(as(w, "operator").mutation(api.ratings.settings.recordAudit, { auditor: "A", auditedOn }));
+    expect(await record("2020-01-01")).toBe("date_before_pause");
+    expect(await record(new Date(startOfToday - 86_400_000).toISOString().slice(0, 10))).toBe("date_before_pause");
+    expect(await record(today())).toBe("ok");
+    expect(await w.t.run((ctx) => ctx.db.query("aiPause").collect())).toEqual([expect.objectContaining({ paused: false })]);
+  });
+
+  it("bounds the audit date by the latest update when only cleared duplicates hold the pause", async () => {
+    const w = await buildWorld();
+    await w.t.run(async (ctx) => {
+      await ctx.db.insert("aiPause", { paused: false, updatedAt: 1 });
+      await ctx.db.insert("aiPause", { paused: false, updatedAt: Date.now() });
+    });
+    const record = (auditedOn: string) => outcome(as(w, "operator").mutation(api.ratings.settings.recordAudit, { auditor: "A", auditedOn }));
+    expect(await record("2020-01-01")).toBe("date_before_pause");
+    expect(await record(today())).toBe("ok");
+  });
+
   it("counts two pause rows as paused, and lifting with a recorded audit fixes them to one", async () => {
     const w = await buildWorld();
     await w.t.run(async (ctx) => {
