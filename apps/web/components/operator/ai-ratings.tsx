@@ -9,8 +9,8 @@ import {
 } from '../../lib/operator/ratings-copy';
 import { OperatorHeader } from './operator-header';
 
-type StateRow = { state: string; ratingsOn: boolean; changedBy: string | null; updatedAt: number | null };
-type Pause = { paused: boolean; pauseReason: PauseReason | null; pausedSince: number | null; auditedOn: number | null; auditRecordedAt: number | null; auditRecordedBy: string | null };
+type StateRow = { state: string; ratingsOn: boolean; updatedAt: number | null };
+type Pause = { paused: boolean; pauseReason: PauseReason | null; pausedSince: number | null; auditedOn: number | null; auditRecordedAt: number | null };
 
 const when = (at: number) => new Date(at).toLocaleString('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' });
 const today = () => new Date().toISOString().slice(0, 10);

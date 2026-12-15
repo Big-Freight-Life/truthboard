@@ -314,7 +314,7 @@ describe("(Z2) operator operations", () => {
       "operator.home": ["queue", "openCount", "capped", "ageDays"],
       // (CP1) The AI ratings switch: a state and whether it's on, and the audit pause. Never the operator's note or the
       // auditor's name, which are free text.
-      "operator.aiConfig": ["state", "ratingsOn", "changedBy", "paused", "pauseReason", "pausedSince", "auditedOn", "auditRecordedAt", "auditRecordedBy"],
+      "operator.aiConfig": ["state", "ratingsOn", "paused", "pauseReason", "pausedSince", "auditedOn", "auditRecordedAt"],
     };
     for (const [op, fields] of Object.entries(OPERATOR_FIELDS)) {
       if (op === "operator.home") expect([...fields].sort()).toEqual([...own[op]!].sort());

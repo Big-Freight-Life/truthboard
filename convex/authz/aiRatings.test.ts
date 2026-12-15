@@ -15,6 +15,7 @@ const setState = (w: World, name: string, input: { state: string; on: boolean; n
 const audits = (w: World) => w.t.run((ctx) => ctx.db.query("auditLog").collect());
 const outcome = (p: Promise<unknown>) => p.then(() => "ok", (e: Error) => String((e as { data?: unknown }).data ?? e.message));
 const today = () => new Date().toISOString().slice(0, 10);
+const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
 
 /** Pause as JM1 will, inside its own publish (`pauseRatings` authorizes the operator itself). */
 const pause = (w: World, reason: "provider" | "model" | "threshold" | "question_set" = "model") =>
@@ -55,6 +56,16 @@ describe("CP1 the states list", () => {
     expect(await w.t.run((ctx) => ctx.db.query("ratingStates").collect())).toHaveLength(1);
   });
 
+  it("keeps a note of 300 emoji: the audit reason fits the log's 128 UTF-16 units with no split emoji", async () => {
+    const w = await buildWorld();
+    expect(await outcome(setState(w, "operator", { state: "TX", on: true, note: "\u{1F600}".repeat(300) }))).toBe("ok");
+    expect(await states(w)).toEqual({ onStates: ["TX"], paused: false });
+    const [entry] = await audits(w);
+    expect(entry!.reason!.length).toBeLessThanOrEqual(128);
+    expect(entry!.reason).toBe("\u{1F600}".repeat(64));
+    expect(entry!.reason).not.toMatch(LONE_SURROGATE);
+  });
+
   it("fails closed on rows it doesn't trust: an unknown code is ignored and a state whose rows disagree is off", async () => {
     const w = await buildWorld();
     await w.t.run(async (ctx) => {
@@ -90,11 +101,12 @@ describe("CP1 the states list", () => {
   it("shows the operator the list as operator payloads, never the note, and audits the read", async () => {
     const w = await buildWorld();
     await setState(w, "operator", { state: "CO", on: true, note: "Counsel memo CO-3" });
-    const list = (await as(w, "operator").mutation(api.ratings.settings.readStates, {})) as readonly { state: string; ratingsOn: boolean; changedBy: string | null }[];
-    // Every job location, on or off, in the list's order; only the one turned on says who changed it.
+    const list = (await as(w, "operator").mutation(api.ratings.settings.readStates, {})) as readonly { state: string; ratingsOn: boolean; updatedAt: number | null }[];
+    // Every job location, on or off, in the list's order; only the one changed says when. Never who, the note or more.
     expect(list.map((row) => row.state)).toEqual(JOB_LOCATIONS.map(([code]) => code));
-    expect(list.filter((row) => row.ratingsOn)).toEqual([expect.objectContaining({ state: "CO", ratingsOn: true, changedBy: w.ids.operator })]);
-    expect(list.filter((row) => row.changedBy !== null).map((row) => row.state)).toEqual(["CO"]);
+    expect(list.filter((row) => row.ratingsOn)).toEqual([{ state: "CO", ratingsOn: true, updatedAt: expect.any(Number) }]);
+    expect(list.filter((row) => row.updatedAt !== null).map((row) => row.state)).toEqual(["CO"]);
+    for (const row of list) expect(Object.keys(row).sort()).toEqual(["ratingsOn", "state", "updatedAt"]);
     expect(JSON.stringify(list)).not.toContain("Counsel memo");
     expect((await audits(w)).map((a) => a.action)).toContain("ratings.read");
     for (const name of ["recruiter", "candidate"]) expect(await outcome(as(w, name).mutation(api.ratings.settings.readStates, {})), name).toBe("forbidden");
@@ -153,8 +165,30 @@ describe("CP1 the audit pause", () => {
     expect(row).toMatchObject({ paused: false, auditedBy: "Fair Audit LLP", auditedOn: Date.parse(`${today()}T00:00:00Z`), auditRecordedBy: w.ids.operator });
     expect((await audits(w)).map((a) => a.action)).toContain("ratings.audit.recorded");
     const view = await as(w, "operator").mutation(api.ratings.settings.readPause, {});
-    expect(view).toMatchObject({ paused: false, auditedOn: row.auditedOn, auditRecordedBy: w.ids.operator });
+    expect(view).toEqual({ paused: false, pauseReason: null, pausedSince: null, auditedOn: row.auditedOn, auditRecordedAt: row.auditRecordedAt });
     expect(JSON.stringify(view)).not.toContain("Fair Audit");
+  });
+
+  it("records an auditor of 120 emoji: the audit reason fits the log's 128 UTF-16 units with no split emoji", async () => {
+    const w = await buildWorld();
+    await pause(w);
+    expect(await outcome(as(w, "operator").mutation(api.ratings.settings.recordAudit, { auditor: "\u{1F600}".repeat(120), auditedOn: today() }))).toBe("ok");
+    expect((await states(w)).paused).toBe(false);
+    const entry = (await audits(w)).find((a) => a.action === "ratings.audit.recorded")!;
+    // "YYYY-MM-DD " is 11 units, then whole emoji while they fit: 58 of them (127 units), never a half at unit 128.
+    expect(entry.reason).toBe(`${today()} ${"\u{1F600}".repeat(58)}`);
+    expect(entry.reason!.length).toBe(127);
+    expect(entry.reason).not.toMatch(LONE_SURROGATE);
+  });
+
+  it("bounds the audit date by a pause row's last update when it has no recorded start, never accepting any past day", async () => {
+    const w = await buildWorld();
+    const yesterday = Date.parse(`${today()}T00:00:00Z`) - 86_400_000;
+    await w.t.run((ctx) => ctx.db.insert("aiPause", { paused: true, updatedAt: Date.now() }));
+    const record = (auditedOn: string) => outcome(as(w, "operator").mutation(api.ratings.settings.recordAudit, { auditor: "A", auditedOn }));
+    expect(await record(new Date(yesterday).toISOString().slice(0, 10))).toBe("date_before_pause");
+    expect(await record("2020-01-01")).toBe("date_before_pause");
+    expect(await record(today())).toBe("ok");
   });
 
   it("counts two pause rows as paused, and lifting with a recorded audit fixes them to one", async () => {

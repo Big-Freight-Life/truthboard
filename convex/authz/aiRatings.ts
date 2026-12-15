@@ -10,7 +10,7 @@ import {
   type PauseReason,
 } from "@truthboard/core";
 import { ConvexError } from "convex/values";
-import type { Doc, Id } from "../_generated/dataModel";
+import type { Doc } from "../_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "../_generated/server";
 import { FORBIDDEN } from "./contract";
 import { operatorFields, operatorRead, requireActor } from "./guards";
@@ -27,8 +27,8 @@ import { appendAudit } from "./logs";
  *  - `publicRatingStates(ctx)` (`public.ratingStates`): the same, for the job editor and any page: the list and the
  *    pause flag only, never who changed a state, the note, the reason or the auditor.
  *  - `readRatingStates(ctx)` / `readAiPause(ctx)` (`operator.aiConfig`, area `ratings`): the operator's view, as
- *    operator payloads (state, on, who changed it and when; paused, reason, since, the last audit's date and who
- *    recorded it and when). Audited reads.
+ *    operator payloads (state, on, when it last changed; paused, reason, since, the last audit's date and when it was
+ *    recorded). Who made a change is in the rows and the audit log, not the payload. Audited reads.
  *  - `setStateRatings(ctx, { state, on, note })` (`operator.aiConfig`, area `ratings`): operator-only. Turning a state
  *    on needs a note (who signed off and why) and is refused while ratings are paused; turning it off is always
  *    allowed, with an optional note. An unknown state, or no change, is refused. Each change writes one audit entry.
@@ -83,9 +83,9 @@ export async function publicRatingStates(ctx: QueryCtx): Promise<PublicRatingSta
   return ratingsSwitch(ctx);
 }
 
-type StateView = { state: string; ratingsOn: boolean; changedBy: Id<"users"> | null; updatedAt: number | null };
+type StateView = { state: string; ratingsOn: boolean; updatedAt: number | null };
 
-/** (operator.aiConfig, ratings) Every location, on or off, with who last changed it and when. Audited. */
+/** (operator.aiConfig, ratings) Every location, on or off, and when it last changed. Audited. */
 export async function readRatingStates(ctx: MutationCtx) {
   return operatorRead(ctx, { op: "operator.aiConfig", area: "ratings" }, async (capability) => {
     const actor = requireActor(capability);
@@ -99,10 +99,9 @@ export async function readRatingStates(ctx: MutationCtx) {
       const view: StateView = {
         state,
         ratingsOn: onStates.includes(state),
-        changedBy: row && row.changedBy !== "system" ? row.changedBy : null,
         updatedAt: row?.changedAt ?? null,
       };
-      return operatorFields(capability, view, ["state", "ratingsOn", "changedBy", "updatedAt"]);
+      return operatorFields(capability, view, ["state", "ratingsOn", "updatedAt"]);
     });
   });
 }
@@ -113,10 +112,9 @@ type PauseView = {
   pausedSince: number | null;
   auditedOn: number | null;
   auditRecordedAt: number | null;
-  auditRecordedBy: Id<"users"> | null;
 };
 
-/** (operator.aiConfig, ratings) The pause and the last bias audit recorded: never the auditor's name. Audited. */
+/** (operator.aiConfig, ratings) The pause and the last bias audit recorded (its date, and when it was recorded). Audited. */
 export async function readAiPause(ctx: MutationCtx) {
   return operatorRead(ctx, { op: "operator.aiConfig", area: "ratings" }, async (capability) => {
     const actor = requireActor(capability);
@@ -130,9 +128,8 @@ export async function readAiPause(ctx: MutationCtx) {
       pausedSince: row?.paused ? (row.pausedSince ?? null) : null,
       auditedOn: row?.auditedOn ?? null,
       auditRecordedAt: row?.auditRecordedAt ?? null,
-      auditRecordedBy: row?.auditRecordedBy ?? null,
     };
-    return operatorFields(capability, view, ["paused", "pauseReason", "pausedSince", "auditedOn", "auditRecordedAt", "auditRecordedBy"]);
+    return operatorFields(capability, view, ["paused", "pauseReason", "pausedSince", "auditedOn", "auditRecordedAt"]);
   });
 }
 
@@ -147,6 +144,8 @@ export async function setStateRatings(ctx: MutationCtx, input: { state: string; 
     if (!LOCATION_CODES.has(input.state)) return fail("unknown_state");
     const checked = ratingNote(input.note, input.on === true);
     if ("problem" in checked) return fail(checked.problem);
+    // Reads the aiPause range: a pause committed meanwhile (JM1's publish) conflicts with this transaction, and Convex's
+    // OCC retries it, which then sees the pause. So no state is turned on past a concurrent pause.
     if (input.on === true && pauseInForce(await pauseRowsForWrite(ctx))) return fail("ratings_paused");
     const rows = await ctx.db.query("ratingStates").withIndex("by_state", (q) => q.eq("state", input.state)).take(100);
     const isOn = ratingStatesOn(rows).includes(input.state);
@@ -199,12 +198,15 @@ export async function pauseRatings(ctx: MutationCtx, reason: PauseReason): Promi
 export async function recordBiasAudit(ctx: MutationCtx, input: { auditor: string; auditedOn: string }): Promise<void> {
   await operatorRead(ctx, { op: "operator.aiConfig", area: "ratings" }, async (capability) => {
     const actor = requireActor(capability);
+    // Reads the aiPause range: a pause committed meanwhile conflicts with this transaction, and Convex's OCC retries it,
+    // which then sees the new pause (and its start), so an audit never lifts a pause it was not checked against.
     const rows = await pauseRowsForWrite(ctx);
     if (!pauseInForce(rows)) return fail("no_audit_pending");
-    const since = rows.map((row) => row.pausedSince).filter((at): at is number => typeof at === "number");
-    // A pause row with no start (only a bug or a duplicate writes one) can't bound the date: any past day is accepted.
+    // The audit must postdate the earliest pause. A row with no recorded start (only a bug or a duplicate writes one)
+    // counts from its last update, never from earlier, so the bound is never looser than the rows can show.
+    const since = Math.min(...rows.map((row) => row.pausedSince ?? row.updatedAt));
     const now = Date.now();
-    const checked = biasAuditRecord(input, { pausedSince: since.length > 0 ? Math.min(...since) : 0, now });
+    const checked = biasAuditRecord(input, { pausedSince: since, now });
     if ("problem" in checked) return fail(checked.problem);
     const fields = {
       paused: false,
@@ -226,9 +228,19 @@ export async function recordBiasAudit(ctx: MutationCtx, input: { auditor: string
   });
 }
 
-/** Free text for an audit entry's reason: control characters and runs of whitespace become one space, clipped to fit. */
-function auditText(text: string): string {
-  return Array.from(text.replace(/[\p{Cc}\s]+/gu, " ").trim()).slice(0, 128).join("");
+/**
+ * Free text for an audit entry's reason: control characters and runs of whitespace become one space, clipped to the
+ * log's 128-character field. The log counts UTF-16 code units (`string.length`), so whole code points are added while
+ * they fit: an emoji (two units) is never split into a lone surrogate, and the reason never overflows the field.
+ */
+export const AUDIT_REASON_MAX = 128;
+export function auditText(text: string): string {
+  let out = "";
+  for (const point of text.replace(/[\p{Cc}\s]+/gu, " ").trim()) {
+    if (out.length + point.length > AUDIT_REASON_MAX) break;
+    out += point;
+  }
+  return out;
 }
 
 /**

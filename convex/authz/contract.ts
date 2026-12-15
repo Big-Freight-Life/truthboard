@@ -252,18 +252,16 @@ export const OPERATOR_FIELD_KINDS = Object.freeze({
   capped: "boolean",
   // WS1: whether the operator turned maintenance on (instance settings).
   maintenance: "enum",
-  // CP1: a state on the AI ratings list, whether ratings are on there, and who last changed it; the audit pause, why
-  // and since when, and when a bias audit was last recorded (the audit date and who recorded it). Never the note or
-  // the auditor's name: those are free text.
+  // CP1: a state on the AI ratings list and whether ratings are on there; the audit pause, why and since when, and the
+  // last bias audit's date and when it was recorded. Never the note or the auditor's name (free text), and not who
+  // made a change (the page doesn't show it; it stays in the rows and the audit log).
   state: "enum",
   ratingsOn: "boolean",
-  changedBy: "id",
   paused: "boolean",
   pauseReason: "enum",
   pausedSince: "number",
   auditedOn: "number",
   auditRecordedAt: "number",
-  auditRecordedBy: "id",
 } as const);
 export type OperatorField = keyof typeof OPERATOR_FIELD_KINDS;
 export type OperatorEnumField = { [F in OperatorField]: (typeof OPERATOR_FIELD_KINDS)[F] extends "enum" ? F : never }[OperatorField];
@@ -282,7 +280,7 @@ export const OPERATOR_FIELDS: Readonly<Record<OperatorOperation, readonly Operat
   "instance.settings": Object.freeze([...OPERATOR_BASE_FIELDS, "mode", "blocked", "companyCount", "maintenance"] as OperatorField[]),
   // CP1 fields are this operation's own: the states list and the audit pause.
   "operator.aiConfig": Object.freeze([
-    ...OPERATOR_BASE_FIELDS, "state", "ratingsOn", "changedBy", "paused", "pauseReason", "pausedSince", "auditedOn", "auditRecordedAt", "auditRecordedBy",
+    ...OPERATOR_BASE_FIELDS, "state", "ratingsOn", "paused", "pauseReason", "pausedSince", "auditedOn", "auditRecordedAt",
   ] as OperatorField[]),
   "operator.support": OPERATOR_BASE_FIELDS,
   "operator.reports": OPERATOR_BASE_FIELDS,
