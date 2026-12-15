@@ -13,7 +13,7 @@ import type { MutationCtx, QueryCtx } from "../_generated/server";
 import { resolveSession } from "../identity/resolveSession";
 import { FORBIDDEN } from "./contract";
 import { operatorFields, operatorRead, requireActor } from "./guards";
-import { authorize } from "./index";
+import { authorize, MEMBERSHIP_SCAN } from "./index";
 import { companyApprovalRoute, instanceMode, maintenanceOn } from "./instance";
 import { appendAudit } from "./logs";
 import { duePolicy } from "./policyState";
@@ -36,12 +36,7 @@ export type WorkspaceView = {
 const PAGE_KEY = /^[a-z][a-z0-9_-]{0,31}$/;
 const TEAM_ROLE_LABEL: Record<TeamRole, AccountLabel> = { admin: "admin", recruiter: "recruiter", hiring_manager: "hiring manager", viewer: "viewer" };
 
-/**
- * How many of a user's membership rows are read to find the active one. A user has one row per company they ever
- * joined (a rejoin reuses the row), so this is far above any real account; past it the active one is not found, and
- * the caller gets the no-company answer, never another company's.
- */
-export const MEMBERSHIP_SCAN = 100;
+export { MEMBERSHIP_SCAN };
 
 /** The caller's one active membership, or `null`. */
 export async function activeMembership(ctx: QueryCtx, userId: Doc<"users">["_id"]): Promise<Doc<"memberships"> | null> {
@@ -114,7 +109,10 @@ export async function readOperatorHome(ctx: MutationCtx) {
         queue: "companies",
         openCount: waiting.length,
         // When the read stops at the cap there may be more: the page shows the count with a "+", and the age is the
-        // oldest among the companies read (the index is in creation order, so in practice the oldest).
+        // oldest among the companies read (the index is in creation order, so in practice the oldest). The cap counts
+        // every unreviewed row read, including companies still being set up (not submitted, so not waiting), so
+        // `capped` can be true with a small `openCount`, e.g. "12+" when 988 of the rows read are unsubmitted drafts:
+        // there may be submitted companies past the cap, so the "+" stays.
         capped: read.length === HOME_QUEUE_LIMIT,
         ageDays: oldest === null ? null : Math.max(0, Math.floor((now - oldest) / DAY_MS)),
       }, ["queue", "openCount", "capped", "ageDays"]));

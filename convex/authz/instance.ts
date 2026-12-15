@@ -240,8 +240,12 @@ export async function setMaintenance(ctx: MutationCtx, on: boolean): Promise<voi
 
 /** (WS1) e2e cleanup only (`e2eSeed.endMaintenance`): maintenance off, without an audit entry. */
 export async function endMaintenanceForE2e(ctx: MutationCtx): Promise<boolean> {
-  const row = await settingsForWrite(ctx);
-  if (!row || row.maintenance !== true) return false;
+  // Duplicate rows hold maintenance on (see maintenanceOn), so a failed run that left one must not strand the next run:
+  // keep the oldest row and its mode, delete the rest, then end maintenance on the one left. Test-only (seed gates).
+  const [row, ...extra] = await ctx.db.query("instanceSettings").withIndex("by_creation_time").take(10);
+  if (!row) return false;
+  for (const duplicate of extra) await ctx.db.delete(duplicate._id);
+  if (row.maintenance !== true) return extra.length > 0;
   await ctx.db.patch(row._id, { maintenance: false, updatedAt: Date.now() });
   return true;
 }

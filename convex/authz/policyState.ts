@@ -1,4 +1,4 @@
-import { policyKindFor, type PolicyKind } from "@truthboard/core";
+import { POLICY_KINDS, policyKindFor, type PolicyKind } from "@truthboard/core";
 import type { Doc, Id } from "../_generated/dataModel";
 import type { QueryCtx } from "../_generated/server";
 
@@ -47,10 +47,15 @@ const RECORDS_LIMIT = 200;
 
 /** A person's acceptances (newest first) and GPC record: the caller's Activity, and the candidate export. */
 export async function privacyRecordsOf(ctx: QueryCtx, userId: Id<"users">): Promise<OwnPrivacyRecords> {
-  const acceptances = await ctx.db.query("policyAcceptances").withIndex("by_user_kind", (q) => q.eq("userId", userId)).take(RECORDS_LIMIT);
+  // Newest first within each kind (the index orders by kind, then creation), so past the cap the newest survive; the
+  // kinds are then merged and cut to the cap again, so the list is the person's newest acceptances of either kind.
+  const perKind = await Promise.all(
+    POLICY_KINDS.map((kind) => ctx.db.query("policyAcceptances").withIndex("by_user_kind", (q) => q.eq("userId", userId).eq("kind", kind)).order("desc").take(RECORDS_LIMIT)),
+  );
+  const acceptances = perKind.flat().sort((a, b) => b.at - a.at).slice(0, RECORDS_LIMIT);
   const gpc = await ctx.db.query("gpcSignals").withIndex("by_user", (q) => q.eq("userId", userId)).first();
   return {
-    acceptances: acceptances.sort((a, b) => b.at - a.at).map((row) => ({ kind: row.kind, version: row.version, at: row.at })),
+    acceptances: acceptances.map((row) => ({ kind: row.kind, version: row.version, at: row.at })),
     globalPrivacyControl: gpc ? { at: gpc.at } : null,
   };
 }

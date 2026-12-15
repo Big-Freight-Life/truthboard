@@ -52,6 +52,8 @@ describe('operator Home and Getting started', () => {
     expect(openCountText(1000, true)).toBe('1000+');
     expect(openCountText(1000, false)).toBe('1000');
     expect(openCountText(0, false)).toBe('0');
+    // The cap is on rows read, not open items: a small count can still be capped.
+    expect(openCountText(12, true)).toBe('12+');
     expect(homeLead(1000, 1, true)).toBe('1000+ items open across 1 queue.');
     expect(homeLead(1, 1, true)).toBe('1+ items open across 1 queue.');
     expect(ageLabel(null)).toBe('Nothing waiting');
