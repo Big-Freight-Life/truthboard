@@ -83,6 +83,18 @@ async function settingsForWrite(ctx: QueryCtx): Promise<Doc<"instanceSettings"> 
 }
 
 /**
+ * (IN1 follow-up) Test cleanup only, called by the gated e2e seed `resetInstanceToMultiple`: puts a single-company
+ * setting back to multiple, with no audit entry (an operator switch goes through `setInstanceMode`). Returns whether
+ * it changed anything; a missing row already reads as multiple.
+ */
+export async function resetToMultipleForE2e(ctx: MutationCtx): Promise<boolean> {
+  const row = await settingsForWrite(ctx);
+  if (!row || row.mode === "multiple") return false;
+  await ctx.db.patch(row._id, { mode: "multiple", companyId: undefined, updatedAt: Date.now() });
+  return true;
+}
+
+/**
  * (WS1) Maintenance is on: an explicit `true` on the one settings row. No row is off. Two or more rows make the setting
  * ambiguous, which every writer refuses (`instance_settings_ambiguous`), so maintenance fails closed: on for every
  * candidate and employer page until the duplicate row is removed. The operator workspace stays open, as it always does.

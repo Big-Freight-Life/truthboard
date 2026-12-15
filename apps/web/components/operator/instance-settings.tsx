@@ -153,7 +153,8 @@ function UnverifiedCompanies({ onRejected }: { onRejected: () => Promise<void> }
         <div><strong>{c.name}</strong><span>{c.website}</span></div>
         <label className="operator-field"><span>{UNVERIFIED_COPY.reason}</span><input name="reason" maxLength={120} value={field(c.id).reason} onChange={(e) => setForm({ ...form, [c.id]: { ...field(c.id), reason: e.target.value } })} /></label>
         <label className="operator-field"><span>{UNVERIFIED_COPY.message}</span><textarea name="message" rows={2} maxLength={600} value={field(c.id).message} onChange={(e) => setForm({ ...form, [c.id]: { ...field(c.id), message: e.target.value } })} /></label>
-        <div className="operator-row-end"><button type="button" className="operator-button danger" disabled={busy || !field(c.id).reason.trim() || !field(c.id).message.trim()} onClick={() => reject(c.id)}>Reject {c.name}</button></div>
+        <p className="operator-warning" id={`inst-reject-warning-${c.id}`} role="note">{UNVERIFIED_COPY.warning}</p>
+        <div className="operator-row-end"><button type="button" className="operator-button danger" aria-describedby={`inst-reject-warning-${c.id}`} disabled={busy || !field(c.id).reason.trim() || !field(c.id).message.trim()} onClick={() => reject(c.id)}>Reject {c.name}</button></div>
       </li>)}</ul>}
     {lines('inst-waiting-error')}
   </section>;

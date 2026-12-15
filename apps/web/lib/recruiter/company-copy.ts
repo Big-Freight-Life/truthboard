@@ -115,6 +115,7 @@ const MESSAGES: Record<string, string> = {
   already_verified: 'This domain is already verified.',
   check_too_soon: 'Checked a moment ago. Try again in a few seconds.',
   check_stale: 'The domain changed during the check. Check again.',
+  company_rejected: 'Your company wasn’t approved, so it can’t verify a domain here.',
   published_job_required: 'Publish a job first.',
   invalid_transition: 'This step isn’t available right now. Refresh the page.',
   reply_required: 'Write a reply.',

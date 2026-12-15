@@ -41,6 +41,10 @@ describe('instance page copy', () => {
     }
   });
 
+  it('warns that rejecting a company waiting for domain verification can’t be undone', () => {
+    expect(UNVERIFIED_COPY.warning).toMatch(/^Rejecting can’t be undone/);
+  });
+
   it('says subprocessor announcements are not sent yet, rather than pretending to send them', () => {
     expect(SUBPROCESSOR_SENDING_OFF).toMatch(/Nothing is stored or sent yet/);
   });
