@@ -25,6 +25,8 @@ import type * as authz_migrations from "../authz/migrations.js";
 import type * as authz_notificationPrefs from "../authz/notificationPrefs.js";
 import type * as authz_operatorCompanies from "../authz/operatorCompanies.js";
 import type * as authz_operators from "../authz/operators.js";
+import type * as authz_policies from "../authz/policies.js";
+import type * as authz_policyState from "../authz/policyState.js";
 import type * as authz_rateLimit from "../authz/rateLimit.js";
 import type * as authz_rateLimitSmoke from "../authz/rateLimitSmoke.js";
 import type * as authz_rights from "../authz/rights.js";
@@ -66,6 +68,7 @@ import type * as identity_standInAdapter from "../identity/standInAdapter.js";
 import type * as identity_verifiedEmail from "../identity/verifiedEmail.js";
 import type * as identity_webhooks from "../identity/webhooks.js";
 import type * as instance_settings from "../instance/settings.js";
+import type * as policy_policies from "../policy/policies.js";
 import type * as schemaCompose from "../schemaCompose.js";
 import type * as workspace_shell from "../workspace/shell.js";
 
@@ -93,6 +96,8 @@ declare const fullApi: ApiFromModules<{
   "authz/notificationPrefs": typeof authz_notificationPrefs;
   "authz/operatorCompanies": typeof authz_operatorCompanies;
   "authz/operators": typeof authz_operators;
+  "authz/policies": typeof authz_policies;
+  "authz/policyState": typeof authz_policyState;
   "authz/rateLimit": typeof authz_rateLimit;
   "authz/rateLimitSmoke": typeof authz_rateLimitSmoke;
   "authz/rights": typeof authz_rights;
@@ -134,6 +139,7 @@ declare const fullApi: ApiFromModules<{
   "identity/verifiedEmail": typeof identity_verifiedEmail;
   "identity/webhooks": typeof identity_webhooks;
   "instance/settings": typeof instance_settings;
+  "policy/policies": typeof policy_policies;
   schemaCompose: typeof schemaCompose;
   "workspace/shell": typeof workspace_shell;
 }>;

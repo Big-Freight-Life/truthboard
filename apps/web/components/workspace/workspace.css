@@ -47,6 +47,9 @@
 .sys-page .sys-ico svg{width:24px;height:24px}
 .sys-page h1{font-size:28px;line-height:36px}
 .sys-actions{justify-content:center;margin:24px 0 16px}
+/* RC1: the policy update page (prototype .cl-pol). */
+.sys-policy-sheet{text-align:left;margin:24px 0}
+.sys-policy-sheet h2{font-size:16px;margin:0 0 8px}
 .sys-cols{display:grid;grid-template-columns:1fr 1fr;gap:16px;text-align:left;margin:24px 0}
 .sys-cols h2{font-size:16px;margin:0 0 8px}
 .sys-ticks{list-style:none;margin:0;padding:0;display:grid;gap:8px}

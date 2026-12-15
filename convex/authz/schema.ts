@@ -4,6 +4,7 @@ import { v } from "convex/values";
 const consentPointsValidator = v.object({ age: v.boolean(), score: v.boolean(), reveal: v.boolean(), human: v.boolean() });
 const consentRecordValidator = v.object({ version: v.string(), acceptedAt: v.number(), points: consentPointsValidator });
 const notificationChannels = v.object({ app: v.boolean(), email: v.boolean() });
+const policyKindValidator = v.union(v.literal("candidate"), v.literal("employer"));
 
 /**
  * (SC1) The protected tables: reachable only from convex/authz (the import boundary's protected set). Composed into
@@ -239,6 +240,35 @@ export const authzTables = {
     postedBy: v.id("users"),
     resolvedAt: v.optional(v.number()),
   }).index("by_posted", ["postedAt"]),
+
+  // RC1: the operator's published policy versions (privacy notice and candidate terms; employer terms). Insert-only:
+  // the newest row of a kind is the current version, in force once published. Public text, but who published it is
+  // read only by the audit log.
+  policyVersions: defineTable({
+    kind: policyKindValidator,
+    version: v.string(),
+    summary: v.string(),
+    // The date the operator says it takes effect (YYYY-MM-DD), shown to people; it applies from publication.
+    effective: v.string(),
+    publishedBy: v.id("users"),
+    publishedAt: v.number(),
+  }).index("by_kind", ["kind"]),
+
+  // RC1: each acceptance of a policy version, by the person themselves. Insert-only: the newest row of a person and
+  // kind is their accepted version. Shown in the candidate's Activity and export.
+  policyAcceptances: defineTable({
+    userId: v.id("users"),
+    kind: policyKindValidator,
+    versionId: v.id("policyVersions"),
+    version: v.string(),
+    at: v.number(),
+  }).index("by_user_kind", ["userId", "kind"]),
+
+  // RC1: a Global Privacy Control signal the person's browser sent, recorded once per account (Activity and export).
+  gpcSignals: defineTable({
+    userId: v.id("users"),
+    at: v.number(),
+  }).index("by_user", ["userId"]),
 
   // Stub: S6 replaces with the counsel-signed EligibilityDecision. No row means denied.
   eligibilityDecisions: defineTable({

@@ -20,6 +20,7 @@ const facts = (over: Partial<GateFacts> = {}): GateFacts => ({
   teamRole: "admin",
   companyStatus: "approved",
   single: false,
+  policyDue: null,
   ...over,
 });
 

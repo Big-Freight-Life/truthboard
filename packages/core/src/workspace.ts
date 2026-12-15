@@ -4,6 +4,7 @@
  * page is decided here, before any workspace page renders, never by hiding a link.
  */
 import type { CompanyStatusName } from "./instance";
+import { policyKindFor, type PolicyKind } from "./policy";
 
 /** The four signed-in workspaces. Employers work in `recruiter` (Admin, Recruiter) or `manager` (Hiring manager). */
 export const WORKSPACE_AREAS = Object.freeze(["candidate", "recruiter", "manager", "operator"] as const);
@@ -38,6 +39,8 @@ export type GateFacts = {
   companyStatus: CompanyStatusName | null;
   /** A single-company instance (no approval rules to suspend a company under). */
   single: boolean;
+  /** (RC1) The policy this account must accept before continuing: a newer version than it last accepted. */
+  policyDue: PolicyKind | null;
 };
 
 export type GateDecision =
@@ -46,7 +49,9 @@ export type GateDecision =
   | { kind: "session-expired" }
   | { kind: "sign-in" }
   | { kind: "access-denied"; need: NeededRole; as: AccountLabel; back: string | null }
-  | { kind: "account-suspended" };
+  | { kind: "account-suspended" }
+  /** (RC1) A newer version of the account's policy: shown before any workspace page until it is accepted. */
+  | { kind: "policy-update"; policy: PolicyKind };
 
 const ROLES = new Set(["candidate", "recruiter", "operator"]);
 const TEAM_ROLES = new Set(["admin", "recruiter", "hiring_manager", "viewer"]);
@@ -117,6 +122,10 @@ export function workspaceGate(facts: GateFacts): GateDecision {
   if ((area === "recruiter" || area === "manager") && facts.companyStatus === "suspended" && !facts.single && isEvidencePage(page)) {
     return { kind: "account-suspended" };
   }
+  // (RC1) A newer version of the account's own policy is accepted before any page of its workspace; only after every
+  // access rule above, so it never opens what they refuse. An operator, or an account with no role yet, has none.
+  const policy = policyKindFor(role);
+  if (policy !== null && facts.policyDue === policy) return { kind: "policy-update", policy };
   return { kind: "open" };
 }
 

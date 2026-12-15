@@ -20,6 +20,7 @@ import { internalMutation, type MutationCtx, type QueryCtx } from "../_generated
 import type { Capability } from "./contract";
 import { requireActor, requireCapability } from "./guards";
 import { accessEntriesFor } from "./logs";
+import { privacyRecordsOf } from "./policyState";
 
 /**
  * C4: the candidate's own protected rows (spec 4, 5; build plan C4). Every function takes the `candidate.self`
@@ -300,5 +301,7 @@ export async function exportProtected(ctx: QueryCtx, capability: Self) {
     accessLog: await readOwnAccessLog(ctx, capability),
     requests: await requestRows(ctx, candidateId),
     eligibility,
+    // RC1: policy acceptances (newest first) and the Global Privacy Control record.
+    ...(await privacyRecordsOf(ctx, candidateId).then((r) => ({ policyAcceptances: r.acceptances, globalPrivacyControl: r.globalPrivacyControl }))),
   };
 }

@@ -198,6 +198,9 @@ export const DENY_REASONS = [
   "consent_not_in_force",
   // J1: company setup is only for a recruiter who is not yet an active member of a company.
   "already_member",
+  // RC1: the candidate hasn't accepted the current privacy notice and candidate terms (hidden from employers), or the
+  // employer user hasn't accepted the current employer terms (their employer operations are refused).
+  "policy_not_accepted",
 ] as const;
 export type DenyReason = (typeof DENY_REASONS)[number];
 

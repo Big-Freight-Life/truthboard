@@ -14,3 +14,4 @@ export * from "./account";
 export * from "./company";
 export * from "./instance";
 export * from "./workspace";
+export * from "./policy";
