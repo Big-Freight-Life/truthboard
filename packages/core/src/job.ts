@@ -23,16 +23,6 @@ export function jobLocationLabel(code: string, city: string): string {
   return code === "NYC" ? `${place}, New York` : `${place}, ${name}`;
 }
 
-/**
- * Where AI ratings are on before operators manage the list (CP1 replaces this with `ratingStates`, spec 8.5 C10:
- * off in every state but Texas until counsel signs off). Unknown codes are off. It decides only what the editor
- * shows (the AI ratings line and the "enough evidence" setting); nothing here turns a rating on anywhere else.
- */
-const RATINGS_STATES_DEFAULT: ReadonlySet<string> = new Set(["TX"]);
-export function ratingsOnByDefault(code: string): boolean {
-  return RATINGS_STATES_DEFAULT.has(code);
-}
-
 // ---------- fields ----------
 
 export const EMPLOYMENT_TYPES = Object.freeze(["Full-time", "Part-time", "Contract", "Temporary", "Internship", "Other"] as const);

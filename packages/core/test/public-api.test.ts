@@ -27,7 +27,7 @@ const FUNCTIONS = [
   "normalizeDomain", "isFreeEmailDomain", "emailDomain", "emailMatchesDomain", "validWebsite", "companyProfileProblem", "verificationHost",
   "txtRecordsVerify", "wellKnownVerifies", "inviteProblem", "reviewReplyProblem",
   // jobs, requirements, clarity check and weights (J2)
-  "jobLocationLabel", "ratingsOnByDefault", "requirementBounds", "requirementKey", "personWording", "checkJobContent", "weightsProblem", "balancedWeights", "scaleWeights",
+  "jobLocationLabel", "requirementBounds", "requirementKey", "personWording", "checkJobContent", "weightsProblem", "balancedWeights", "scaleWeights",
   "jobFindings", "publishProblems", "suggestRequirements",
   // the AI ratings switch (CP1)
   "showRatings", "ratingStatesOn", "stateRatingsOn", "pauseInForce", "ratingNote", "biasAuditRecord",

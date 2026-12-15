@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { JOB_LOCATIONS } from "@truthboard/core";
 import { api } from "../_generated/api";
 import { pauseRatings } from "./aiRatings";
 import { authorize } from "./index";
@@ -14,6 +15,8 @@ const states = (w: World) => w.t.query(api.ratings.settings.states, {});
 const setState = (w: World, name: string, input: { state: string; on: boolean; note?: string }) => as(w, name).mutation(api.ratings.settings.setState, input);
 const audits = (w: World) => w.t.run((ctx) => ctx.db.query("auditLog").collect());
 const outcome = (p: Promise<unknown>) => p.then(() => "ok", (e: Error) => String((e as { data?: unknown }).data ?? e.message));
+/** The guard's rule behind a `forbidden` refusal (a `Refusal` thrown inside `t.run` keeps its class). */
+const rule = (p: Promise<unknown>) => p.then(() => "ok", (e: Error) => String((e as { rule?: unknown }).rule ?? e.message));
 const today = () => new Date().toISOString().slice(0, 10);
 
 /** Pause as JM1 will: inside an `operator.aiConfig` judgment capability. */
@@ -73,8 +76,11 @@ describe("CP1 the states list", () => {
   it("shows the operator the list as operator payloads, never the note, and audits the read", async () => {
     const w = await buildWorld();
     await setState(w, "operator", { state: "CO", on: true, note: "Counsel memo CO-3" });
-    const list = await as(w, "operator").mutation(api.ratings.settings.readStates, {});
-    expect(list).toEqual([expect.objectContaining({ state: "CO", ratingsOn: true, changedBy: w.ids.operator })]);
+    const list = (await as(w, "operator").mutation(api.ratings.settings.readStates, {})) as readonly { state: string; ratingsOn: boolean; changedBy: string | null }[];
+    // Every job location, on or off, in the list's order; only the one turned on says who changed it.
+    expect(list.map((row) => row.state)).toEqual(JOB_LOCATIONS.map(([code]) => code));
+    expect(list.filter((row) => row.ratingsOn)).toEqual([expect.objectContaining({ state: "CO", ratingsOn: true, changedBy: w.ids.operator })]);
+    expect(list.filter((row) => row.changedBy !== null).map((row) => row.state)).toEqual(["CO"]);
     expect(JSON.stringify(list)).not.toContain("Counsel memo");
     expect((await audits(w)).map((a) => a.action)).toContain("ratings.read");
     for (const name of ["recruiter", "candidate"]) expect(await outcome(as(w, name).mutation(api.ratings.settings.readStates, {})), name).toBe("forbidden");
@@ -104,13 +110,13 @@ describe("CP1 the audit pause", () => {
       if (!decision.allowed) throw new Error("not allowed");
       await pauseRatings(ctx as never, decision.capability, "model");
     });
-    expect(await outcome(wrong)).toMatch(/field_mismatch/);
+    expect(await rule(wrong)).toBe("field_mismatch");
     const otherOp = as(w, "operator").run(async (ctx) => {
       const decision = await authorize(ctx, { op: "operator.policies" });
       if (!decision.allowed) throw new Error("not allowed");
       await pauseRatings(ctx as never, decision.capability, "model");
     });
-    expect(await outcome(otherOp)).toMatch(/wrong_operation/);
+    expect(await rule(otherOp)).toBe("wrong_operation");
     expect(await w.t.run((ctx) => ctx.db.query("aiPause").collect())).toEqual([]);
   });
 

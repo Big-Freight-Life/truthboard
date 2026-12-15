@@ -9,7 +9,6 @@ import {
   nextVersion,
   personWording,
   publishProblems,
-  ratingsOnByDefault,
   scaleWeights,
   suggestRequirements,
   weightsProblem,
@@ -22,6 +21,7 @@ import { ConvexError, v } from "convex/values";
 import { internal } from "../_generated/api";
 import type { Doc, Id } from "../_generated/dataModel";
 import { internalMutation, type MutationCtx, type QueryCtx } from "../_generated/server";
+import { jobRatingsOn, ratingsSwitch } from "./aiRatings";
 import { FORBIDDEN, type Capability, type JobDraftCapability, type JobPublishCapability } from "./contract";
 import { requireActor, requireCapability } from "./guards";
 import { authorize } from "./index";
@@ -306,7 +306,8 @@ export async function readJob(ctx: QueryCtx, capability: JobDraftCapability, job
     weights: { total: job.draft.requirements.reduce((a, r) => a + r.weight, 0), problem: weightsProblem(job.draft.requirements.map((r) => r.kind), job.draft.requirements.map((r) => r.weight)) },
     suggestions: suggestions.list.map((l) => ({ key: l.key, name: l.name, evidence: l.evidence })),
     suggestionsFromDescription: suggestions.fromDescription,
-    ratingsOn: ratingsOnByDefault(job.draft.location),
+    // (CP1) Through the one rule every rating surface reads: the operator's states list and the audit pause.
+    ratingsOn: jobRatingsOn(await ratingsSwitch(ctx), job.draft.location),
     assessedKeys: [] as string[],
     canPublish,
     closedAt: job.closedAt ?? null,

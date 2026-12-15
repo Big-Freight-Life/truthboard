@@ -1,3 +1,4 @@
+import { visibleText } from "./consent";
 import { JOB_LOCATIONS } from "./job";
 
 /**
@@ -30,31 +31,64 @@ export type PauseReason = (typeof PAUSE_REASONS)[number];
 export type RatingStateRow = { readonly state: string; readonly on: boolean };
 export type PauseRow = { readonly paused: boolean };
 
-export function showRatings(_jobStateOn: boolean, _paused: boolean, _optedOut: boolean): boolean {
-  return false;
+const DAY_MS = 86_400_000;
+const LOCATION_CODES: ReadonlySet<string> = new Set(JOB_LOCATIONS.map(([code]) => code));
+
+export function showRatings(jobStateOn: boolean, paused: boolean, optedOut: boolean): boolean {
+  return jobStateOn === true && paused === false && optedOut === false;
 }
 
-export function ratingStatesOn(_rows: readonly RatingStateRow[]): string[] {
-  return [];
+export function ratingStatesOn(rows: readonly RatingStateRow[]): string[] {
+  const seen = new Map<string, boolean>();
+  for (const row of rows) {
+    if (!LOCATION_CODES.has(row.state)) continue;
+    const on = row.on === true;
+    // Rows that disagree fail closed: once a state has an off row, it stays off.
+    seen.set(row.state, (seen.get(row.state) ?? true) && on);
+  }
+  return [...seen].filter(([, on]) => on).map(([state]) => state).sort();
 }
 
-export function stateRatingsOn(_onStates: readonly string[], _paused: boolean, _code: string): boolean {
-  return false;
+export function stateRatingsOn(onStates: readonly string[], paused: boolean, code: string): boolean {
+  if (paused !== false) return false;
+  return LOCATION_CODES.has(code) && onStates.includes(code);
 }
 
-export function pauseInForce(_rows: readonly PauseRow[]): boolean {
-  return true;
+export function pauseInForce(rows: readonly PauseRow[]): boolean {
+  if (rows.length === 0) return false;
+  return rows.length > 1 || rows[0]!.paused !== false;
 }
 
 export type RatingNote = { note: string } | { problem: "note_required" | "note_too_long" };
-export function ratingNote(_value: unknown, _required: boolean): RatingNote {
-  return { problem: "note_required" };
+export function ratingNote(value: unknown, required: boolean): RatingNote {
+  const note = typeof value === "string" ? visibleText(value) : "";
+  if (Array.from(note).length > RATING_NOTE_MAX) return { problem: "note_too_long" };
+  if (required && note === "") return { problem: "note_required" };
+  return { note };
 }
 
 export type BiasAuditRecord = { auditor: string; auditedOn: number } | { problem: "auditor_required" | "auditor_too_long" | "invalid_date" | "date_in_future" | "date_before_pause" };
-export function biasAuditRecord(_input: { auditor: unknown; auditedOn: unknown }, _context: { pausedSince: number; now: number }): BiasAuditRecord {
-  return { problem: "invalid_date" };
+/** Audit dates are calendar days in UTC: `auditedOn` is that day's midnight UTC. */
+export function biasAuditRecord(input: { auditor: unknown; auditedOn: unknown }, context: { pausedSince: number; now: number }): BiasAuditRecord {
+  const auditor = typeof input.auditor === "string" ? visibleText(input.auditor) : "";
+  if (auditor === "") return { problem: "auditor_required" };
+  if (Array.from(auditor).length > AUDITOR_MAX) return { problem: "auditor_too_long" };
+  const auditedOn = calendarDay(input.auditedOn);
+  if (auditedOn === null) return { problem: "invalid_date" };
+  if (auditedOn > startOfDay(context.now)) return { problem: "date_in_future" };
+  if (auditedOn < startOfDay(context.pausedSince)) return { problem: "date_before_pause" };
+  return { auditor, auditedOn };
 }
+
+function calendarDay(value: unknown): number | null {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
+  const ms = Date.parse(`${value}T00:00:00Z`);
+  // Date.parse rolls 2026-02-30 over to March: a real day prints back as itself.
+  if (Number.isNaN(ms) || new Date(ms).toISOString().slice(0, 10) !== value) return null;
+  return ms;
+}
+
+const startOfDay = (ms: number) => Math.floor(ms / DAY_MS) * DAY_MS;
 
 /** The job locations, for the operator's list (codes and names). */
 export const RATING_LOCATIONS: readonly (readonly [string, string])[] = JOB_LOCATIONS;
