@@ -586,6 +586,93 @@ describe("the clarity check", () => {
       }
     });
 
+    it("blocks a person followed closely by a two-digit range, NN+ or 'who are NN', with no age word (J2 follow-up)", () => {
+      for (const s of [
+        "Applicants 25-35 only.",
+        "Applicants 25 to 35 only.",
+        "Applicants 25–35 preferred.",
+        "We want people who are 28.",
+        "We want someone who is 30.",
+        "Candidates 21+ only.",
+        "You are 28 or younger.",
+        "Applicants must be 18 or older.",
+        "Applicants 25 to 35 years.",
+        "Candidates 25-35 years of age.",
+        "Hires 25 to 35 year olds.",
+        "Ideal candidates are 25-35.",
+        "Ideally you are 28.",
+        "Applicants 25 to 35 of age.",
+        "We hire regardless of age. Applicants 25 to 35 get priority.",
+      ]) {
+        expect(blocks(s), s).toBe(true);
+      }
+    });
+
+    it("lets a count or measure follow a number near a person (J2 follow-up)", () => {
+      for (const s of [
+        "You will work 32-40 hours a week.",
+        "Applicants 25-35 hours a week.",
+        "Candidates with 20+ years of experience.",
+        "Candidates with 10-15 years in sales.",
+        "Someone with 10+ years' experience.",
+        "Someone with 10+ years’ experience.",
+        "You'll lead 10-15 engineers.",
+        "We have 10-15 people on the team.",
+        "You manage 25-35 accounts.",
+        "You will handle 20+ tickets daily.",
+        "You will earn $50-60 per hour.",
+        "You will earn 50-60 per hour.",
+        "You'll be 40 minutes from downtown.",
+        "Our hires are 60% remote.",
+        "Our hires are 50/50 remote and onsite.",
+        "Candidates from 2020 to 2024.",
+        "Candidates with 10-15 of our certifications.",
+        "You will join our team. 10 to 12 is the usual size.",
+        "You will earn $50-60 an hour.",
+        "You will earn 50-60 an hour.",
+        "You will earn 15-25.50 per hour.",
+      ]) {
+        expect(blocks(s), s).toBe(false);
+      }
+    });
+
+    it("blocks 'under 30s' and 'the over-50s' (J2 follow-up)", () => {
+      for (const s of ["Under 30s only.", "Under-30s preferred.", "The over-50s need not apply.", "Applicants under 30s preferred.", "Ideal for the under 30’s."]) {
+        expect(blocks(s), s).toBe(true);
+      }
+      for (const s of ["Over 10s of thousands of users.", "Response under 30 seconds."]) {
+        expect(blocks(s), s).toBe(false);
+      }
+    });
+
+    it("lets a unit follow a person's under/over N, but not bare years (J2 follow-up)", () => {
+      for (const s of ["New hires under 90 days get a mentor.", "Candidates under 50 miles from the office.", "Candidates over 10 years of experience preferred.", "Workers over 40 hours a week get overtime."]) {
+        expect(blocks(s), s).toBe(false);
+      }
+      for (const s of ["Candidates over 50 need not apply.", "Applicants over 30 years.", "Applicants under 30 years of age.", "Nobody over 50, please."]) {
+        expect(blocks(s), s).toBe(true);
+      }
+    });
+
+    it("lets 'older systems' and a count range follow an equal-opportunity statement (J2 follow-up)", () => {
+      for (const s of [
+        "We hire regardless of age. We maintain older systems.",
+        "We hire regardless of age. You will modernize older codebases.",
+        "We hire regardless of age. We have 10 or 12 offices.",
+        "We hire regardless of age. Teams of 10-15 engineers.",
+      ]) {
+        expect(exempt(s), s).toBe(true);
+      }
+      for (const s of [
+        "We hire regardless of age. Older applicants may struggle.",
+        "We hire regardless of age. We prefer younger.",
+        "We hire regardless of age. A younger team suits us.",
+        "We hire regardless of age. 25 to 35 year olds preferred.",
+      ]) {
+        expect(blocks(s), s).toBe(true);
+      }
+    });
+
     it("lets a long standard equal-opportunity list name age (round 3)", () => {
       for (const s of [
         "We hire without regard to race, color, religion, creed, sex, sexual orientation, gender identity, gender expression, national origin, ancestry, age, disability, genetic information or veteran status.",
