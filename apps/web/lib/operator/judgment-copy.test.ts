@@ -17,8 +17,10 @@ describe('Judgment model copy', () => {
   });
 
   it('summarises the simulated run against the target', () => {
-    expect(evaluationSummary({ passed: 9, total: 10, meetsTarget: true, status: 'draft' })).toBe('On the draft: 9 of 10 pass (90%). Target 90%. Meets the target.');
-    expect(evaluationSummary({ passed: 4, total: 8, meetsTarget: false, status: 'live' })).toBe('On the live set: 4 of 8 pass (50%). Target 90%. Below the target.');
+    expect(evaluationSummary({ passed: 31, total: 32, startersPassed: 22, startersTotal: 22, meetsTarget: true, status: 'draft' }))
+      .toBe('On the draft: Starter examples: 22 of 22 pass (all must pass). Your examples: 9 of 10 pass (90%; target 90%). Meets the target.');
+    expect(evaluationSummary({ passed: 21, total: 22, startersPassed: 21, startersTotal: 22, meetsTarget: false, status: 'live' }))
+      .toBe('On the live set: Starter examples: 21 of 22 pass (all must pass). Your examples: none added. Below the target.');
     expect(percent(0, 0)).toBe('0%');
     expect(answerLabel('3')).toBe('Level 3');
     expect(answerLabel('unsettled')).toBe('unsettled');
@@ -39,6 +41,12 @@ describe('Judgment model copy', () => {
     }
     expect(judgmentErrorCode(new Error('[CONVEX M(x)] Uncaught ConvexError: below_target'))).toBe('below_target');
     expect(judgmentErrorCode(new Error('Server Error: secret detail'))).toBe('request_failed');
+    for (const code of ['starters_failing', 'duplicate_example', 'has_phone_or_id']) expect(judgmentErrorCode(new ConvexError(code))).toBe(code);
+    // Inherited object keys are not codes.
+    for (const name of ['constructor', '__proto__', 'toString', 'hasOwnProperty']) {
+      expect(judgmentErrorCode(new ConvexError(name)), name).toBe('request_failed');
+      expect(judgmentErrorCode(new Error(`Uncaught Error: ${name}`)), name).toBe('request_failed');
+    }
     expect(judgmentErrorMessage(new ConvexError('no_out_of_bounds'))).toBe('No must be from 0.10 to 0.40.');
   });
 

@@ -283,6 +283,8 @@ export const OPERATOR_FIELD_KINDS = Object.freeze({
   passed: "number",
   total: "number",
   meetsTarget: "boolean",
+  startersPassed: "number",
+  startersTotal: "number",
   // JM1: operator-written settings text, allowed only for the operations in `CONFIG_TEXT_OPERATIONS`: question
   // wording, a generic rubric anchor, a synthetic example's input and a version's change note. Never candidate data:
   // only the questionSets and evaluationCases rows hold it, and every value is checked (a string of at most
@@ -317,7 +319,7 @@ export const OPERATOR_FIELDS: Readonly<Record<OperatorOperation, readonly Operat
     ...OPERATOR_BASE_FIELDS, "state", "ratingsOn", "paused", "pauseReason", "pausedSince", "auditedOn", "auditRecordedAt",
     // JM1: the Judgment model page.
     "provider", "model", "yesThreshold", "noThreshold", "dailyCap", "monthlyBudget", "version", "hasDraft", "questionKey",
-    "level", "publishedAt", "expected", "result", "pass", "starter", "passed", "total", "meetsTarget",
+    "level", "publishedAt", "expected", "result", "pass", "starter", "passed", "total", "startersPassed", "startersTotal", "meetsTarget",
     "questionText", "anchorText", "exampleInput", "changeNote",
   ] as OperatorField[]),
   "operator.support": OPERATOR_BASE_FIELDS,

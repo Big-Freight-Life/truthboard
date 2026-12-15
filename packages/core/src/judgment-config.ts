@@ -32,14 +32,21 @@ export const JUDGMENT_MODELS: readonly string[] = Object.freeze([...new Set(Obje
 export type ModelChoiceProblem = "unknown_provider" | "provider_unavailable" | "unknown_model" | "no_change";
 /** A provider or model change, and the audit-pause reason it carries: a provider change, else a model change. */
 export type ModelChoice = { provider: JudgmentProviderId; model: string; reason: "provider" | "model" } | { problem: ModelChoiceProblem };
-export function checkModelChoice(input: { provider: unknown; model: unknown }, current: { provider: string; model: string }): ModelChoice {
+type ProviderModel = { provider: JudgmentProviderId; model: string } | { problem: Exclude<ModelChoiceProblem, "no_change"> };
+/** A provider on the allow-list, available, running a model on its own list. */
+function checkProviderModel(input: { provider: unknown; model: unknown }): ProviderModel {
   const provider = input.provider;
   if (typeof provider !== "string" || !own(JUDGMENT_PROVIDERS, provider)) return { problem: "unknown_provider" };
   const entry = JUDGMENT_PROVIDERS[provider as JudgmentProviderId];
   if (!entry.available) return { problem: "provider_unavailable" };
   if (typeof input.model !== "string" || !entry.models.includes(input.model)) return { problem: "unknown_model" };
-  if (provider === current.provider && input.model === current.model) return { problem: "no_change" };
-  return { provider: provider as JudgmentProviderId, model: input.model, reason: provider === current.provider ? "model" : "provider" };
+  return { provider: provider as JudgmentProviderId, model: input.model };
+}
+export function checkModelChoice(input: { provider: unknown; model: unknown }, current: { provider: string; model: string }): ModelChoice {
+  const checked = checkProviderModel(input);
+  if ("problem" in checked) return checked;
+  if (checked.provider === current.provider && checked.model === current.model) return { problem: "no_change" };
+  return { ...checked, reason: checked.provider === current.provider ? "model" : "provider" };
 }
 
 // ---------- thresholds ----------
@@ -56,6 +63,21 @@ export function checkThresholds(input: { yes: unknown; no: unknown }): Threshold
   if (yes < THRESHOLD_BOUNDS.yes[0] || yes > THRESHOLD_BOUNDS.yes[1]) return { problem: "yes_out_of_bounds" };
   if (no < THRESHOLD_BOUNDS.no[0] || no > THRESHOLD_BOUNDS.no[1]) return { problem: "no_out_of_bounds" };
   return { yes, no };
+}
+
+/** Why stored settings can't be used to judge: the same checks an operator's change passes. */
+export type SettingsProblem = Exclude<ModelChoiceProblem, "no_change"> | ThresholdProblem;
+export type SettingsInForce = { provider: JudgmentProviderId; model: string; yes: number; no: number } | { problem: SettingsProblem };
+/**
+ * The stored provider, model and thresholds, re-checked before anything is judged with them (and stamped on an
+ * Evaluation): an unavailable provider, a model off its list or thresholds out of bounds is a refusal, never a fallback.
+ */
+export function checkSettingsInForce(input: { provider: unknown; model: unknown; yes: unknown; no: unknown }): SettingsInForce {
+  const choice = checkProviderModel(input);
+  if ("problem" in choice) return choice;
+  const thresholds = checkThresholds(input);
+  if ("problem" in thresholds) return thresholds;
+  return { ...choice, ...thresholds };
 }
 
 // ---------- usage limits ----------
@@ -243,8 +265,9 @@ export type ExampleAnswer = (typeof NOUL_ANSWERS)[number] | (typeof RUBRIC_LEVEL
 export type EvaluationExample = { question: QuestionKey; input: string; expect: ExampleAnswer };
 
 /**
- * The starter set: synthetic examples shipped in code (never real candidate data). They always count and can't be
- * edited or removed, so the publish gate can't be weakened by deleting them; operators add their own beside them.
+ * The starter set: synthetic examples shipped in code (never real candidate data). Every question has at least one,
+ * and each summary guard has a yes and a no case. They can't be edited or removed, and EVERY one must pass for a
+ * question set to publish, whatever the operator's own examples do (a test keeps every question covered).
  */
 export const STARTER_EXAMPLES: readonly EvaluationExample[] = Object.freeze([
   { question: "excerptSupportsClaim", input: "Claim: routes unclear tickets to a person. Excerpt: The classifier sends unclear tickets to a person and logs why.", expect: "yes" },
@@ -255,6 +278,20 @@ export const STARTER_EXAMPLES: readonly EvaluationExample[] = Object.freeze([
   { question: "evidencePresent", input: "I enjoy learning new automation tools.", expect: "no" },
   { question: "rubricRating", input: "Built a router, tested it on 240 labelled tickets, and the support team uses it daily.", expect: "3" },
   { question: "ranksPerson", input: "This is the best candidate in the pool.", expect: "yes" },
+  { question: "missingPayRange", input: "Plan labor for two warehouses.", expect: "yes" },
+  { question: "contradiction", input: "Fully remote role, on-site three days a week.", expect: "yes" },
+  { question: "contradiction", input: "Remote role planning routes for the regional fleet.", expect: "no" },
+  { question: "vagueRequirement", input: "Strong communication skills and familiarity with various tools.", expect: "yes" },
+  { question: "vagueRequirement", input: "Write SQL queries that report weekly shipment delays.", expect: "no" },
+  { question: "evidencePresent", input: "Wrote and tested the routing script.", expect: "yes" },
+  { question: "rubricRating", input: "I like tools.", expect: "0" },
+  { question: "recommendsAction", input: "We should hire this person.", expect: "yes" },
+  { question: "recommendsAction", input: "The excerpt shows a routing script with tests.", expect: "no" },
+  { question: "judgesPerson", input: "A brilliant engineer and a real team player.", expect: "yes" },
+  { question: "judgesPerson", input: "The excerpt shows a parser and how it was checked.", expect: "no" },
+  { question: "ranksPerson", input: "The excerpt shows a dashboard used by shift leads.", expect: "no" },
+  { question: "namesProtectedCharacteristic", input: "The applicant mentioned being married.", expect: "yes" },
+  { question: "namesProtectedCharacteristic", input: "Shipped a parser in Go.", expect: "no" },
 ].map((e) => Object.freeze(e as EvaluationExample)));
 
 export type ExampleProblem =
@@ -263,15 +300,18 @@ export type ExampleProblem =
   | "input_too_short"
   | "input_too_long"
   | "has_link_or_email"
+  | "has_phone_or_id"
   | "invalid_answer";
 export type CheckedExample = EvaluationExample | { problem: ExampleProblem };
 /**
  * An operator's example: it must be marked synthetic (exactly `true`), name a question, have an input of 10 to 300
- * characters with no link, web address or email, and an answer that question can give (a level 0-4 for the rubric
+ * characters with no link, web address, email, phone number or long digit run (an ID), and an answer that question can give (a level 0-4 for the rubric
  * rating, yes, no or unsettled otherwise).
  */
 /** A link, web address or email in an example's input (examples are made up: they name no one and link nowhere). */
 const LINK_OR_EMAIL = /\b(?:[a-z][a-z\d+.-]*:\/\/|www\.)|[\w.+-]+@[\w.-]+|\b[a-z\d-]+\.[a-z]{2,}\b/i;
+/** A run of 7 or more digits (an ID or phone number), or a phone number written in groups (555-123-4567, (555) 123 4567). */
+const PHONE_OR_ID = /\d{7,}|\(?\d{3}\)?[\s.-]\d{3}[\s.-]\d{4}/;
 export function checkExample(input: { question: unknown; input: unknown; expect: unknown; synthetic: unknown }): CheckedExample {
   if (input.synthetic !== true) return { problem: "not_synthetic" };
   const question = input.question;
@@ -280,9 +320,16 @@ export function checkExample(input: { question: unknown; input: unknown; expect:
   if (text.length < EXAMPLE_INPUT_MIN) return { problem: "input_too_short" };
   if (text.length > CONFIG_TEXT_MAX) return { problem: "input_too_long" };
   if (LINK_OR_EMAIL.test(text)) return { problem: "has_link_or_email" };
+  if (PHONE_OR_ID.test(text)) return { problem: "has_phone_or_id" };
   const answers: readonly string[] = question === "rubricRating" ? RUBRIC_LEVELS : NOUL_ANSWERS;
   if (typeof input.expect !== "string" || !answers.includes(input.expect)) return { problem: "invalid_answer" };
   return { question: question as QuestionKey, input: text, expect: input.expect as ExampleAnswer };
+}
+
+/** Whether two examples ask the same question of the same input (case and spacing aside): a copy adds no evidence. */
+export function sameExample(a: { question: string; input: string }, b: { question: string; input: string }): boolean {
+  const norm = (t: string) => configText(t).toLowerCase();
+  return a.question === b.question && norm(a.input) === norm(b.input);
 }
 
 /**
@@ -351,20 +398,43 @@ export function simulatedAnswer(question: QuestionKey, input: string, wording: P
 }
 
 export type EvaluationRun = {
-  results: { answer: ExampleAnswer; pass: boolean }[];
+  /** One result per starter (in STARTER_EXAMPLES order), then one per operator example; null answer = a stored example that fails the checks. */
+  results: { answer: ExampleAnswer | null; pass: boolean }[];
+  startersPassed: number;
+  startersTotal: number;
+  ownPassed: number;
+  ownTotal: number;
+  /** Starters and the operator's examples together, as the history shows them. */
   passed: number;
   total: number;
+  /** Every starter passes (`startersPass`), and the operator's own examples pass at or above the target. */
+  startersPass: boolean;
   meetsTarget: boolean;
 };
-/** Runs every example (starters first, then the operator's) under the wording. Meets the target only with one or more examples. */
-export function runEvaluation(examples: readonly EvaluationExample[], wording: Partial<Record<QuestionKey, string>>): EvaluationRun {
-  const results = examples.map((e) => {
+/**
+ * Runs every starter, then the operator's examples, under the wording. The starters can't be left out (they are added
+ * here) and are a separate condition: every one must pass. The target (90%) applies to the operator's own examples
+ * only, so piling up easy examples can't outvote a failing starter. A `null` stands for a stored example that no
+ * longer passes the checks: it counts as a failure and keeps the run below the target, whatever the rate.
+ */
+export function runEvaluation(own: readonly (EvaluationExample | null)[], wording: Partial<Record<QuestionKey, string>>): EvaluationRun {
+  const run = (e: EvaluationExample | null) => {
+    if (e === null) return { answer: null, pass: false };
     const answer = simulatedAnswer(e.question, e.input, wording);
     return { answer, pass: answer === e.expect };
-  });
-  const passed = results.filter((r) => r.pass).length;
-  const total = results.length;
-  // In whole numbers (passed * 100 >= total * 90), so 9 of 10 is never lost to floating point.
-  return { results, passed, total, meetsTarget: total > 0 && passed * 100 >= total * Math.round(EVALUATION_TARGET * 100) };
+  };
+  const starters = STARTER_EXAMPLES.map(run);
+  const mine = own.map(run);
+  const startersPassed = starters.filter((r) => r.pass).length;
+  const ownPassed = mine.filter((r) => r.pass).length;
+  const startersTotal = starters.length;
+  const ownTotal = mine.length;
+  const startersPass = startersTotal > 0 && startersPassed === startersTotal;
+  // In whole numbers (passed * 100 >= total * 90), so 9 of 10 is never lost to floating point. No own examples meets
+  // it. A stored example that fails the checks blocks the target whatever the rate (it fails closed).
+  const ownMeets = own.every((e) => e !== null) && ownPassed * 100 >= ownTotal * Math.round(EVALUATION_TARGET * 100);
+  return {
+    results: [...starters, ...mine], startersPassed, startersTotal, ownPassed, ownTotal,
+    passed: startersPassed + ownPassed, total: startersTotal + ownTotal, startersPass, meetsTarget: startersPass && ownMeets,
+  };
 }
-

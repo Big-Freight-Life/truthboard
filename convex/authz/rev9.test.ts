@@ -320,7 +320,7 @@ describe("(Z2) operator operations", () => {
       "operator.aiConfig": [
         "state", "ratingsOn", "paused", "pauseReason", "pausedSince", "auditedOn", "auditRecordedAt",
         "provider", "model", "yesThreshold", "noThreshold", "dailyCap", "monthlyBudget", "version", "hasDraft", "questionKey",
-        "level", "publishedAt", "expected", "result", "pass", "starter", "passed", "total", "meetsTarget",
+        "level", "publishedAt", "expected", "result", "pass", "starter", "passed", "total", "startersPassed", "startersTotal", "meetsTarget",
         "questionText", "anchorText", "exampleInput", "changeNote",
       ],
     };

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { convexFiles, findBadModuleNames, findUnboundedReads, findUnindexedQueries, findViolations, listFullReads, MAX_TAKE, OPERATOR_PAYLOAD_NAMES, REV9_OPERATOR_OPS, Z2_TABLES } from '../import-boundary.mjs';
+import { convexFiles, findBadModuleNames, findUnboundedReads, findUnindexedQueries, findViolations, listFullReads, MAX_TAKE, OPERATOR_PAYLOAD_NAMES, REV9_OPERATOR_OPS, SIMULATED_JUDGE_NAMES, Z2_TABLES } from '../import-boundary.mjs';
 
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 
@@ -350,6 +350,21 @@ test('(Z2) the operator payload types and the picker are named only in the contr
   for (const file of ['convex/authz/contract.ts', 'convex/authz/guards.ts']) {
     assert.equal(has(file, 'export type OperatorPayload<T> = T; export type OperatorResult<T> = T; export function pickOperatorFields() {}'), false, `${file} home`);
   }
+});
+
+test('(JM1) the simulated judge is named only where the evaluation set runs', () => {
+  const rule = 'simulated judge named outside the evaluation set (convex/authz/judgment.ts)';
+  const has = (file, text) => findViolations([{ file, text }]).some((v) => v.rule === rule);
+  assert.deepEqual([...SIMULATED_JUDGE_NAMES], ['simulatedAnswer', 'runEvaluation']);
+  for (const file of ['convex/authz/evaluations.ts', 'convex/authz/index.ts', 'convex/judgment/run.ts', 'convex/candidate/x.ts']) {
+    assert.ok(has(file, 'import { simulatedAnswer } from "@truthboard/core"; export const f = (q, t, w) => simulatedAnswer(q, t, w);'), `${file} answer`);
+    assert.ok(has(file, 'import { runEvaluation } from "@truthboard/core"; export const f = (e, w) => runEvaluation(e, w);'), `${file} run`);
+    assert.ok(has(file, 'import * as core from "@truthboard/core"; export const f = (q, t, w) => core.simulatedAnswer(q, t, w);'), `${file} namespace`);
+    assert.ok(has(file, 'import * as core from "@truthboard/core"; export const f = (q, t, w) => core["simulatedAnswer"](q, t, w);'), `${file} element access`);
+    assert.ok(has(file, 'import { "runEvaluation" as run } from "@truthboard/core"; export const f = (e, w) => run(e, w);'), `${file} string alias`);
+    assert.equal(has(file, 'import { checkExample } from "@truthboard/core"; export const f = (e) => checkExample(e);'), false, `${file} other core rule`);
+  }
+  assert.equal(has('convex/authz/judgment.ts', 'import { runEvaluation, simulatedAnswer } from "@truthboard/core"; export const f = (e, w) => runEvaluation(e, w);'), false, 'home');
 });
 
 test('C4 tables: profiles, consent history and name blocks are protected; upload tickets are candidate-owned (requests and notification choices are Z2 tables)', () => {

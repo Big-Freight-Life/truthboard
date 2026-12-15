@@ -1,7 +1,7 @@
 import { defineTable } from "convex/server";
 import { v } from "convex/values";
 
-// JM1: one wording per typed question of the question set (core QUESTION_KEYS; a test keeps them equal).
+// JM1: one wording per typed question of the question set (core QUESTION_KEYS; judgment.test.ts keeps them equal).
 const questionWordingValidator = v.object({
   excerptSupportsClaim: v.string(),
   ageWording: v.string(),

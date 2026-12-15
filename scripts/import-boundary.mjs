@@ -56,6 +56,10 @@ const OPERATOR_OP_HOMES = new Set(['convex/authz/contract.ts', 'convex/authz/ind
 // row to a payload or build one from its own tables. operatorRead also refuses such a payload at runtime.
 export const OPERATOR_PAYLOAD_NAMES = Object.freeze(['OperatorPayload', 'OperatorResult', 'pickOperatorFields']);
 const OPERATOR_PAYLOAD_HOMES = new Set(['convex/authz/contract.ts', 'convex/authz/guards.ts']);
+// (JM1) The simulated judge (core): named only where the operator's evaluation set runs, so no judging path (T2) can
+// answer with it in place of the real provider. Tests that call no server function are exempt, like other rules.
+export const SIMULATED_JUDGE_NAMES = Object.freeze(['simulatedAnswer', 'runEvaluation']);
+const SIMULATED_JUDGE_HOMES = new Set(['convex/authz/judgment.ts']);
 // Tables owned by the candidate domain (convex/candidate): reachable only from there and from convex/authz.
 export const CANDIDATE_OWNED = new Set(['sources', 'excerpts', 'receipts', 'uploadTickets', 'fileScans']);
 // Tables owned by the identity adapter (convex/identity, ID1): reachable only from there and from convex/authz.
@@ -164,6 +168,9 @@ export function findViolations(sources) {
       // Identifiers, and string literals too: `g["pickOperatorFields"]`, `import { "OperatorPayload" as X }`.
       if ((ts.isIdentifier(node) || isLiteral(node)) && OPERATOR_PAYLOAD_NAMES.includes(node.text) && !OPERATOR_PAYLOAD_HOMES.has(normalized)) {
         report('operator payload type or picker named outside the contract and the guards');
+      }
+      if ((ts.isIdentifier(node) || isLiteral(node)) && SIMULATED_JUDGE_NAMES.includes(node.text) && !SIMULATED_JUDGE_HOMES.has(normalized)) {
+        report('simulated judge named outside the evaluation set (convex/authz/judgment.ts)');
       }
       // File storage: only the candidate domain and authz may touch it, and nobody may mint a URL for a stored file until
       // the authorized serving path (grant plus per-file approval, isolated origin) exists. Both rules cover aliasing.

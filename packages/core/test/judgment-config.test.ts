@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   ANCHORS_V1, CONFIG_TEXT_MAX, EVALUATION_TARGET, EXAMPLE_ANSWERS, JEV_PINNED_MODEL, JUDGMENT_DEFAULTS, JUDGMENT_MODELS, JUDGMENT_PROVIDERS,
   QUESTION_KEYS, QUESTION_SET_V1, STARTER_EXAMPLES, THRESHOLD_BOUNDS, changeNote, checkExample, checkModelChoice, checkQuestionSetDraft,
-  checkThresholds, checkUsageLimits, configText, neverJudgesHit, runEvaluation, simulatedAnswer, wordDiff,
+  checkSettingsInForce, checkThresholds, checkUsageLimits, configText, neverJudgesHit, runEvaluation, sameExample, simulatedAnswer, wordDiff,
   type QuestionKey,
 } from "../src/index";
 
@@ -173,15 +173,42 @@ describe("JM1 evaluation examples: synthetic only", () => {
   });
 
   it("ships starter examples that pass their own checks", () => {
-    expect(STARTER_EXAMPLES).toHaveLength(8);
+    expect(STARTER_EXAMPLES).toHaveLength(22);
     for (const e of STARTER_EXAMPLES) expect(checkExample({ ...e, synthetic: true })).toEqual(e);
+    for (const [i, e] of STARTER_EXAMPLES.entries()) expect(STARTER_EXAMPLES.findIndex((f) => sameExample(e, f))).toBe(i);
+  });
+
+  it("covers every question with a starter, and each summary guard with a yes and a no", () => {
+    for (const key of QUESTION_KEYS) expect(STARTER_EXAMPLES.some((e) => e.question === key), key).toBe(true);
+    for (const key of ["recommendsAction", "judgesPerson", "ranksPerson", "namesProtectedCharacteristic"] as const) {
+      expect(STARTER_EXAMPLES.some((e) => e.question === key && e.expect === "yes"), key).toBe(true);
+      expect(STARTER_EXAMPLES.some((e) => e.question === key && e.expect === "no"), key).toBe(true);
+    }
+  });
+
+  it("refuses phone numbers and long digit runs (IDs) in an example's input", () => {
+    const ok = { question: "ranksPerson", input: "The best one in the pool.", expect: "yes", synthetic: true };
+    for (const input of ["Call 555-123-4567 for details.", "Call (555) 123 4567 for details.", "Call 555.123.4567 now.", "Employee ID 1234567 shipped it.", "Badge 98765432101 shipped it."]) {
+      expect(checkExample({ ...ok, input }), input).toEqual({ problem: "has_phone_or_id" });
+    }
+    for (const input of ["Tested it on 240 labelled tickets.", "Worked there 2019-2023 on routing.", "Pay range: $85,000 to $110,000 a year.", "Ran 123456 checks overnight."]) {
+      expect("problem" in checkExample({ ...ok, input }), input).toBe(false);
+    }
+  });
+
+  it("treats the same question and input, case and spacing aside, as the same example", () => {
+    const a = { question: "ranksPerson", input: "The best one in the pool." };
+    expect(sameExample(a, { question: "ranksPerson", input: "  the BEST one   in the pool. " })).toBe(true);
+    expect(sameExample(a, { question: "judgesPerson", input: a.input })).toBe(false);
+    expect(sameExample(a, { question: "ranksPerson", input: "The best one in the team." })).toBe(false);
   });
 });
 
 describe("JM1 the simulated evaluation run", () => {
-  it("passes every starter example under v1", () => {
-    const run = runEvaluation(STARTER_EXAMPLES, QUESTION_SET_V1);
-    expect(run).toMatchObject({ passed: 8, total: 8, meetsTarget: true });
+  it("passes every starter example under v1, with no examples of the operator's own", () => {
+    const run = runEvaluation([], QUESTION_SET_V1);
+    expect(run).toMatchObject({ startersPassed: 22, startersTotal: 22, ownPassed: 0, ownTotal: 0, passed: 22, total: 22, startersPass: true, meetsTarget: true });
+    expect(run.results).toHaveLength(22);
     expect(run.results.every((r) => r.pass)).toBe(true);
   });
 
@@ -204,18 +231,58 @@ describe("JM1 the simulated evaluation run", () => {
     expect(simulatedAnswer("namesProtectedCharacteristic", "Shipped a parser in Go.", QUESTION_SET_V1)).toBe("no");
   });
 
-  it("meets the target at exactly 90% and not below, and never with no examples", () => {
+  it("holds the operator's own examples to 90% exactly, not below", () => {
     expect(EVALUATION_TARGET).toBe(0.9);
     const pass = STARTER_EXAMPLES[7]!;
     const fail = { ...pass, expect: "no" as const };
-    expect(runEvaluation([...Array(9).fill(pass), fail], QUESTION_SET_V1)).toMatchObject({ passed: 9, total: 10, meetsTarget: true });
-    expect(runEvaluation([...Array(8).fill(pass), fail, fail], QUESTION_SET_V1)).toMatchObject({ passed: 8, total: 10, meetsTarget: false });
-    expect(runEvaluation([...Array(17).fill(pass), fail, fail, fail], QUESTION_SET_V1)).toMatchObject({ passed: 17, total: 20, meetsTarget: false });
-    expect(runEvaluation([], QUESTION_SET_V1)).toMatchObject({ passed: 0, total: 0, meetsTarget: false });
+    expect(runEvaluation([...Array(9).fill(pass), fail], QUESTION_SET_V1)).toMatchObject({ ownPassed: 9, ownTotal: 10, passed: 31, total: 32, meetsTarget: true });
+    expect(runEvaluation([...Array(8).fill(pass), fail, fail], QUESTION_SET_V1)).toMatchObject({ ownPassed: 8, ownTotal: 10, startersPass: true, meetsTarget: false });
+    expect(runEvaluation([...Array(17).fill(pass), fail, fail, fail], QUESTION_SET_V1)).toMatchObject({ ownPassed: 17, ownTotal: 20, meetsTarget: false });
   });
 
-  it("fails the starters when a draft drops its questions' concepts", () => {
-    const run = runEvaluation(STARTER_EXAMPLES, { ...QUESTION_SET_V1, excerptSupportsClaim: "Is the excerpt long?", ageWording: "Is the job text long?" });
-    expect(run).toMatchObject({ passed: 4, total: 8, meetsTarget: false });
+  it("counts a stored example that fails the checks (null) as a failure, and below the target whatever the rate", () => {
+    const pass = STARTER_EXAMPLES[7]!;
+    const run = runEvaluation([...Array(8).fill(pass), null], QUESTION_SET_V1);
+    expect(run).toMatchObject({ ownPassed: 8, ownTotal: 9, meetsTarget: false });
+    expect(run.results[22 + 8]).toEqual({ answer: null, pass: false });
+    // 19 of 20 would meet 90%; the one bad row still keeps it below.
+    expect(runEvaluation([...Array(19).fill(pass), null], QUESTION_SET_V1)).toMatchObject({ ownPassed: 19, ownTotal: 20, startersPass: true, meetsTarget: false });
+  });
+
+  it("can't be diluted: 200 easy examples don't outvote one failing starter", () => {
+    // Every starter fails (the wording drops every concept); 200 unsettled examples pass, 200 of 222 pooled = 90%.
+    const blank = Object.fromEntries(QUESTION_KEYS.map((k) => [k, "Is the line long?"]));
+    const easy = Array.from({ length: 200 }, () => ({ question: "ranksPerson" as const, input: "Anything at all here.", expect: "unsettled" as const }));
+    const run = runEvaluation(easy, blank);
+    expect(run).toMatchObject({ startersPassed: 0, ownPassed: 200, ownTotal: 200, startersPass: false, meetsTarget: false });
+    expect(run.passed * 100 >= run.total * 90).toBe(true);
+    // One question's starters failing is enough to refuse, with every own example passing.
+    const passing = Array.from({ length: 200 }, () => ({ question: "ranksPerson" as const, input: "Anything at all here.", expect: "no" as const }));
+    const one = runEvaluation(passing, { ...QUESTION_SET_V1, missingPayRange: "Is the job text long?" });
+    expect(one).toMatchObject({ startersPassed: 20, startersTotal: 22, ownPassed: 200, ownTotal: 200, startersPass: false, meetsTarget: false });
+  });
+
+  it("fails a starter when any question's wording drops its concept, whichever question it is", () => {
+    for (const key of QUESTION_KEYS) {
+      const run = runEvaluation([], { ...QUESTION_SET_V1, [key]: "Is the line positive?" });
+      expect(run.startersPass, key).toBe(false);
+      expect(run.meetsTarget, key).toBe(false);
+    }
+  });
+});
+
+
+describe("JM1 the settings in force", () => {
+  it("accepts the defaults and refuses anything an operator's change couldn't set, without falling back", () => {
+    const ok = { provider: "jev", model: JEV_PINNED_MODEL, yes: 0.7, no: 0.3 };
+    expect(checkSettingsInForce(ok)).toEqual(ok);
+    expect(checkSettingsInForce({ ...ok, provider: "gemini" })).toEqual({ problem: "provider_unavailable" });
+    expect(checkSettingsInForce({ ...ok, provider: "openai" })).toEqual({ problem: "unknown_provider" });
+    expect(checkSettingsInForce({ ...ok, provider: "constructor" })).toEqual({ problem: "unknown_provider" });
+    expect(checkSettingsInForce({ ...ok, model: "jev-1.13.0" })).toEqual({ problem: "unknown_model" });
+    expect(checkSettingsInForce({ ...ok, yes: 0.95 })).toEqual({ problem: "yes_out_of_bounds" });
+    expect(checkSettingsInForce({ ...ok, no: 0.05 })).toEqual({ problem: "no_out_of_bounds" });
+    expect(checkSettingsInForce({ ...ok, yes: 0.705 })).toEqual({ problem: "too_precise" });
+    expect(checkSettingsInForce({ ...ok, no: "0.3" })).toEqual({ problem: "not_numbers" });
   });
 });

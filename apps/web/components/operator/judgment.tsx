@@ -19,7 +19,7 @@ type Config = {
 type Item = {
   kind: string; status?: string; version?: number; changeNote?: string | null; publishedAt?: number | null; passed?: number | null; total?: number | null;
   questionKey?: QuestionKey | null; questionText?: string; level?: number; anchorText?: string; _id?: Id<'evaluationCases'> | null; starter?: boolean;
-  exampleInput?: string | null; expected?: string | null; result?: string | null; pass?: boolean; meetsTarget?: boolean;
+  exampleInput?: string | null; expected?: string | null; result?: string | null; pass?: boolean; meetsTarget?: boolean; startersPassed?: number; startersTotal?: number;
 };
 type QuestionSet = { version: number; questions: Partial<Record<QuestionKey, string>>; anchors: string[] };
 
@@ -253,7 +253,7 @@ function EvaluationSection({ items, onSaved }: { items: Item[]; onSaved: () => P
   return <>
     <Sheet id="jm-evaluation" title="Evaluation set">
       <p className="muted-copy">{EVALUATION_RULES}</p>
-      {run && <p id="jm-eval-summary">{evaluationSummary({ passed: run.passed ?? 0, total: run.total ?? 0, meetsTarget: run.meetsTarget === true, status: run.status ?? 'live' })}</p>}
+      {run && <p id="jm-eval-summary">{evaluationSummary({ passed: run.passed ?? 0, total: run.total ?? 0, startersPassed: run.startersPassed ?? 0, startersTotal: run.startersTotal ?? 0, meetsTarget: run.meetsTarget === true, status: run.status ?? 'live' })}</p>}
       <div className="ais-wrap"><table className="ais-table jm-table">
         <caption className="sr-only">Evaluation examples</caption>
         <thead><tr><th scope="col">Question</th><th scope="col">Synthetic input</th><th scope="col">Expected</th><th scope="col">Simulated</th><th scope="col"><span className="sr-only">Actions</span></th></tr></thead>

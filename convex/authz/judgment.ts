@@ -12,9 +12,12 @@ import {
   checkExample,
   checkModelChoice,
   checkQuestionSetDraft,
+  checkSettingsInForce,
   checkThresholds,
   checkUsageLimits,
   runEvaluation,
+  sameExample,
+  type SettingsProblem,
   type EvaluationExample,
   type QuestionKey,
 } from "@truthboard/core";
@@ -31,7 +34,9 @@ import { appendAudit } from "./logs";
  * CONTRACT (published before the implementation). Every function is operator-only (`operator.aiConfig`, area
  * `judgment`, through `operatorRead`), and every change writes its audit entry in the same transaction.
  *  - `judgmentSettings(ctx)`: the settings every Evaluation must store (provider, model id, question-set version and
- *    thresholds). Server-internal, no capability: T2 stamps each Evaluation with it. TODO(T2).
+ *    thresholds), re-checked with the same rules as an operator's change (core `checkSettingsInForce`, and the live
+ *    set with `checkQuestionSetDraft`). Anything that fails is `{ ok: false, problem }`, never a fallback: T2 must
+ *    stop and judge nothing. Server-internal, no capability: T2 stamps each Evaluation with it. TODO(T2).
  *  - `liveQuestionSet(ctx)`: the live version's number, wording and generic anchors (v1 from code until one publishes).
  *  - `readJudgmentConfig(ctx)`: the settings as one operator payload: provider, model, thresholds, usage limits, the
  *    live version and whether a draft exists. Audited read.
@@ -48,18 +53,20 @@ import { appendAudit } from "./logs";
  *  - `startQuestionSetDraft` / `saveQuestionSetDraft({ questions, anchors })` / `discardQuestionSetDraft`: one draft
  *    at a time, copied from the live set; saving runs core `checkQuestionSetDraft`. Each is audited.
  *  - `publishQuestionSet(ctx, { note })`: needs a draft that differs from the live set, a change note, nothing that
- *    judges the person, and the evaluation set at or above the target, re-run here on the server (never a client's
- *    result). The draft becomes the live version (live + 1) with its note and result; the old live one is archived.
+ *    judges the person, every starter example passing (`starters_failing`) and the operator's own examples at or
+ *    above the target (`below_target`), re-run here on the server (never a client's result). The draft becomes the live version (live + 1) with its note and result; the old live one is archived.
  *    Pauses AI ratings (reason `question_set`) in the same mutation.
  *  - `addExample` / `editExample` / `removeExample`: the operator's synthetic examples (core `checkExample`: must be
- *    marked `synthetic: true`). Starters live in code and can't be edited or removed. Audited.
+ *    marked `synthetic: true`; a copy of a starter or another example is refused, `duplicate_example`). Starters live in code and can't be edited or removed. Audited.
  *  - Notices: "How AI ratings work is changing" goes to every approved company's Admins and to the candidates whose
  *    evidence is shared where ratings are on, through NT1's outbox. NT1 doesn't exist yet, so nothing is sent and the
  *    history says nothing about notices. TODO(NT1).
  * No function takes, reads, stores or returns a key or secret.
  */
 
-export type JudgmentSettings = { provider: string; model: string; questionSetVersion: number; yes: number; no: number };
+export type JudgmentSettings =
+  | { ok: true; provider: string; model: string; questionSetVersion: number; yes: number; no: number }
+  | { ok: false; problem: SettingsProblem | "question_set_invalid" };
 export type LiveQuestionSet = { version: number; questions: Record<string, string>; anchors: string[] };
 export type ExampleInput = { question: string; input: string; expect: string; synthetic: boolean };
 
@@ -110,10 +117,18 @@ export async function liveQuestionSet(ctx: QueryCtx): Promise<LiveQuestionSet> {
   return { version: row.version, questions: { ...row.questions }, anchors: [...row.anchors] };
 }
 
+/**
+ * The settings in force, re-checked: a stored provider that isn't available, a model off its list, thresholds out of
+ * bounds or a live question set that no longer passes the draft checks is a refusal. T2 must stop on `ok: false` and
+ * judge nothing; there is no fallback to the defaults.
+ */
 export async function judgmentSettings(ctx: QueryCtx): Promise<JudgmentSettings> {
   const config = await currentConfig(ctx);
+  const inForce = checkSettingsInForce(config);
+  if ("problem" in inForce) return { ok: false, problem: inForce.problem };
   const live = await liveQuestionSet(ctx);
-  return { provider: config.provider, model: config.model, questionSetVersion: live.version, yes: config.yes, no: config.no };
+  if ("problem" in checkQuestionSetDraft({ questions: live.questions, anchors: live.anchors })) return { ok: false, problem: "question_set_invalid" };
+  return { ok: true, provider: inForce.provider, model: inForce.model, questionSetVersion: live.version, yes: inForce.yes, no: inForce.no };
 }
 
 /** The operator's examples, oldest first. One past the cap is read, so a set over the cap (only a bug) is seen. */
@@ -128,14 +143,13 @@ const checkedRow = (row: Doc<"evaluationCases">): EvaluationExample | null => {
   return "problem" in checked ? null : checked;
 };
 
-/** Runs the starters and the operator's examples under the wording; a row that fails the checks fails the run. */
+/**
+ * Runs the starters (core adds them; every one must pass) and the operator's examples (at or above the target) under
+ * the wording. A row that fails the checks is passed as null and counts as a failure.
+ */
 function evaluate(rows: readonly Doc<"evaluationCases">[], wording: Partial<Record<QuestionKey, string>>) {
   const checked = rows.map(checkedRow);
-  const valid = checked.filter((e): e is EvaluationExample => e !== null);
-  const run = runEvaluation([...STARTER_EXAMPLES, ...valid], wording);
-  const total = STARTER_EXAMPLES.length + rows.length;
-  const passed = run.passed;
-  return { run, checked, passed, total, meetsTarget: run.meetsTarget && valid.length === rows.length };
+  return { checked, run: runEvaluation(checked, wording) };
 }
 
 // ---------- the operator's reads ----------
@@ -198,6 +212,8 @@ export type JudgmentItem = {
   result?: string | null;
   pass?: boolean;
   meetsTarget?: boolean;
+  startersPassed?: number;
+  startersTotal?: number;
 };
 
 /** One list item as an operator payload of the one item type, so a list of different items type-checks. */
@@ -243,7 +259,9 @@ export async function readQuestionSets(ctx: MutationCtx) {
   });
 }
 
-type RunView = { kind: "evaluation"; status: "live" | "draft"; passed: number; total: number; meetsTarget: boolean };
+type RunView = {
+  kind: "evaluation"; status: "live" | "draft"; passed: number; total: number; startersPassed: number; startersTotal: number; meetsTarget: boolean;
+};
 type ExampleView = {
   kind: "example";
   _id: Id<"evaluationCases"> | null;
@@ -265,21 +283,23 @@ export async function readEvaluation(ctx: MutationCtx) {
     const [draft] = await draftRows(ctx);
     const wording = draft ? draft.questions : (await liveQuestionSet(ctx)).questions;
     const rows = (await exampleRows(ctx)).slice(0, EXAMPLES_MAX);
-    const { run, checked, passed, total, meetsTarget } = evaluate(rows, wording);
+    const { run, checked } = evaluate(rows, wording);
     await appendAudit(ctx, { actorId: actor.userId, action: "judgment.read", targetKind: "judgment", targetId: "evaluation" });
-    const summary: RunView = { kind: "evaluation", status: draft ? "draft" : "live", passed, total, meetsTarget };
+    const summary: RunView = {
+      kind: "evaluation", status: draft ? "draft" : "live", passed: run.passed, total: run.total,
+      startersPassed: run.startersPassed, startersTotal: run.startersTotal, meetsTarget: run.meetsTarget,
+    };
     const fields = ["kind", "_id", "starter", "questionKey", "exampleInput", "expected", "result", "pass"] as const;
     const starters: ExampleView[] = STARTER_EXAMPLES.map((e, i) => ({
       kind: "example", _id: null, starter: true, questionKey: e.question, exampleInput: e.input, expected: e.expect, result: run.results[i]!.answer, pass: run.results[i]!.pass,
     }));
-    let next = STARTER_EXAMPLES.length;
     const own: ExampleView[] = rows.map((row, i) => {
       const e = checked[i];
       if (!e) return { kind: "example", _id: row._id, starter: false, questionKey: null, exampleInput: null, expected: null, result: null, pass: false };
-      const r = run.results[next++]!;
+      const r = run.results[STARTER_EXAMPLES.length + i]!;
       return { kind: "example", _id: row._id, starter: false, questionKey: e.question, exampleInput: e.input, expected: e.expect, result: r.answer, pass: r.pass };
     });
-    return [item(capability, summary, ["kind", "status", "passed", "total", "meetsTarget"]), ...[...starters, ...own].map((v) => item(capability, v, fields))];
+    return [item(capability, summary, ["kind", "status", "passed", "total", "startersPassed", "startersTotal", "meetsTarget"]), ...[...starters, ...own].map((v) => item(capability, v, fields))];
   });
 }
 
@@ -393,7 +413,7 @@ export async function discardQuestionSetDraft(ctx: MutationCtx): Promise<void> {
 
 /**
  * (operator.aiConfig, judgment) Publish the draft: it must differ from the live set, carry a change note, pass the
- * person rule again and pass the evaluation set (starters and the operator's examples) at or above the target, run here.
+ * person rule again, pass every starter example and hold the operator's own examples at or above the target, run here.
  * It becomes the next live version with its note and result, the old live version is archived, and AI ratings are
  * paused in the same mutation. Audited.
  */
@@ -411,7 +431,8 @@ export async function publishQuestionSet(ctx: MutationCtx, input: { note: string
     if ("problem" in checked) return fail(checked.problem);
     const rows = await exampleRows(ctx);
     if (rows.length > EXAMPLES_MAX) return fail("too_many_examples");
-    const result = evaluate(rows, checked.questions);
+    const { run: result } = evaluate(rows, checked.questions);
+    if (!result.startersPass) return fail("starters_failing");
     if (!result.meetsTarget) return fail("below_target");
     const now = Date.now();
     const version = live.version + 1;
@@ -435,13 +456,19 @@ export async function publishQuestionSet(ctx: MutationCtx, input: { note: string
 
 // ---------- the evaluation set ----------
 
+/** A copy of a starter or of another of the operator's examples (`except` is the row being edited): it adds no evidence. */
+const isDuplicate = (e: EvaluationExample, rows: readonly Doc<"evaluationCases">[], except: Id<"evaluationCases"> | null) =>
+  STARTER_EXAMPLES.some((s) => sameExample(e, s)) || rows.some((r) => r._id !== except && sameExample(e, r));
+
 /** (operator.aiConfig, judgment) Add a synthetic example (core `checkExample`), up to the cap. Audited. */
 export async function addExample(ctx: MutationCtx, input: ExampleInput): Promise<void> {
   await operatorRead(ctx, { op: "operator.aiConfig", area: "judgment" }, async (capability) => {
     const actor = requireActor(capability);
     const checked = checkExample(input);
     if ("problem" in checked) return fail(checked.problem);
-    if ((await exampleRows(ctx)).length >= EXAMPLES_MAX) return fail("too_many_examples");
+    const rows = await exampleRows(ctx);
+    if (isDuplicate(checked, rows, null)) return fail("duplicate_example");
+    if (rows.length >= EXAMPLES_MAX) return fail("too_many_examples");
     const now = Date.now();
     const id = await ctx.db.insert("evaluationCases", { ...checked, synthetic: true, createdBy: actor.userId, createdAt: now, updatedAt: now });
     await appendAudit(ctx, { actorId: actor.userId, action: "judgment.example.add", targetKind: "evaluationCase", targetId: id, reason: checked.question });
@@ -457,6 +484,7 @@ export async function editExample(ctx: MutationCtx, input: ExampleInput & { id: 
     if (!row) return fail("not_found");
     const checked = checkExample(input);
     if ("problem" in checked) return fail(checked.problem);
+    if (isDuplicate(checked, await exampleRows(ctx), row._id)) return fail("duplicate_example");
     await ctx.db.patch(row._id, { ...checked, synthetic: true, updatedAt: Date.now() });
     await appendAudit(ctx, { actorId: actor.userId, action: "judgment.example.edit", targetKind: "evaluationCase", targetId: row._id, reason: checked.question });
     return null;

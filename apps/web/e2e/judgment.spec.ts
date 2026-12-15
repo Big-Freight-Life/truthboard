@@ -54,7 +54,7 @@ test('an operator changes thresholds within bounds, publishes a question set wit
     await example.getByLabel(/This example is made up/).check();
     await example.getByRole('button', { name: 'Add example' }).click();
     await expect(page.locator('tr[data-example=own]')).toContainText('Ranks this applicant above the rest.');
-    await expect(page.locator('#jm-eval-summary')).toHaveText('On the live set: 9 of 9 pass (100%). Target 90%. Meets the target.');
+    await expect(page.locator('#jm-eval-summary')).toHaveText('On the live set: Starter examples: 22 of 22 pass (all must pass). Your examples: 1 of 1 pass (100%; target 90%). Meets the target.');
   } finally {
     clearJudgment();
     clearRatings();

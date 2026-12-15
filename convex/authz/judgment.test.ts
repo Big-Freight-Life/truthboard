@@ -3,6 +3,7 @@ import {
   ANCHORS_V1, CONFIG_TEXT_MAX, EXAMPLES_MAX, QUESTION_KEYS, QUESTION_SET_V1, STARTER_EXAMPLES,
 } from "@truthboard/core";
 import { api } from "../_generated/api";
+import * as settingsModule from "../judgment/settings";
 import { judgmentSettings, liveQuestionSet } from "./judgment";
 import { buildWorld, who } from "./world.test-helper";
 import schema from "../schema";
@@ -68,7 +69,7 @@ describe("JM1 settings", () => {
     const w = await buildWorld();
     expect(await op(w).mutation(j.readConfig, {})).toEqual(DEFAULT_CONFIG);
     expect(await audits(w)).toEqual([expect.objectContaining({ actorId: w.ids.operator, action: "judgment.read", targetKind: "judgment", targetId: "config" })]);
-    expect(await w.t.run((ctx) => judgmentSettings(ctx))).toEqual({ provider: "jev", model: "jev-1.14.0", questionSetVersion: 1, yes: 0.7, no: 0.3 });
+    expect(await w.t.run((ctx) => judgmentSettings(ctx))).toEqual({ ok: true, provider: "jev", model: "jev-1.14.0", questionSetVersion: 1, yes: 0.7, no: 0.3 });
     expect(await w.t.run((ctx) => liveQuestionSet(ctx))).toEqual({ version: 1, questions: { ...QUESTION_SET_V1 }, anchors: [...ANCHORS_V1] });
   });
 
@@ -87,6 +88,54 @@ describe("JM1 settings", () => {
     }
     const payloads: object[] = [(await op(w).mutation(j.readConfig, {})) as object, ...(await op(w).mutation(j.readQuestions, {})) as unknown as object[], ...(await op(w).mutation(j.readExamples, {})) as unknown as object[]];
     for (const payload of payloads) for (const field of Object.keys(payload)) expect(field).not.toMatch(KEYISH);
+    // Every exported function's argument validator, field names at any depth.
+    const argNames = (node: unknown): string[] => {
+      if (typeof node !== "object" || node === null) return [];
+      const n = node as { type?: string; value?: unknown };
+      const own = n.type === "object" && typeof n.value === "object" && n.value !== null ? Object.keys(n.value) : [];
+      return [...own, ...Object.values(node).flatMap(argNames)];
+    };
+    const functions = Object.entries(settingsModule).filter(([, f]) => typeof (f as { exportArgs?: unknown }).exportArgs === "function");
+    expect(functions.map(([name]) => name).sort()).toEqual([
+      "addExample", "discardDraft", "editExample", "publish", "readConfig", "readExamples", "readQuestions", "removeExample",
+      "saveDraft", "setLimits", "setModel", "setThresholds", "startDraft",
+    ]);
+    const names = functions.flatMap(([name, f]) => argNames(JSON.parse((f as unknown as { exportArgs: () => string }).exportArgs())).map((a) => `${name}.${a}`));
+    expect(names).toContain("setModel.provider");
+    for (const name of names) expect(name).not.toMatch(KEYISH);
+  });
+
+  it("keeps the stored question wording's fields equal to the question keys", () => {
+    const questions = (schema.tables.questionSets as unknown as { validator: { fields: { questions: { fields: Record<string, unknown> } } } }).validator.fields.questions;
+    expect(Object.keys(questions.fields)).toEqual([...QUESTION_KEYS]);
+  });
+
+  it("refuses stored settings an operator couldn't set, with no fallback: T2 must stop", async () => {
+    const w = await buildWorld();
+    const stored = (fields: Record<string, unknown>) => w.t.run(async (ctx) => {
+      for (const row of await ctx.db.query("judgmentConfig").collect()) await ctx.db.delete(row._id);
+      await ctx.db.insert("judgmentConfig", { provider: "jev", model: "jev-1.14.0", yes: 0.7, no: 0.3, dailyCap: 500, monthlyBudget: 200, updatedBy: w.ids.operator, updatedAt: 1, ...fields } as never);
+    });
+    const settings = () => w.t.run((ctx) => judgmentSettings(ctx));
+    for (const [fields, problem] of [
+      [{ provider: "gemini" }, "provider_unavailable"],
+      [{ provider: "gemini", model: "gemini-decision-1" }, "provider_unavailable"],
+      [{ provider: "openai" }, "unknown_provider"],
+      [{ model: "jev-1.13.0" }, "unknown_model"],
+      [{ yes: 0.95 }, "yes_out_of_bounds"],
+      [{ no: 0.5 }, "no_out_of_bounds"],
+      [{ yes: 0.705 }, "too_precise"],
+    ] as const) {
+      await stored(fields);
+      expect(await settings(), JSON.stringify(fields)).toEqual({ ok: false, problem });
+    }
+    await stored({});
+    expect(await settings()).toMatchObject({ ok: true, provider: "jev", model: "jev-1.14.0", yes: 0.7, no: 0.3 });
+    // A live question set that no longer passes the draft checks (only a bug could store one) is refused too.
+    await w.t.run((ctx) => ctx.db.insert("questionSets", {
+      status: "live", version: 2, questions: { ...QUESTION_SET_V1, ranksPerson: "Rank them" }, anchors: [...ANCHORS_V1], createdBy: w.ids.operator, createdAt: 1, updatedAt: 1,
+    } as never));
+    expect(await settings()).toEqual({ ok: false, problem: "question_set_invalid" });
   });
 });
 
@@ -230,11 +279,39 @@ describe("JM1 publishing a question set", () => {
     expect(await actions(w)).not.toContain("judgment.publish");
   });
 
-  it("refuses a draft below the evaluation target, run on the server", async () => {
+  it("refuses a draft that fails a starter example, run on the server", async () => {
     const w = await buildWorld();
     await draft(w, { ...QUESTION_SET_V1, excerptSupportsClaim: "Is the excerpt long?" });
-    expect(await outcome(op(w).mutation(j.publish, { note: "Shorter wording." }))).toBe("below_target");
+    expect(await outcome(op(w).mutation(j.publish, { note: "Shorter wording." }))).toBe("starters_failing");
     expect(await w.t.run((ctx) => liveQuestionSet(ctx))).toMatchObject({ version: 1 });
+    expect(await pause(w)).toEqual([]);
+  });
+
+  it("refuses a draft that rewords any one question so its starters fail, whichever question", async () => {
+    const w = await buildWorld();
+    // judgesPerson had no starter before; now every question has at least one.
+    await draft(w, { ...QUESTION_SET_V1, judgesPerson: "Is the line positive?" });
+    expect(await outcome(op(w).mutation(j.publish, { note: "Softer." }))).toBe("starters_failing");
+    for (const key of ["contradiction", "vagueRequirement", "recommendsAction", "namesProtectedCharacteristic"]) {
+      await op(w).mutation(j.saveDraft, { questions: { ...QUESTION_SET_V1, [key]: "Is the line positive?" }, anchors: [...ANCHORS_V1] });
+      expect(await outcome(op(w).mutation(j.publish, { note: "Softer." })), key).toBe("starters_failing");
+    }
+    expect(await w.t.run((ctx) => liveQuestionSet(ctx))).toMatchObject({ version: 1 });
+    expect(await pause(w)).toEqual([]);
+  });
+
+  it("can't be diluted: 200 easy examples don't outvote failing starters", async () => {
+    const w = await buildWorld();
+    await w.t.run(async (ctx) => {
+      for (let i = 0; i < EXAMPLES_MAX; i++) {
+        await ctx.db.insert("evaluationCases", { question: "ranksPerson", input: `An easy made-up line, number ${i}.`, expect: "unsettled", synthetic: true, createdBy: w.ids.operator, createdAt: i, updatedAt: i });
+      }
+    });
+    // Every question loses its concept: every starter answers unsettled and fails; every own example passes.
+    await draft(w, Object.fromEntries(QUESTION_KEYS.map((k) => [k, "Is the line long?"])));
+    const items = (await op(w).mutation(j.readExamples, {})) as unknown as Record<string, unknown>[];
+    expect(items[0]).toEqual({ kind: "evaluation", status: "draft", passed: 200, total: 222, startersPassed: 0, startersTotal: 22, meetsTarget: false });
+    expect(await outcome(op(w).mutation(j.publish, { note: "Shorter." }))).toBe("starters_failing");
     expect(await pause(w)).toEqual([]);
   });
 
@@ -248,10 +325,11 @@ describe("JM1 publishing a question set", () => {
   it("counts a stored example that no longer passes the checks as a failure, whatever the pass rate", async () => {
     const w = await buildWorld();
     for (let i = 0; i < 10; i++) await op(w).mutation(j.addExample, { ...example, input: `Ranks this applicant above the rest, take ${i}.` });
-    // A row written around the checks (only a bug could): it holds a link. 18 of 19 would be above the target.
+    // A row written around the checks (only a bug could): it holds a link.
     await w.t.run((ctx) => ctx.db.insert("evaluationCases", { question: "ranksPerson", input: "Ranked best at https://example.com today.", expect: "yes", synthetic: true, createdBy: w.ids.operator, createdAt: 99, updatedAt: 99 }));
     const items = (await op(w).mutation(j.readExamples, {})) as unknown as Record<string, unknown>[];
-    expect(items[0]).toEqual({ kind: "evaluation", status: "live", passed: 18, total: 19, meetsTarget: false });
+    // 10 of 11 own (91%) would meet the target; the bad row keeps it below.
+    expect(items[0]).toEqual({ kind: "evaluation", status: "live", passed: 32, total: 33, startersPassed: 22, startersTotal: 22, meetsTarget: false });
     expect(items.at(-1)).toEqual(expect.objectContaining({ kind: "example", starter: false, questionKey: null, exampleInput: null, pass: false }));
     await draft(w);
     expect(await outcome(op(w).mutation(j.publish, { note: "Clearer ranking question." }))).toBe("below_target");
@@ -275,10 +353,10 @@ describe("JM1 publishing a question set", () => {
     expect(await w.t.run((ctx) => liveQuestionSet(ctx))).toEqual({ version: 2, questions: clearer, anchors: [...ANCHORS_V1] });
     expect(await w.t.run((ctx) => judgmentSettings(ctx))).toMatchObject({ questionSetVersion: 2 });
     const rows = await w.t.run((ctx) => ctx.db.query("questionSets").collect());
-    expect(rows).toEqual([expect.objectContaining({ status: "live", version: 2, changeNote: "Clearer ranking question.", evaluation: { passed: 8, total: 8 }, publishedBy: w.ids.operator })]);
+    expect(rows).toEqual([expect.objectContaining({ status: "live", version: 2, changeNote: "Clearer ranking question.", evaluation: { passed: 22, total: 22 }, publishedBy: w.ids.operator })]);
     expect(await pause(w)).toEqual([expect.objectContaining({ paused: true, reason: "question_set" })]);
     expect(await audits(w)).toEqual(expect.arrayContaining([
-      expect.objectContaining({ action: "judgment.publish", targetKind: "judgment", targetId: "questionSet", reason: "v2, 8 of 8: Clearer ranking question." }),
+      expect.objectContaining({ action: "judgment.publish", targetKind: "judgment", targetId: "questionSet", reason: "v2, 22 of 22: Clearer ranking question." }),
       expect.objectContaining({ action: "ratings.pause", reason: "question_set" }),
     ]));
     expect(await op(w).mutation(j.readConfig, {})).toMatchObject({ version: 2, hasDraft: false });
@@ -301,16 +379,39 @@ describe("JM1 publishing a question set", () => {
 });
 
 describe("JM1 the evaluation set: synthetic only", () => {
+  it("refuses a copy of a starter or of another example, and a phone number or ID, but lets an edit keep its own text", async () => {
+    const w = await buildWorld();
+    const starter = STARTER_EXAMPLES[0]!;
+    expect(await outcome(op(w).mutation(j.addExample, { ...starter, input: `  ${starter.input.toUpperCase()} `, synthetic: true }))).toBe("duplicate_example");
+    await op(w).mutation(j.addExample, example);
+    expect(await outcome(op(w).mutation(j.addExample, { ...example, input: example.input.toLowerCase() }))).toBe("duplicate_example");
+    // The same input under another question isn't a copy.
+    expect(await outcome(op(w).mutation(j.addExample, { ...example, question: "judgesPerson", expect: "no" }))).toBe("ok");
+    expect(await outcome(op(w).mutation(j.addExample, { ...example, input: "Call 555-123-4567 to rank them." }))).toBe("has_phone_or_id");
+    expect(await outcome(op(w).mutation(j.addExample, { ...example, input: "Ranks employee 12345678 first." }))).toBe("has_phone_or_id");
+    const other = { ...example, input: "Puts this applicant first of all." };
+    await op(w).mutation(j.addExample, other);
+    const [first, , second] = await w.t.run((ctx) => ctx.db.query("evaluationCases").collect());
+    expect(await outcome(op(w).mutation(j.editExample, { ...example, id: second!._id }))).toBe("duplicate_example");
+    expect(await outcome(op(w).mutation(j.editExample, { ...starter, synthetic: true, id: second!._id }))).toBe("duplicate_example");
+    expect(await outcome(op(w).mutation(j.editExample, { ...example, expect: "no", id: first!._id }))).toBe("ok");
+    expect(await w.t.run((ctx) => ctx.db.get(second!._id))).toMatchObject({ input: other.input });
+  });
+
   it("lists the starters first with their simulated results, then the operator's examples", async () => {
     const w = await buildWorld();
     await op(w).mutation(j.addExample, example);
     const items = (await op(w).mutation(j.readExamples, {})) as unknown as Record<string, unknown>[];
-    expect(items[0]).toEqual({ kind: "evaluation", status: "live", passed: 9, total: 9, meetsTarget: true });
+    expect(items[0]).toEqual({ kind: "evaluation", status: "live", passed: 23, total: 23, startersPassed: 22, startersTotal: 22, meetsTarget: true });
     const examples = items.slice(1);
     expect(examples.slice(0, STARTER_EXAMPLES.length)).toEqual(STARTER_EXAMPLES.map((e) => ({
       kind: "example", _id: null, starter: true, questionKey: e.question, exampleInput: e.input, expected: e.expect, result: e.expect, pass: true,
     })));
     expect(examples[STARTER_EXAMPLES.length]).toEqual(expect.objectContaining({ kind: "example", starter: false, questionKey: "ranksPerson", exampleInput: example.input, expected: "yes", result: "yes", pass: true }));
+    // A second, failing one: each own example is matched to its own result, not a starter's.
+    await op(w).mutation(j.addExample, { ...example, question: "evidencePresent", input: "Lists the work done here.", expect: "yes" });
+    const again = ((await op(w).mutation(j.readExamples, {})) as unknown as Record<string, unknown>[]).slice(1);
+    expect(again[STARTER_EXAMPLES.length + 1]).toEqual(expect.objectContaining({ starter: false, questionKey: "evidencePresent", expected: "yes", result: "no", pass: false }));
   });
 
   it("refuses an example not marked synthetic, or one with a link, and audits the ones it keeps", async () => {
