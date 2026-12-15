@@ -29,6 +29,7 @@ export const exportData = query({
       createdAt: u.createdAt, expiresAt: u.expiresAt, consumedAt: u.consumedAt ?? null,
     }));
     const notifications = await readSavedNotificationPrefs(ctx, await requireSelfNotifications(ctx));
+    // TODO(S6, export): decide whether the screening records (`fileScans`: scanner, result, date) belong in the export.
     return { format: EXPORT_FORMAT, exportedAt: Date.now(), ...(await exportProtected(ctx, capability)), sources, excerpts, receipts, uploads, notifications };
   },
 });
