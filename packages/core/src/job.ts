@@ -136,8 +136,10 @@ export type PersonCategory = "age" | "fit" | "personality" | "personal" | "appea
 
 /** Under, over and their kin, before a number that may be an age. */
 const AGE_COMPARE = String.raw`(?:under|over|below|above|younger than|older than)`;
+/** A spelled-out number from twenty to ninety-nine. */
+const SPELLED_AGE = String.raw`(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[- ](?:one|two|three|four|five|six|seven|eight|nine))?`;
 /** A two-digit number or a spelled-out one from twenty to ninety-nine. */
-const AGE_NUMBER = String.raw`(?:\d{2}|(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[- ](?:one|two|three|four|five|six|seven|eight|nine))?)`;
+const AGE_NUMBER = String.raw`(?:\d{2}|${SPELLED_AGE})`;
 /** Short words ending in "s" that are not plural nouns, so "over 50 is too old" is not read as a count. */
 const NOT_A_NOUN = String.raw`(?:is|was|has|as|us|this|its|his|hers|ours|plus|less|unless|across|always|perhaps|thus|yes|does)`;
 /**
@@ -155,18 +157,30 @@ const COUNT_OR_MEASURE = String.raw`(?![\s+]*(?:%|(?:years?|yrs)\b(?![\s-]*olds?
 const YEARS_OF_WORK = String.raw`(?:years?|yrs)\b(?=\s*['’]|\s+(?:of|in|at|on|with|experience|exp|working|building|doing|leading|managing|professional|relevant|hands-on)\b)`;
 /** A unit after a number that follows a person, so "new hires under 90 days" and "candidates under 50 miles" are not ages. */
 const PERSON_UNIT = String.raw`(?![\s+]*(?:%|${YEARS_OF_WORK}|(?:${MEASURE_UNITS})\b))`;
-/** A unit, "of", a slash ("50/50") or a plural noun other than years, after a number that follows a person ("of age" is an age word). */
-const PERSON_COUNT = String.raw`(?![\s+]*(?:%|/|${YEARS_OF_WORK}|(?:of|${MEASURE_UNITS})\b|(?!(?:${NOT_A_NOUN}|years|yrs)\b)[a-z]+s\b))`;
+/**
+ * Up to two words before the noun or unit of a count ("10-15 team members", "20-30 inbound tickets", "15-20 vacation
+ * days"), but never a preference, limit or age word ("25-35 preferred as interns" is an age).
+ */
+const COUNT_LEAD = String.raw`(?!(?:only|prefer\w*|ideal\w*|are|is|be|who|or|and|to|than|under|over|younger|older|years?|yrs|olds?|of|aged?|ages)\b)[a-z]+\s+`;
+/**
+ * A unit, "of", a slash ("50/50") or a plural noun other than years, after a number that follows a person, perhaps with
+ * up to two words first ("of age" is an age word).
+ */
+const PERSON_COUNT = String.raw`(?![\s+]*(?:%|/|${YEARS_OF_WORK}|(?:${COUNT_LEAD}){0,2}(?:(?:of|${MEASURE_UNITS})\b|(?!(?:${NOT_A_NOUN}|years|yrs)\b)[a-z]+s\b)))`;
 /** A person, before under/over N: then the number is an age unless a unit follows ("candidates over 50 need not apply"). */
 const PERSON_BEFORE = String.raw`(?:anyone|anybody|someone|somebody|nobody|everyone|people|persons?|candidates?|applicants?|hires?|workers?|individuals?|graduates?|those|men|women)`;
 /** A two-digit number that is not part of money, a longer number or a decimal ("$50-60", "2020", "1.25"). */
 const TWO_DIGITS = String.raw`(?<![$£€¥\d.,])\d{2}(?![\d.,]?\d)`;
+/** A two-digit or spelled-out age after a person ("28", "twenty-eight"). */
+const PERSON_NUMBER = String.raw`(?:${TWO_DIGITS}|${SPELLED_AGE})`;
 /**
- * A person and, within three words in the same sentence, a two-digit range ("25-35", "25 to 35"), "NN+" or "who are
- * NN", with no count or measure after it: "Applicants 25-35 only", "We want people who are 28", "Candidates 21+".
- * Not "you will work 32-40 hours", "candidates with 20+ years of experience" or "you'll lead 10-15 engineers".
+ * A person noun and, within three words in the same sentence, a two-digit or spelled-out range ("25-35", "25 to 35",
+ * "twenty to thirty"), "NN+" or "who are NN", with no count or measure after it: "Applicants 25-35 only", "We want
+ * people who are 28", "Candidates 21+". "NN+ years" is experience unless "old" follows. "You" counts only as "you are
+ * NN" or "you're NN", so duty text ("you will handle 20-30 inbound tickets") is not an age. Not "candidates with 20+
+ * years of experience" or "hires get 15-20 paid vacation days".
  */
-const PERSON_AGE_NUMBER = String.raw`(?:${PERSON_BEFORE}|you)(?:[^\w.;!?\n]+[\w'’-]+){0,3}?[^\w.;!?\n]+(?:${TWO_DIGITS}\s*(?:-|–|—|to)\s*${TWO_DIGITS}${PERSON_COUNT}|${TWO_DIGITS}(?=\s*\+${PERSON_COUNT})|(?:who\s+(?:are|is)|are|is|be)\s+${TWO_DIGITS}${PERSON_COUNT})`;
+const PERSON_AGE_NUMBER = String.raw`(?:${PERSON_BEFORE}(?:[^\w.;!?\n]+[\w'’-]+){0,3}?[^\w.;!?\n]+(?:${TWO_DIGITS}\s*(?:-|–|—|to)\s*${TWO_DIGITS}${PERSON_COUNT}|${SPELLED_AGE}(?:\s*[–—]\s*|\s+(?:-|to)\s+)${SPELLED_AGE}${PERSON_COUNT}|${TWO_DIGITS}(?=\s*\+(?!\s*(?:years?|yrs)\b(?![\s-]*olds?\b))${PERSON_COUNT})|(?:who\s+(?:are|is)|are|is|be)\s+${PERSON_NUMBER}${PERSON_COUNT})|you(?:\s+are|['’]re)\s+${PERSON_NUMBER}${PERSON_COUNT})`;
 const DECADES = String.raw`(?:twenties|thirties|forties|fifties|sixties|seventies|eighties|nineties|[2-9]0s)`;
 
 /**

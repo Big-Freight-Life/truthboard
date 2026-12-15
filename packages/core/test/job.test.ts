@@ -564,6 +564,7 @@ describe("the clarity check", () => {
         "We hire regardless of age. Ideally, candidates are around thirty-five.",
         "We hire regardless of age. Must be under 30.",
         "We hire regardless of age. 21+ only.",
+        "People of all ages are welcome. Twenty to thirty is our sweet spot.",
       ]) {
         expect(blocks(s), s).toBe(true);
       }
@@ -603,6 +604,13 @@ describe("the clarity check", () => {
         "Hires 25 to 35 year olds.",
         "Ideal candidates are 25-35.",
         "Ideally you are 28.",
+        "You're 28, ideally.",
+        "You are twenty-eight, ideally.",
+        "Candidates 25-35 preferred as interns.",
+        "Candidates 21+ years old.",
+        "Applicants twenty to thirty.",
+        "Applicants twenty-five to thirty-five only.",
+        "We want people who are twenty-eight.",
         "Applicants 25 to 35 of age.",
         "We hire regardless of age. Applicants 25 to 35 get priority.",
       ]) {
@@ -635,6 +643,25 @@ describe("the clarity check", () => {
         "You will earn $50-60 an hour.",
         "You will earn 50-60 an hour.",
         "You will earn 15-25.50 per hour.",
+        "Hires earn $50-60, depending on experience.",
+        "Hires earn 15-25.50, depending on experience.",
+        "Hires handle 20+ inbound tickets.",
+        "Talk to applicants. 10 to 12 is the usual team size.",
+        "Candidates with 10-15 years' experience.",
+        "Pay starts at over 15 an hour.",
+        "Pay starts at over 15 per hour.",
+        // "you" counts only as "you are NN" / "you're NN"; a person noun's number may have two words before its noun.
+        "You will lead 10-15 team members.",
+        "You will handle 20-30 inbound tickets.",
+        "You'll make 40-50 outbound calls a day.",
+        "You will own 10-15 client accounts.",
+        "You will get 15-20 vacation days.",
+        "You will handle 20+ inbound tickets.",
+        "You will review 20 to 30 pull requests a week.",
+        "Hires get 15-20 paid vacation days.",
+        "Candidates with 20+ years.",
+        "Someone with 15+ yrs.",
+        "You are twenty minutes from downtown.",
       ]) {
         expect(blocks(s), s).toBe(false);
       }
