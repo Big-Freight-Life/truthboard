@@ -168,7 +168,13 @@ describe("the candidate policy: hidden from employers until accepted", () => {
     expect(await status(w, "candidate")).toMatchObject({ due: false, accepted: { version: "1.0" } });
     await publish(w, "candidate", "1.1");
     expect(await status(w, "candidate")).toMatchObject({ due: true, current: { version: "1.1", summary: SUMMARY, effective: "2027-01-15" }, accepted: { version: "1.0" } });
-    expect(await w.t.run((ctx) => candidateGate(ctx, { companyId: w.ids.company, jobId: w.ids.job, candidateId: w.ids.candidate }))).toBe("policy_not_accepted");
+    const gate = () => w.t.run((ctx) => candidateGate(ctx, { companyId: w.ids.company, jobId: w.ids.job, candidateId: w.ids.candidate }));
+    expect(await gate()).toBe("policy_not_accepted");
+    // Accepting the newer version counts: the newest acceptance is the one checked, not the first.
+    await accept(w, "candidate", "candidate", "1.1");
+    expect(await status(w, "candidate")).toMatchObject({ due: false, accepted: { version: "1.1" } });
+    expect(await gate()).not.toBe("policy_not_accepted");
+    expect((await rows(w)).acceptances.map((a) => a.version)).toEqual(["1.0", "1.1"]);
   });
 
   it("is never implied: finishing onboarding after a version is published doesn't accept it", async () => {
