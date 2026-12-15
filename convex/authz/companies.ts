@@ -29,7 +29,7 @@ import { authorize } from "./index";
 import { requireCompanyAdmin } from "./employer";
 import { approveSingleCompany, instanceMode, singleInstanceCompany, singleModeSetupClosed } from "./instance";
 import { appendAudit } from "./logs";
-import { gettingStartedDismissed } from "./workspace";
+import { activeMembership, gettingStartedDismissed } from "./workspace";
 
 /**
  * J1: company setup, domain verification and the team (spec 6 step 2, 6b; build plan J1; prototype company.js).
@@ -418,7 +418,9 @@ export async function companyHome(ctx: QueryCtx): Promise<CompanyHome> {
   if (setup.reason !== "already_member") return { state: "forbidden" };
   const self = await authorize(ctx, { op: "self.account" });
   if (!self.allowed) return { state: "forbidden" };
-  const membership = (await ctx.db.query("memberships").withIndex("by_user", (q) => q.eq("userId", self.capability.actor.userId)).collect()).find((m) => m.status === "active")!;
+  // (WS1 follow-up) A bounded read: an active membership past the scan is not found, and the caller gets the bare state.
+  const membership = await activeMembership(ctx, self.capability.actor.userId);
+  if (!membership) return { state: "forbidden" };
   const settings = await authorize(ctx, { op: "employer.companySettings", companyId: membership.companyId });
   if (settings.allowed) {
     const company = (await ctx.db.get(membership.companyId))!;

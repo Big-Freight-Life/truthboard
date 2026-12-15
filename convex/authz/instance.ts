@@ -82,12 +82,18 @@ async function settingsForWrite(ctx: QueryCtx): Promise<Doc<"instanceSettings"> 
   return rows[0] ?? null;
 }
 
-/** The settings row when it is the one, unambiguous row; else `null`. For readers. */
-/** (WS1) Maintenance is on: an explicit `true` on the one settings row. No row, or more than one, is off. */
+/**
+ * (WS1) Maintenance is on: an explicit `true` on the one settings row. No row is off. Two or more rows make the setting
+ * ambiguous, which every writer refuses (`instance_settings_ambiguous`), so maintenance fails closed: on for every
+ * candidate and employer page until the duplicate row is removed. The operator workspace stays open, as it always does.
+ */
 export async function maintenanceOn(ctx: QueryCtx): Promise<boolean> {
-  return (await settingsRow(ctx))?.maintenance === true;
+  const rows = await ctx.db.query("instanceSettings").withIndex("by_creation_time").take(2);
+  if (rows.length > 1) return true;
+  return rows[0]?.maintenance === true;
 }
 
+/** The settings row when it is the one, unambiguous row; else `null`. For readers. */
 async function settingsRow(ctx: QueryCtx): Promise<Doc<"instanceSettings"> | null> {
   const rows = await ctx.db.query("instanceSettings").withIndex("by_creation_time").take(2);
   return rows.length === 1 ? rows[0]! : null;
@@ -164,7 +170,7 @@ export async function readInstanceSettings(ctx: MutationCtx) {
       companyCount,
       companyId: row?.companyId ?? null,
       updatedAt: row?.updatedAt ?? null,
-      maintenance: row?.maintenance === true ? "on" : "off",
+      maintenance: (await maintenanceOn(ctx)) ? "on" : "off",
     };
     return operatorFields(capability, view, ["mode", "blocked", "companyCount", "companyId", "updatedAt", "maintenance"]);
   });
@@ -290,7 +296,7 @@ export async function publicInstance(ctx: QueryCtx): Promise<PublicInstance> {
     mode,
     instanceName: row?.instanceName ?? null,
     runFor: company?.status === "approved" ? { name: company.name, domain: company.domain ?? null } : null,
-    maintenance: row?.maintenance === true,
+    maintenance: await maintenanceOn(ctx),
   };
 }
 

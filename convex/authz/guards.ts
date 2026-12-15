@@ -113,6 +113,8 @@ export function pickOperatorFields<T extends Record<string, unknown>, K extends 
       const kind = own(tables.kinds, field) ? tables.kinds[field] : undefined;
       if (kind === "number") {
         if (typeof value !== "number" || !Number.isFinite(value)) return refuse("wrong_kind");
+      } else if (kind === "boolean") {
+        if (typeof value !== "boolean") return refuse("wrong_kind");
       } else if (kind === "id") {
         if (typeof value !== "string" || !DATABASE_ID.test(value)) return refuse("wrong_kind");
       } else if (kind === "enum") {
@@ -131,7 +133,7 @@ export function pickOperatorFields<T extends Record<string, unknown>, K extends 
 /**
  * The named fields of one row for an operator payload, the only way to make an `OperatorPayload`. Each field must be
  * on the operation's allow-list (`OPERATOR_FIELDS`) and never a name in `OPERATOR_NEVER`, and its value must be of its
- * kind (`OPERATOR_FIELD_KINDS`): a finite number, a database id, or a value on the operation's list for an enum field
+ * kind (`OPERATOR_FIELD_KINDS`): a finite number, a boolean, a database id, or a value on the operation's list for an enum field
  * (`OPERATOR_ENUMS`). No other string and no object or array passes, so free text cannot ride in an allowed field.
  * Refuses any capability that is not an operator's, for a rev 9 operator operation.
  */

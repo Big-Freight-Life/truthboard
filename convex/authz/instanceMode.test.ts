@@ -364,8 +364,9 @@ describe("the instance name and who the instance is run for (public)", () => {
       await ctx.db.insert("instanceSettings", { mode: "single", instanceName: "First", companyId: id });
       await ctx.db.insert("instanceSettings", { mode: "single", instanceName: "Second", companyId: id });
     });
-    expect(await w.t.query(api.instance.settings.instance, {})).toEqual({ mode: "multiple", instanceName: null, runFor: null, maintenance: false });
-    expect(await readSettings(w)).toMatchObject({ mode: "multiple", companyId: null, updatedAt: null });
+    // (WS1 follow-up) Maintenance fails closed on an ambiguous setting: on, as the status page shows.
+    expect(await w.t.query(api.instance.settings.instance, {})).toEqual({ mode: "multiple", instanceName: null, runFor: null, maintenance: true });
+    expect(await readSettings(w)).toMatchObject({ mode: "multiple", companyId: null, updatedAt: null, maintenance: "on" });
     expect(await outcome(create(w, "ana", ACME))).toBe("ok");
   });
 

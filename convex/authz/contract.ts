@@ -233,9 +233,11 @@ export const OPERATOR_FIELD_KINDS = Object.freeze({
   mode: "enum",
   blocked: "enum",
   companyCount: "number",
-  // WS1: Operator Home's rows: which queue, how many items are open, and the oldest one's age (`ageDays`).
+  // WS1: Operator Home's rows: which queue, how many items are open, whether that count stopped at the read cap, and
+  // the oldest one's age (`ageDays`).
   queue: "enum",
   openCount: "number",
+  capped: "boolean",
   // WS1: whether the operator turned maintenance on (instance settings).
   maintenance: "enum",
 } as const);
@@ -244,18 +246,23 @@ export type OperatorEnumField = { [F in OperatorField]: (typeof OPERATOR_FIELD_K
 
 /**
  * (Z2) The only row fields an operator payload may carry, per operation: kind, status, dates, age, assignee and
- * company. A slice that needs another field changes this list (and `OPERATOR_FIELD_KINDS`), which is security-owned
- * and reviewed. A name in `OPERATOR_NEVER` can never be added (a test enforces it).
+ * company. A slice that needs another field adds it to its own operation's list only (and to `OPERATOR_FIELD_KINDS`),
+ * never to the base list; both are security-owned and reviewed. A name in `OPERATOR_NEVER` can never be added (a test enforces it).
  */
-const OPERATOR_BASE_FIELDS = Object.freeze(Object.keys(OPERATOR_FIELD_KINDS) as OperatorField[]);
+export const OPERATOR_BASE_FIELDS: readonly OperatorField[] = Object.freeze([
+  "_id", "_creationTime", "kind", "type", "topic", "status", "outcome", "routedTo", "createdAt", "updatedAt", "receivedAt",
+  "dueAt", "extendedDueAt", "ageDays", "assigneeId", "companyId",
+] as OperatorField[]);
 export const OPERATOR_FIELDS: Readonly<Record<OperatorOperation, readonly OperatorField[]>> = Object.freeze({
-  "instance.settings": OPERATOR_BASE_FIELDS,
+  // IN1 and WS1 fields are this operation's own: the mode, why single is unavailable, the company count, maintenance.
+  "instance.settings": Object.freeze([...OPERATOR_BASE_FIELDS, "mode", "blocked", "companyCount", "maintenance"] as OperatorField[]),
   "operator.aiConfig": OPERATOR_BASE_FIELDS,
   "operator.support": OPERATOR_BASE_FIELDS,
   "operator.reports": OPERATOR_BASE_FIELDS,
   "operator.dataRequests": OPERATOR_BASE_FIELDS,
   "operator.policies": OPERATOR_BASE_FIELDS,
-  "operator.home": Object.freeze(["queue", "openCount", "ageDays"] as OperatorField[]),
+  // WS1: counts only.
+  "operator.home": Object.freeze(["queue", "openCount", "capped", "ageDays"] as OperatorField[]),
 });
 
 const values = (...list: string[]) => Object.freeze(list);
