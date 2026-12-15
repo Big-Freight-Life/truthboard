@@ -66,6 +66,23 @@ describe("FS1 orphan-file sweep", () => {
     expect(await sweep(t, now)).toEqual({ deleted: 0, more: false });
   });
 
+  it("never re-reads: full batches of kept files don't hide an orphan stored after them, and one cursor row is kept", async () => {
+    const t = convexTest(schema, modules);
+    const kept: Array<Awaited<ReturnType<typeof store>>> = [];
+    for (let i = 0; i < 2 * SWEEP_BATCH; i++) kept.push(await store(t, `k${i}`));
+    await t.run(async (ctx) => {
+      const candidateId = await insertUser(ctx, "candidate", "candidate");
+      for (const storageId of kept) await ctx.db.insert("sources", { candidateId, kind: "document", status: "ingested", storageId, byteSize: 2, originalName: "a.txt", documentType: "text", createdAt: 1 });
+    });
+    const orphan = await store(t, "orphan");
+    const now = later();
+    expect(await sweep(t, now)).toEqual({ deleted: 0, more: true });
+    expect(await sweep(t, now)).toEqual({ deleted: 0, more: true });
+    expect(await sweep(t, now)).toEqual({ deleted: 1, more: false });
+    expect(await exists(t, orphan)).toBe(false);
+    expect(await t.run((ctx) => ctx.db.query("storageSweeps").collect())).toHaveLength(1);
+  });
+
   it("reads at most a batch a step and says when more is left", async () => {
     const t = convexTest(schema, modules);
     for (let i = 0; i < SWEEP_BATCH + 3; i++) await store(t, `f${i}`);

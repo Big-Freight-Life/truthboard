@@ -1,9 +1,10 @@
 import { ConvexError, v } from "convex/values";
-import { internalAction, internalQuery, mutation } from "../_generated/server";
+import { internalAction, internalMutation, internalQuery, mutation } from "../_generated/server";
 import { internal } from "../_generated/api";
 import { requireCandidate } from "../authz/candidate";
 import { MAX_NEW_SOURCES_PER_DAY, MAX_SOURCES_PER_CANDIDATE } from "./sourceLimits";
-import { DOCUMENT_FAILURE_MESSAGES, MAX_DOCUMENT_BYTES, MAX_OPEN_UPLOAD_TICKETS, UPLOAD_TICKET_TTL_MS } from "./documentLimits";
+import { DOCUMENT_FAILURE_MESSAGES, MAX_OPEN_UPLOAD_TICKETS, SCREENING_WAITING_MESSAGE, UPLOAD_TICKET_TTL_MS } from "./documentLimits";
+import { configuredScanner, maxUploadBytes, screenUpload } from "./fileSafety";
 import { consumeOpenTicket, parseDocument, isCurrentDocumentSource, sanitizeOriginalName, extensionHint, withinUploadSize } from "./documentLogic";
 
 export const requestUpload = mutation({
@@ -33,14 +34,79 @@ export const registerUpload = mutation({
     const metadata = await ctx.db.system.get("_storage", storageId);
     if (!metadata) throw new ConvexError("file_unavailable");
     // Return, never throw, after deleting: a thrown error rolls the deletion back and the oversized file would stay.
-    if (!await withinUploadSize(metadata.size, MAX_DOCUMENT_BYTES, async () => { await ctx.storage.delete(storageId); })) return { status: "rejected" as const, reason: "file_too_large" as const };
+    if (!await withinUploadSize(metadata.size, maxUploadBytes(), async () => { await ctx.storage.delete(storageId); })) return { status: "rejected" as const, reason: "file_too_large" as const };
     const duplicate = await ctx.db.query("sources").withIndex("by_storage", (q) => q.eq("storageId", storageId)).first();
     // A file already behind a source is never deleted here, whoever asks: it may be someone's evidence.
     if (duplicate) throw new ConvexError("storage_id_already_registered");
     const name = sanitizeOriginalName(fileName);
-    const sourceId = await ctx.db.insert("sources", { candidateId, kind: "document", status: "pending", fetchGeneration: 1, fetchRequestedAt: now, storageId, contentHash: metadata.sha256, byteSize: metadata.size, originalName: name, documentType: extensionHint(name) ?? "text", createdAt: now });
-    await ctx.scheduler.runAfter(0, internal.candidate.documents.parseSource, { candidateId, sourceId, generation: 1 });
+    const sourceId = await ctx.db.insert("sources", { candidateId, kind: "document", status: "pending", fetchGeneration: 1, fetchRequestedAt: now, storageId, contentHash: metadata.sha256, byteSize: metadata.size, originalName: name, documentType: extensionHint(name) ?? "text", screening: "quarantined", createdAt: now });
+    // (FS1) Quarantined until screened: the type from its bytes, then the scanner. Only a clean original is parsed.
+    await ctx.scheduler.runAfter(0, internal.candidate.documents.screenSource, { candidateId, sourceId, generation: 1 });
     return { status: "pending" as const, sourceId };
+  },
+});
+
+const screeningValidator = v.union(
+  v.object({ outcome: v.literal("refused"), code: v.union(v.literal("too_large"), v.literal("unsupported_type"), v.literal("type_mismatch")) }),
+  v.object({ outcome: v.literal("clean"), type: v.union(v.literal("text"), v.literal("markdown"), v.literal("pdf")), scanner: v.string() }),
+  v.object({ outcome: v.literal("infected"), scanner: v.string(), signature: v.string() }),
+  v.object({ outcome: v.literal("waiting"), scanner: v.string(), result: v.union(v.literal("unavailable"), v.literal("error")) }),
+);
+
+/** (FS1) Screens a quarantined upload: reads its bytes once, privately, for the type check and the scanner only. */
+export const screenSource = internalAction({
+  args: { candidateId: v.id("users"), sourceId: v.id("sources"), generation: v.number() },
+  handler: async (ctx, args): Promise<string> => {
+    const source = await ctx.runQuery(internal.candidate.documents.getQuarantined, args);
+    if (!source || !source.storageId) return "discarded";
+    const file = await ctx.storage.get(source.storageId);
+    if (!file) return await ctx.runMutation(internal.candidate.sources.applyIngestion, { ...args, status: "failed", message: "The original file could not be read." });
+    const screening = await screenUpload(new Uint8Array(await file.arrayBuffer()), source.originalName ?? "", configuredScanner(process.env));
+    return await ctx.runMutation(internal.candidate.documents.recordScreening, { ...args, storageId: source.storageId, screening });
+  },
+});
+
+export const getQuarantined = internalQuery({
+  args: { candidateId: v.id("users"), sourceId: v.id("sources"), generation: v.number() },
+  handler: async (ctx, args) => {
+    const source = await ctx.db.get(args.sourceId);
+    if (!isCurrentDocumentSource(source, args.candidateId, args.generation) || source?.screening !== "quarantined") return null;
+    return source;
+  },
+});
+
+/**
+ * (FS1) Records a screening for the current quarantined upload, or discards it (the source was removed or refreshed).
+ * Refused and infected originals are deleted here; a clean one is released to the parser; otherwise it stays
+ * quarantined. Every scanner verdict, or the lack of one, is a `fileScans` row.
+ */
+export const recordScreening = internalMutation({
+  args: { candidateId: v.id("users"), sourceId: v.id("sources"), generation: v.number(), storageId: v.id("_storage"), screening: screeningValidator },
+  handler: async (ctx, { candidateId, sourceId, generation, storageId, screening }): Promise<string> => {
+    const source = await ctx.db.get(sourceId);
+    if (!isCurrentDocumentSource(source, candidateId, generation) || source?.screening !== "quarantined" || source.storageId !== storageId) return "discarded";
+    const now = Date.now();
+    if (screening.outcome === "refused") {
+      await ctx.storage.delete(storageId);
+      await ctx.db.patch(sourceId, { status: screening.code === "too_large" ? "failed" : "unreadable", failureMessage: DOCUMENT_FAILURE_MESSAGES[screening.code], storageId: undefined, screening: undefined });
+      return "refused";
+    }
+    const scan = { candidateId, sourceId, storageId, scanner: screening.scanner, at: now };
+    if (screening.outcome === "infected") {
+      await ctx.db.insert("fileScans", { ...scan, result: "infected", signature: screening.signature });
+      await ctx.storage.delete(storageId);
+      await ctx.db.patch(sourceId, { status: "failed", failureMessage: DOCUMENT_FAILURE_MESSAGES.infected, storageId: undefined, screening: undefined });
+      return "infected";
+    }
+    if (screening.outcome === "waiting") {
+      await ctx.db.insert("fileScans", { ...scan, result: screening.result });
+      await ctx.db.patch(sourceId, { failureMessage: SCREENING_WAITING_MESSAGE });
+      return "waiting";
+    }
+    await ctx.db.insert("fileScans", { ...scan, result: "clean" });
+    await ctx.db.patch(sourceId, { screening: "clean", documentType: screening.type, failureMessage: undefined });
+    await ctx.scheduler.runAfter(0, internal.candidate.documents.parseSource, { candidateId, sourceId, generation });
+    return "clean";
   },
 });
 
@@ -67,6 +133,10 @@ export const getSource = internalQuery({
   handler: async (ctx, args) => {
     const source = await ctx.db.get(args.sourceId);
     if (!isCurrentDocumentSource(source, args.candidateId, args.generation)) return null;
+    // (FS1) Only a released original, with a clean scan of that same stored file, is ever read for parsing.
+    if (source?.screening !== "clean" || !source.storageId) return null;
+    const scans = await ctx.db.query("fileScans").withIndex("by_storage", (q) => q.eq("storageId", source.storageId!)).take(50);
+    if (!scans.some((scan) => scan.sourceId === source._id && scan.result === "clean")) return null;
     return source;
   },
 });

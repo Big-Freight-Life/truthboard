@@ -24,8 +24,39 @@ export const ORPHAN_GRACE_MS = 2 * 60 * 60_000;
 export const SWEEP_BATCH = 100;
 
 /** Each says whether something still refers to a stored file. */
-export const STORAGE_REFERENCES: ReadonlyArray<(ctx: MutationCtx, storageId: Id<"_storage">) => Promise<boolean>> = [];
+export const STORAGE_REFERENCES: ReadonlyArray<(ctx: MutationCtx, storageId: Id<"_storage">) => Promise<boolean>> = Object.freeze([
+  // A document source (C2b-1): pending, ingested or quarantined. Removal and refusal delete the file themselves.
+  async (ctx: MutationCtx, storageId: Id<"_storage">) =>
+    (await ctx.db.query("sources").withIndex("by_storage", (q) => q.eq("storageId", storageId)).first()) !== null,
+]);
 
-export async function sweepOrphanFiles(_ctx: MutationCtx, _opts: { now: number }): Promise<{ deleted: number; more: boolean }> {
-  return { deleted: 0, more: false };
+async function referenced(ctx: MutationCtx, storageId: Id<"_storage">): Promise<boolean> {
+  for (const check of STORAGE_REFERENCES) if (await check(ctx, storageId)) return true;
+  return false;
+}
+
+export async function sweepOrphanFiles(ctx: MutationCtx, { now }: { now: number }): Promise<{ deleted: number; more: boolean }> {
+  // One cursor row; take(2) keeps the read bounded, and a stray duplicate only ever moves a cursor forward.
+  const cursors = await ctx.db.query("storageSweeps").withIndex("by_creation_time").take(2);
+  const row = cursors[0] ?? null;
+  const from = row?.cursor ?? 0;
+  const until = now - ORPHAN_GRACE_MS;
+  if (until <= from) return { deleted: 0, more: false };
+  const batch = await ctx.db.system
+    .query("_storage")
+    .withIndex("by_creation_time", (q) => q.gt("_creationTime", from).lte("_creationTime", until))
+    .take(SWEEP_BATCH);
+  let deleted = 0;
+  for (const file of batch) {
+    if (await referenced(ctx, file._id)) continue;
+    await ctx.storage.delete(file._id);
+    deleted += 1;
+  }
+  const last = batch.at(-1);
+  if (last) {
+    const cursor = last._creationTime;
+    if (row) await ctx.db.patch(row._id, { cursor, updatedAt: now });
+    else await ctx.db.insert("storageSweeps", { cursor, updatedAt: now });
+  }
+  return { deleted, more: batch.length === SWEEP_BATCH };
 }

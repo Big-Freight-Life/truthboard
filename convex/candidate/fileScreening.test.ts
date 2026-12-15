@@ -110,6 +110,40 @@ describe("FS1 screening of uploads", () => {
     });
   });
 
+  describe("a screening applies only to the current quarantined upload it read", () => {
+    const infected = { outcome: "infected", scanner: "fake", signature: "EICAR-Test-File" } as const;
+    const record = (t: any, candidateId: string, sourceId: any, storageId: any) =>
+      t.mutation(internal.candidate.documents.recordScreening, { candidateId, sourceId, generation: 1, storageId, screening: infected });
+
+    it("is discarded for a source already released as clean, and screening never re-reads it", async () => {
+      vi.stubEnv(FAKE_SCANNER_ENV, "");
+      const { t, ids } = await buildWorld();
+      const { storageId, sourceId } = await register(t, "notes.txt", "I shipped the thing.");
+      // Released but not parsed yet: still pending, marked clean, with its clean scan.
+      await t.run(async (ctx: any) => {
+        await ctx.db.patch(sourceId, { screening: "clean" });
+        await ctx.db.insert("fileScans", { candidateId: ids.candidate, sourceId, storageId, scanner: "fake", result: "clean", at: 1 });
+      });
+      expect(await t.query(internal.candidate.documents.getQuarantined, { candidateId: ids.candidate, sourceId, generation: 1 })).toBeNull();
+      expect(await record(t, ids.candidate, sourceId, storageId)).toBe("discarded");
+      expect(await stored(t, storageId)).toBe(true);
+      expect(await source(t, sourceId)).toMatchObject({ status: "pending", screening: "clean", storageId });
+      expect(await rows(t, "fileScans")).toHaveLength(1);
+    });
+
+    it("is discarded when it names a different stored file", async () => {
+      vi.stubEnv(FAKE_SCANNER_ENV, "");
+      const { t, ids } = await buildWorld();
+      const { storageId, sourceId } = await register(t, "notes.txt", "I shipped the thing.");
+      const other: string = await t.run((ctx: any) => ctx.storage.store(new Blob(["other"])));
+      expect(await record(t, ids.candidate, sourceId, other)).toBe("discarded");
+      expect(await stored(t, other)).toBe(true);
+      expect(await stored(t, storageId)).toBe(true);
+      expect(await source(t, sourceId)).toMatchObject({ status: "pending", screening: "quarantined", storageId });
+      expect(await rows(t, "fileScans")).toEqual([]);
+    });
+  });
+
   describe("the parser refuses anything without a clean scan of that same stored file", () => {
     const parse = (t: any, candidateId: string, sourceId: any) => t.action(internal.candidate.documents.parseSource, { candidateId, sourceId, generation: 1 });
     const insert = (t: any, candidateId: string, storageId: any, screening: "quarantined" | "clean" | undefined): Promise<any> =>
@@ -133,6 +167,18 @@ describe("FS1 screening of uploads", () => {
       expect(await parse(t, ids.candidate, unscanned)).toBe("discarded");
       expect(await rows(t, "excerpts")).toEqual([]);
       expect((await source(t, unscanned)).status).toBe("pending");
+    });
+
+    it("discards a quarantined source even with a clean scan, and a clean scan recorded for another source", async () => {
+      const { t, ids } = await buildWorld();
+      const storageId = await t.run((ctx: any) => ctx.storage.store(new Blob(["hello"])));
+      const quarantined = await insert(t, ids.candidate, storageId, "quarantined");
+      await t.run((ctx: any) => ctx.db.insert("fileScans", { candidateId: ids.candidate, sourceId: quarantined, storageId, scanner: "fake", result: "clean", at: 1 }));
+      expect(await parse(t, ids.candidate, quarantined)).toBe("discarded");
+      // The same stored file, marked clean on another source: its scan belongs to the first source only.
+      const other = await insert(t, ids.candidate, storageId, "clean");
+      expect(await parse(t, ids.candidate, other)).toBe("discarded");
+      expect(await rows(t, "excerpts")).toEqual([]);
     });
 
     it("parses once a clean scan of the same stored file exists", async () => {
