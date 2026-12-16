@@ -64,7 +64,7 @@ test.describe('invites, sources and referrals (I1)', () => {
     await dialog.getByRole('button', { name: 'Send invites' }).click();
     await expect(dialog.getByText('Entry 2 in your list doesn’t look like an email address.')).toBeVisible();
     // The refusal never repeats the pasted text.
-    await expect(dialog.locator('.rc-error')).not.toContainText('not-an-address');
+    await expect(dialog.getByRole('alert').filter({ hasText: 'Entry 2 in your list' })).not.toContainText('not-an-address');
     await dialog.getByLabel('Applicant emails').fill('ana@example.com\nben@example.com');
     await dialog.getByRole('button', { name: 'Send invites' }).click();
     await expect(dialog.getByText(/Invite recorded for 2 applicants\. .*nothing was sent\./)).toBeVisible();
