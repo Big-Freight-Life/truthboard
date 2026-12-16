@@ -2,7 +2,7 @@ import { TEMPLATES, composeEmail } from "@truthboard/core";
 import { describe, expect, it } from "vitest";
 import { api } from "../_generated/api";
 import type { Id } from "../_generated/dataModel";
-import { starterDraft } from "./employerJobs";
+import { jobRowFields, starterDraft } from "./employerJobs";
 import { buildRolesWorld, insertUser, setMembership, who, type RolesWorld } from "./world.test-helper";
 
 /**
@@ -140,6 +140,16 @@ describe("an invite link works only for a published, open job at an approved com
         expect(await outcome(addSource(w, "board")), label).toMatch(/invite_inactive|forbidden/);
       }
     }
+  });
+
+  it("a published job without its published version opens nothing (it never shows the draft)", async () => {
+    const w = await world();
+    const code = await plainCode(w);
+    await w.t.run(async (ctx) => {
+      for (const row of await ctx.db.query("jobVersions").withIndex("by_job", (q) => q.eq("jobId", w.ids.job)).collect()) await ctx.db.delete(row._id);
+    });
+    expect(await page(w, code)).toEqual({ state: "inactive" });
+    expect(await outcome(start(w, code))).toBe("invite_inactive");
   });
 
   it("there is one plain link per job, made once", async () => {
@@ -295,6 +305,12 @@ describe("small-count suppression (minimum 3) in the employer's rows", () => {
     const view = await home(w);
     expect(view.referrals).toEqual({ links: 2, opened: 0, started: 0, shared: 0 });
     expect(JSON.stringify(view)).not.toContain(w.ids.manager);
+    // One person started from a referral and shared: the pooled row's shared count is hidden.
+    const refCode = codeOf((await as(w, "admin").query(api.employer.invites.referral, { jobId: w.ids.job, origin: ORIGIN })).link!.url);
+    const [person] = await candidates(w, 1);
+    const { inviteId } = await start(w, refCode, person);
+    await share(w, inviteId, true, person);
+    expect((await home(w)).referrals).toEqual({ links: 2, opened: 0, started: 1, shared: null });
   });
 });
 
@@ -329,6 +345,13 @@ describe("source links", () => {
     expect(await remove(board.id)).toBe("link_used");
     expect(await remove(links.find((l) => l.kind === "ats")!.id)).toBe("forbidden");
     expect(await remove(careers.id, "manager")).toBe("forbidden");
+    // A source link of another job of the same company can't be removed through this job.
+    const otherLink = await w.t.run(async (ctx) => {
+      const jobId = await ctx.db.insert("jobs", { companyId: w.ids.company, status: "draft", ...jobRowFields(starterDraft("Second job"), 1) });
+      return ctx.db.insert("inviteLinks", { companyId: w.ids.company, jobId, code: "f".repeat(24), kind: "board", label: "", opened: 0, started: 0, createdAt: 1 });
+    });
+    expect(await remove(otherLink)).toBe("forbidden");
+    expect(await w.t.run((ctx) => ctx.db.get(otherLink))).not.toBeNull();
     expect(await remove(careers.id)).toBe("ok");
     expect(await page(w, codeOf(careers.url))).toEqual({ state: "inactive" });
     // A started (but never opened) link is used too.
@@ -380,6 +403,8 @@ describe("emailing applicants: counts only, the addresses are never kept", () =>
     expect(await outcome(send("ok@x.com nope"))).toBe("emails_invalid");
     expect(await send("Ana@Applicant.example, bo@applicant.example; ana@applicant.example")).toEqual({ count: 2 });
     expect((await home(w)).emailed).toBe(2);
+    expect(await send("cy@applicant.example")).toEqual({ count: 1 });
+    expect((await home(w)).emailed).toBe(3);
     const everything = await w.t.run(async (ctx) => {
       const tables = ["inviteLinks", "inviteOpens", "candidateInvites", "auditLog", "companyAudit", "rateBuckets"] as const;
       const rows: unknown[] = [];
@@ -418,6 +443,9 @@ describe("referrals", () => {
     expect((await mine()).link!.counts).toEqual({ ready: true, opened: 3, started: 3, shared: 1 });
     // Another member sees only their own (none), never the admin's.
     expect((await as(w, "recruiter").query(api.employer.invites.referral, { jobId: w.ids.job, origin: ORIGIN })).link).toBeNull();
+    // Once the job closes, a member who has no referral link yet can't make one.
+    await w.t.run((ctx) => ctx.db.patch(w.ids.job, { status: "closed" }));
+    expect(await outcome(as(w, "recruiter").mutation(api.employer.invites.getReferral, { jobId: w.ids.job }))).toBe("invite_inactive");
   });
 
   it("names the referrer only after they opt in and the candidate asks, and only while they're on the team", async () => {
@@ -455,6 +483,12 @@ describe("referrals", () => {
   it("a plain or source link never names anyone", async () => {
     const w = await world();
     const code = await plainCode(w);
+    expect(await anon(w).query(api.invite.page.referrer, { code })).toBeNull();
+    // Even a name stored on a non-referral link (never written by the app) is not shown.
+    await w.t.run(async (ctx) => {
+      const link = (await ctx.db.query("inviteLinks").withIndex("by_code", (q) => q.eq("code", code)).first())!;
+      await ctx.db.patch(link._id, { referrerName: "Someone", memberId: w.ids.admin });
+    });
     expect(await anon(w).query(api.invite.page.referrer, { code })).toBeNull();
     expect(await page(w, code)).toMatchObject({ referral: null });
   });
