@@ -169,6 +169,12 @@ export type AuthzRequest =
    */
   | { op: "public.ratingStates" }
   /**
+   * (I1) An invite page by its link code (spec 6c): the job's title, place, pay and published requirements and the
+   * company's name, only while the job is published and the company approved; anything else opens nothing. Also counts
+   * a visit ("opened", once per link per browser). Anyone, signed in or not; the reader takes the code.
+   */
+  | { op: "public.invite" }
+  /**
    * (J1) Company setup: a signed-in recruiter who is an active member of no company creates a company or accepts an
    * invitation sent to their verified work email. The capability carries their user id, from the session.
    */

@@ -10,3 +10,9 @@ server before these components load. The phone-friendly top bar keeps its links 
 
 RC1: Activity lists the candidate's own policy acceptances and Global Privacy Control record under Privacy
 (`api.policy.policies.records`); both are in the export too. The policy update page itself is a WS1 system page.
+
+I1: `invite-banners.tsx` shows the candidate's invites on every candidate page (share with that job, stop sharing,
+"Show who referred me") and records a start from an invite link (`/candidate/invite/[code]`, behind the workspace gate).
+Whether sharing is possible comes from the server. The public invite page is `components/public/invite-page.tsx`; its
+opened count goes through the server action in `app/invite/[code]/actions.ts`, which keeps the browser id in an httpOnly
+cookie the page's scripts never see.

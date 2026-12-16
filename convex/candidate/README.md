@@ -30,3 +30,11 @@ Caps: 200 name blocks and 50 open requests per candidate (`name_block_limit`, `r
 TODO(S6, delete slice, export): `fileScans` (FS1) holds a row per screening of each upload (scanner, result, at, signature). Account deletion must delete a candidate's `fileScans` rows with their sources (`sources.remove` already does for one source), and the export should list them with the stored files (scanner, result, date) or say why not.
 
 TODO(S6, delete slice): account writes (consent, profile, blocks, requests) from a candidate whose settings are marked `deleted` are still accepted; the delete slice must refuse them.
+
+## I1 invites
+
+- `invites.ts`: start from an invite link (`start`), the candidate's own invites (`list`), share or stop sharing (`share`)
+  and "Show who referred me" (`showReferrer`), each through `requireCandidate` and `convex/authz/invites.ts`. Sharing
+  needs the invite open, sharing choices confirmed and an approved sample. The export includes the candidate's invites.
+- `convex/invite/page.ts` is the public side (`public.invite`): the invite page, the opted-in referrer name and the
+  opened count (called only by the web app's server action, with an httpOnly browser id).

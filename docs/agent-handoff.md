@@ -36,7 +36,7 @@ Write the failing test first. Run only what you touched while working; run the f
 
 ## 4. Safety rules (hard)
 
-- **Never handle live keys.** No Clerk, Convex Cloud, Vercel, Jev, Gemini or email-provider key in code, tests, prompts or logs. Build against the local Convex deployment and the stand-in identity provider (`convex/identity/authProviders.ts`). The owner adds live keys in the final phase (F1).
+- **Never handle live keys.** No Clerk, Convex Cloud, Vercel, Jev, Gemini or email-provider key in code, tests, prompts or logs. Build against the local Convex deployment and the stand-in identity provider (`convex/identity/authProviders.ts`). The owner adds live keys in the final phase (F1). That includes `INVITE_OPEN_SECRET` (I1's invite open counter), set to the same random value in both Vercel and Convex before the pilot (without it, invite opens stay at 0); local e2e uses a fixed test-only value from `scripts/e2e-prepare.mjs`.
 - **All outbound requests go through `packages/egress`.** Only `packages/judgment` talks to a judgment provider.
 - **No deploys.** No `convex deploy`, `vercel`, cloud resources, pushes to `main`, or enabling OAuth.
 - **Guards:** `.claude/hooks/block-main-push.sh` blocks pushes to `main`, `--no-verify`, `core.hooksPath` changes and PR merges; `.githooks/pre-push` refuses any push to `main`. Don't work around them; if one blocks you, you're on the wrong branch.

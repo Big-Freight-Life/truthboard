@@ -332,7 +332,7 @@ describe("closing and reopening", () => {
     }));
     expect(after.ended).toEqual(["revoked", "revoked", "ended"]);
     expect(after.kept).toEqual(["active", "active", "active"]);
-    expect((await audit(w)).filter((a) => a.action === "job.close")).toEqual([{ action: "job.close", targetId: id, reason: "other; 2 reveals and 1 share ended" }]);
+    expect((await audit(w)).filter((a) => a.action === "job.close")).toEqual([{ action: "job.close", targetId: id, reason: "other; 2 reveals, 1 share and 0 invite shares ended" }]);
     // Nobody reads the job's candidates any more.
     const denied = await as(w, "recruiter").run(async (ctx) => authorize(ctx, { op: "employer.maskedCandidates", jobId: id }));
     expect(denied).toEqual({ allowed: false, reason: "job_not_open" });
@@ -359,8 +359,8 @@ describe("closing and reopening", () => {
       expect(await active()).toBe(0);
       const done = (await audit(w)).filter((a) => a.action.startsWith("job.close"));
       expect(done).toEqual([
-        { action: "job.close", targetId: id, reason: "filled; 100 reveals and 0 shares ended, more in steps" },
-        { action: "job.close.finished", targetId: id, reason: "205 reveals and 0 shares ended in all, 2 scheduled steps" },
+        { action: "job.close", targetId: id, reason: "filled; 100 reveals, 0 shares and 0 invite shares ended, more in steps" },
+        { action: "job.close.finished", targetId: id, reason: "205 reveals, 0 shares and 0 invite shares ended in all, 2 scheduled steps" },
       ]);
     });
 

@@ -94,3 +94,13 @@ a.candidate-btn{text-decoration:none;color:var(--ink)}
 .candidate-top nav a{font-size:12.5px}}
 .candidate-sheet>.candidate-btn{margin-top:12px}
 .candidate-sheet>.candidate-row.between:first-child{margin-top:0}
+/* I1: invite banners (prototype styles.css .invite-banner) */
+.candidate-invite{display:flex;gap:14px;align-items:center;background:var(--surface);border:1px solid var(--line);border-left:3px solid var(--brand);border-radius:var(--r);padding:16px 18px;margin-bottom:16px}
+.candidate-invite>div{flex:1;display:grid;gap:3px}
+.candidate-invite strong{font-size:14.5px}
+.candidate-invite span{font-size:13.5px;color:var(--ink-2)}
+.candidate-invite.ok{border-left-color:var(--signal);background:var(--signal-bg)}
+.candidate-invite.closed{border-left-color:var(--line)}
+.candidate-invite .candidate-link{font-size:13.5px}
+.candidate-invite-error{color:var(--bad)}
+@media(max-width:560px){.candidate-invite{flex-wrap:wrap}}
