@@ -90,6 +90,16 @@ describe("I1 applicant emails", () => {
     expect(applicantEmails(many)).toEqual({ problem: "emails_too_many", positions: [], badCount: 0 });
     expect(applicantEmails(Array.from({ length: MAX_INVITE_EMAILS }, (_, i) => `p${i}@x.com`).join(" "))).toHaveProperty("emails");
   });
+  it("accepts one @ with a dot somewhere inside the domain, as the old pattern did", () => {
+    for (const ok of ["a@b.co", "x@y.com", "first.last@sub.example.org", "x@a.b.", "x@.a.b", "a+b@c.d"]) expect(applicantEmails(ok), ok).toEqual({ emails: [ok] });
+    for (const bad of ["a@b", "@b.co", "a@", "a@.b", "a@b.", "a@@b.co", "a@b@c.d", "a.b.c", "a@."]) expect(applicantEmails(bad), bad).toMatchObject({ problem: "emails_invalid" });
+  });
+  it("checks a long crafted entry quickly (no backtracking pattern)", () => {
+    const crafted = `!@!.${"!.".repeat(50_000)}`.slice(0, -1) + "@";
+    const started = performance.now();
+    expect(applicantEmails(crafted)).toMatchObject({ problem: "emails_invalid", badCount: 1 });
+    expect(performance.now() - started).toBeLessThan(200);
+  });
   it("never returns any of the pasted text in a refusal", () => {
     const refusal = applicantEmails("secret-person@ other.person@nowhere x@y.com");
     expect(refusal).toMatchObject({ problem: "emails_invalid", badCount: 2 });

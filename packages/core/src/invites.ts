@@ -90,7 +90,15 @@ export function referrerName(raw: unknown): { name: string } | { problem: Referr
 
 export type ApplicantEmailsProblem = "emails_missing" | "emails_invalid" | "emails_too_many";
 
-const EMAIL = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
+/**
+ * An entry looks like email: one "@" with something before it, and a dot inside the domain (not first or last). Plain
+ * string checks, not a pattern, so a long crafted entry can't make it slow. Entries never hold spaces (split on them).
+ */
+function looksLikeEmail(entry: string): boolean {
+  const at = entry.indexOf("@");
+  if (at < 1 || at !== entry.lastIndexOf("@")) return false;
+  return entry.slice(at + 2, -1).includes(".");
+}
 
 /**
  * The applicant addresses pasted into "Email applicants" (prototype `invite-email-form`): split on spaces, commas and
@@ -104,7 +112,7 @@ export function applicantEmails(raw: unknown): { emails: string[] } | { problem:
   if (!entries.length) return { problem: "emails_missing", positions: [], badCount: 0 };
   const bad: number[] = [];
   entries.forEach((e, i) => {
-    if (!EMAIL.test(e)) bad.push(i + 1);
+    if (!looksLikeEmail(e)) bad.push(i + 1);
   });
   if (bad.length) return { problem: "emails_invalid", positions: bad.slice(0, 3), badCount: bad.length };
   const emails = [...new Set(entries)];
