@@ -98,7 +98,8 @@ const openSessions = (ctx: QueryCtx, userId: Id<"users">) =>
 async function liveSessions(ctx: QueryCtx, userId: Id<"users">, sessionHours: number): Promise<Doc<"signInSessions">[]> {
   const rows = await openSessions(ctx, userId).take(SESSIONS_SHOWN);
   const now = Date.now();
-  return rows.filter((row) => row.endedAt === undefined && !sessionExpired(row.startedAt, sessionHours, now));
+  // Open rows only (the index), so what's left to drop is a session past the company's session length.
+  return rows.filter((row) => !sessionExpired(row.startedAt, sessionHours, now));
 }
 
 /**

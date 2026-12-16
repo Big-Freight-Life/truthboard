@@ -1974,7 +1974,7 @@ MC = [
     ('convex/authz/securityState.ts', 'return row?.twoStep === true;', 'return row !== null;'),
     ('convex/authz/accountSecurity.ts', 'if (actor.role !== "recruiter") return fail("forbidden");', ''),
     ('convex/authz/accountSecurity.ts', 'return rows.filter((row) => row.endedAt === undefined && !sessionExpired(row.startedAt, sessionHours, now));', 'return rows.filter((row) => row.endedAt === undefined);'),
-    ('convex/authz/accountSecurity.ts', 'return rows.filter((row) => row.endedAt === undefined && !sessionExpired(row.startedAt, sessionHours, now));', 'return rows.filter((row) => !sessionExpired(row.startedAt, sessionHours, now));'),
+    ('convex/authz/accountSecurity.ts', 'return rows.filter((row) => !sessionExpired(row.startedAt, sessionHours, now));', 'return rows;'),
     ('convex/authz/accountSecurity.ts', '  if (change.companyId) {\n    await appendCompanyAudit', '  if (false) {\n    await appendCompanyAudit'),
     ('convex/authz/accountSecurity.ts', '  await ctx.db.insert("securityLog", { userId: change.userId, at: Date.now(), kind: change.kind, ...(change.detail ? { detail: change.detail } : {}) });\n', ''),
     ('convex/authz/accountSecurity.ts', 'if (row?.name === name) return;', ''),

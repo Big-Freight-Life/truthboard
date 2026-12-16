@@ -881,6 +881,16 @@ describe("AC1 review: signing out other sessions and the sessions list", () => {
 });
 
 describe("AC1 review: two-step and passkeys from the provider", () => {
+  it("checks the policy before the provider is asked to turn two-step off", async () => {
+    const w = await world();
+    await setMethods(w, w.ids.recruiter, { twoStep: true });
+    await setPolicy(w, { requireTwoStep: true });
+    const check = (name: string) => as(w, name).mutation(internal.employer.account.checkFactor, { change: { kind: "turnOffTwoStep" } });
+    expect(await outcome(check("recruiter"))).toBe("two_step_required");
+    // Not required of a hiring manager, so the provider may be asked.
+    expect(await outcome(check("manager"))).toBe("ok");
+  });
+
   it("refuses recording two-step off when the policy came to require it after the check", async () => {
     const w = await world();
     await setMethods(w, w.ids.recruiter, { twoStep: true });
