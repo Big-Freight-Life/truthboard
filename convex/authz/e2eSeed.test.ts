@@ -200,6 +200,28 @@ describe("e2e seed: J1 company fixtures", () => {
     expect(await t.run((ctx) => ctx.db.query("userPrefs").collect())).toEqual([]);
   });
 
+  it("(Q1) adds a hiring manager teammate to the seeded company, whose requests a reseed removes", async () => {
+    const t = convexTest(schema, modules);
+    await seedCompany(t, "approved");
+    const seedMate = () => t.mutation(internal.authz.e2eSeed.seedTeammate, { subject: "e2e-manager", email: "casey@larkspur.example", domain: "larkspur.example", role: "hiring_manager" });
+    await seedMate();
+    const manager = t.withIdentity({ subject: "e2e-manager", issuer: STAND_IN_ISSUER });
+    const home = await manager.query(api.employer.requests.home, {});
+    if (home.state !== "author") throw new Error("expected the author view");
+    const res = await manager.mutation(api.employer.requests.create, { companyId: home.companyId, title: "Dock Planner" });
+    expect(res.ok).toBe(true);
+    expect((await t.run((ctx) => ctx.db.query("jobRequestHistory").collect())).length).toBe(1);
+    await seedCompany(t, "approved");
+    expect(await t.run((ctx) => ctx.db.query("jobRequests").collect())).toEqual([]);
+    expect(await t.run((ctx) => ctx.db.query("jobRequestHistory").collect())).toEqual([]);
+    // Seeding the teammate again joins the new company only.
+    await seedMate();
+    expect((await manager.query(api.employer.requests.home, {})).state).toBe("author");
+    expect(await outcome(t.mutation(internal.authz.e2eSeed.seedTeammate, { subject: "e2e-x", email: "x@nowhere.example", domain: "nowhere.example", role: "admin" }))).toMatch(/seed the company first/);
+    vi.stubEnv("TRUTHBOARD_E2E_SEED", "0");
+    expect(await outcome(seedMate())).toMatch(/not enabled/);
+  });
+
   it("refuses to make a recruiter out of a seeded candidate's identity, and keeps every gate", async () => {
     const t = convexTest(schema, modules);
     await seed(t, "e2e-shared");

@@ -299,6 +299,7 @@ describe("approving", () => {
     expect(await outcome(approve(w, id))).toBe("request_state");
     expect(await outcome(approve(w, id, "admin2"))).toBe("request_state");
     expect((await jobs(w)).length).toBe(1);
+    expect((await get(w, id, "admin2")).can.decide).toBe(false);
   });
 
   it("gives the author no access to the job: an Admin assigns it through job access", async () => {
@@ -333,6 +334,25 @@ describe("approving", () => {
     });
     expect(res).toEqual(["forbidden", "forbidden"]);
     expect(await jobs(w)).toEqual([]);
+  });
+
+  it("refuses the deciding Admin's own jobs capability for another company", async () => {
+    const w = await buildWorld();
+    const id = await sent(w);
+    // The same person is also an Admin at the rival company: their jobs capability there must not draft this job.
+    await w.t.run((ctx) => ctx.db.insert("memberships", { companyId: w.ids.other, userId: w.ids.admin, role: "admin", status: "active", email: "sam@rival.example" }));
+    const { approveRequest } = await import("./jobRequests");
+    const { authorize } = await import("./index");
+    const res = await w.t.run(async (ctx) => {
+      const asAdmin = { ...ctx, auth: { getUserIdentity: async () => who("admin") } } as never;
+      const decideCap = await authorize(asAdmin, { op: "employer.jobRequest", companyId: w.ids.company, access: "decide" });
+      const elsewhere = await authorize(asAdmin, { op: "employer.jobs", companyId: w.ids.other, access: "draft" });
+      if (!decideCap.allowed || !elsewhere.allowed) return "setup";
+      return approveRequest(ctx, decideCap.capability, elsewhere.capability, id).then(() => "ok", (e) => String(e.data));
+    });
+    expect(res).toBe("forbidden");
+    expect(await jobs(w)).toEqual([]);
+    expect((await row(w, id)).status).toBe("submitted");
   });
 });
 

@@ -21,7 +21,7 @@ export const SYSTEM_TITLE: Record<SystemPageKind | 'check-email', string> = {
 /** What a page is called on Access denied (prototype `sysPageName`). */
 const PAGE_NAMES: Record<string, string> = {
   company: 'Admin', rsettings: 'Company settings', review: 'Review', saved: 'Saved', compare: 'Compare', jobs: 'Jobs', job: 'The job page',
-  results: 'Results', reqs: 'Job requests', racct: 'Your account', minbox: 'Shared with you', mcompare: 'Compare',
+  results: 'Results', reqs: 'Job requests', mreqs: 'Requests', racct: 'Your account', minbox: 'Shared with you', mcompare: 'Compare',
   evidence: 'My evidence', activity: 'Activity', settings: 'Settings', onboarding: 'Set up',
 };
 export function pageName(area: WorkspaceArea, page: string): string {
