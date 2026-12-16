@@ -15,6 +15,10 @@ company an Admin acts on, which `authorize` checks against their membership.
 - `settings.ts` (E1): company settings for Admins (`home`, `rolesMatrix`, `audit`, `saveApprovals`, `saveTemplate`,
   `resetTemplate`, `saveDefaults`). Each authorizes with `requireCompanyAdmin` and passes the capability to
   `convex/authz/companySettings.ts`; the page's tabs are display only.
+- `requests.ts` (Q1): job requests (`home`, `get`, `create`, `save`, `submit`, `withdraw`, `startAgain`, `approve`,
+  `decide`, `formOptions`). Each authorizes through `requireCompanyRequests` or `requireRequest` (the request's own company,
+  never one from the browser) and passes the capability to `convex/authz/jobRequests.ts`. `approve` also takes an
+  `employer.jobs` `draft` capability for the same company, so the draft job is created through J2's writer.
 - `invites.ts` (I1): a job's invite for its team (`home`, `ensure`, `addSource`, `removeSource`, `emailInvites`, and the
   member's own `referral`, `getReferral`, `setReferrerName`). Each authorizes with `requireInviteTallies` (view `job` or
   `ownReferral`) and passes the capability to `convex/authz/invites.ts`. `origin` is the page's own origin, used only in

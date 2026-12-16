@@ -36,7 +36,7 @@ export const SYSTEM_TITLE: Record<SystemPageKind | 'check-email', string> = {
 /** What a page is called on Access denied (prototype `sysPageName`). */
 const PAGE_NAMES: Record<string, string> = {
   company: 'Admin', rsettings: 'Company settings', review: 'Review', saved: 'Saved', compare: 'Compare', jobs: 'Jobs', job: 'The job page',
-  results: 'Results', reqs: 'Job requests', racct: 'Your account', minbox: 'Shared with you', mcompare: 'Compare',
+  results: 'Results', reqs: 'Job requests', mreqs: 'Requests', racct: 'Your account', minbox: 'Shared with you', mcompare: 'Compare',
   evidence: 'My evidence', activity: 'Activity', settings: 'Settings', onboarding: 'Set up',
 };
 export function pageName(area: WorkspaceArea, page: string): string {
@@ -56,7 +56,7 @@ export function deniedHow(need: string): string {
 
 /** The workspaces the switcher names. */
 export const WORKSPACE_LABEL: Record<WorkspaceArea, string> = { candidate: 'Candidate', recruiter: 'Recruiter', manager: 'Hiring manager', operator: 'Operator' };
-export const WORKSPACE_HOME: Record<WorkspaceArea, string | null> = { candidate: '/candidate', recruiter: '/recruiter', manager: null, operator: '/operator' };
+export const WORKSPACE_HOME: Record<WorkspaceArea, string | null> = { candidate: '/candidate', recruiter: '/recruiter', manager: '/manager/requests', operator: '/operator' };
 
 /** The top bar shows at most this many links; the rest go under More, so labels never wrap (prototype `NAV_MAX`). */
 export const NAV_MAX = 6;

@@ -802,7 +802,7 @@ describe("AC1 review: closure scheduling and the run", () => {
     expect(await row(w)).toMatchObject({ status: "closed", statusBefore: "suspended" });
     const audit = await w.t.run((ctx) => ctx.db.query("auditLog").collect());
     expect(audit.find((e) => e.action === "company.closed")?.reason).not.toContain("skipped");
-    expect((await companyAudit(w)).find((e) => e.action === "data.closure_ran")?.changes.map((c) => c.field)).toEqual(["status", "jobsClosed"]);
+    expect((await companyAudit(w)).find((e) => e.action === "data.closure_ran")?.changes?.map((c) => c.field)).toEqual(["status", "jobsClosed"]);
   });
 
   it("skips a job the run keeps failing to close after CLOSURE_JOB_TRIES runs, and closes the rest", async () => {

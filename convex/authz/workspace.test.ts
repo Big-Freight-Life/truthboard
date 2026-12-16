@@ -75,7 +75,7 @@ describe("the workspace gate, on the server", () => {
     expect((await gate(w, "admin", "candidate", "home")).decision).toEqual({ kind: "access-denied", need: "Candidate", as: "admin", back: "/recruiter" });
     expect((await gate(w, "operator", "recruiter", "jobs")).decision).toEqual({ kind: "access-denied", need: "Recruiter", as: "operator", back: "/operator" });
     expect((await gate(w, "viewer", "recruiter", "jobs")).decision).toEqual({ kind: "access-denied", need: "Recruiter", as: "viewer", back: null });
-    expect((await gate(w, "manager", "recruiter", "review")).decision).toEqual({ kind: "access-denied", need: "Recruiter", as: "hiring manager", back: null });
+    expect((await gate(w, "manager", "recruiter", "review")).decision).toEqual({ kind: "access-denied", need: "Recruiter", as: "hiring manager", back: "/manager/requests" });
   });
 
   it("ignores a removed membership: the account has no company role any more", async () => {
