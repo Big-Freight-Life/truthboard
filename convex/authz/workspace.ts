@@ -11,6 +11,7 @@ import { ConvexError } from "convex/values";
 import type { Doc } from "../_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "../_generated/server";
 import { resolveSession } from "../identity/resolveSession";
+import { verifiedEmail } from "../identity/verifiedEmail";
 import { FORBIDDEN } from "./contract";
 import { employerSessionExpired, memberGaps } from "./securityState";
 import { operatorFields, operatorRead, requireActor } from "./guards";
@@ -72,7 +73,7 @@ export async function workspaceView(ctx: QueryCtx, request: { area: WorkspaceAre
       facts.teamRole = membership.role;
       facts.companyStatus = company?.status ?? null;
       // AC1: a member who doesn't meet the company's security policy sees why, and is sent to Your account.
-      facts.securityGaps = company ? (await memberGaps(ctx, membership, company)).length > 0 : false;
+      facts.securityGaps = company ? (await memberGaps(ctx, membership, company, () => verifiedEmail(ctx))).length > 0 : false;
     }
     // AC1: an employer session past the company's session length has ended, as authorize refuses it.
     if (await employerSessionExpired(ctx, session.userId as Doc<"users">["_id"], session.sessionStartedAt)) facts.session = "ended";

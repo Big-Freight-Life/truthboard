@@ -21,12 +21,24 @@ export async function twoStepOn(ctx: QueryCtx, userId: Id<"users">): Promise<boo
   return row?.twoStep === true;
 }
 
-/** Why a member doesn't meet the policy, read fresh: their role, two-step status and recorded work email. */
-export async function memberGaps(ctx: QueryCtx, membership: Doc<"memberships">, company: Doc<"companies">, policy?: SecurityPolicy): Promise<PolicyGap[]> {
+/**
+ * Why a member doesn't meet the policy, read fresh: their role and two-step status, and for domain-only the email
+ * this session signed in with (`signInEmail`: the provider-verified email, read only when the policy needs it). Domain
+ * sign-in is a restriction on the session, so the email on record never stands in for it; no verified email fails
+ * closed.
+ */
+export async function memberGaps(
+  ctx: QueryCtx,
+  membership: Doc<"memberships">,
+  company: Doc<"companies">,
+  signInEmail: () => Promise<string | null>,
+  policy?: SecurityPolicy,
+): Promise<PolicyGap[]> {
   const rules = policy ?? (await companyPolicy(ctx, company._id));
   if (!rules.requireTwoStep && !rules.domainOnly) return [];
   const twoStep = rules.requireTwoStep ? await twoStepOn(ctx, membership.userId) : false;
-  return policyGaps(rules, { role: membership.role, twoStep, email: membership.email ?? null }, company.domain ?? null);
+  const email = rules.domainOnly ? await signInEmail() : null;
+  return policyGaps(rules, { role: membership.role, twoStep, email }, company.domain ?? null);
 }
 
 /** The person's one active membership, or null. */

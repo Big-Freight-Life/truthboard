@@ -2,7 +2,7 @@ import { ConvexError, v } from "convex/values";
 import { internal } from "../_generated/api";
 import type { Doc, Id } from "../_generated/dataModel";
 import { internalAction, internalMutation, type MutationCtx } from "../_generated/server";
-import { closureStep } from "./companyClosure";
+import { CLOSURE_MAX_STEPS, closureStep } from "./companyClosure";
 import { SMOKE_JOB, SMOKE_JOB_NAME, jobSmokeEnabled } from "./jobsSmoke";
 import { appendAudit } from "./logs";
 import { sweepFullBuckets } from "./rateLimit";
@@ -103,8 +103,8 @@ export const JOBS: Readonly<Record<string, Job>> = Object.freeze({
     status: "active",
     description: "Run each company closure that is due (AC1): close its published jobs the usual way, then close the company.",
     everyMs: HOUR,
-    maxSteps: 50,
-    step: (ctx, { asOf }) => closureStep(ctx, asOf),
+    maxSteps: CLOSURE_MAX_STEPS,
+    step: (ctx, { asOf, steps }) => closureStep(ctx, asOf, steps),
   },
   // TODO(S6): the 4-year purge of the restricted archive. It refuses to run until S6 lands and defines the archive and
   // the counsel-signed retention rule; S6 replaces this entry with an active one and adds its cron.

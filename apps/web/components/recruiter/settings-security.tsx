@@ -87,8 +87,8 @@ function download(data: unknown, companyName: string) {
 
 /**
  * AC1: Settings → Data (prototype accounts.js `coDataTab`), Admins only: the company export, then self-serve closure.
- * Closing takes effect 14 days after it is scheduled and can be cancelled until then; both need an export from the
- * last 30 days. The run itself is the server's (`company.closure`).
+ * Closing takes effect 14 days after it is scheduled. Scheduling needs an export from the last 30 days; cancelling
+ * needs none, and works until the run starts closing jobs. The run itself is the server's (`company.closure`).
  */
 export function DataTab({ companyId }: { companyId: CompanyId }) {
   const closure = useQuery(api.employer.companyData.closure, { companyId });
@@ -98,12 +98,12 @@ export function DataTab({ companyId }: { companyId: CompanyId }) {
   const exporting = useFeedback();
   const closing = useFeedback();
   const [typed, setTyped] = useState('');
-  const [summary, setSummary] = useState<{ jobs: number; team: number; audit: number; revealed: number } | null>(null);
+  const [summary, setSummary] = useState<{ jobs: number; team: number; audit: number; revealed: number; cut: boolean } | null>(null);
   if (closure === undefined) return <p className="rc-loading" role="status">Loading…</p>;
   const name = closure.companyName || 'your company';
   const runExport = () => void exporting.run(async () => {
     const data = await exportCompany({ companyId });
-    setSummary({ jobs: data.jobs.length, team: data.team.length, audit: data.auditLog.length, revealed: data.resultsTotals.revealed });
+    setSummary({ jobs: data.jobs.length, team: data.team.length, audit: data.auditLog.length, revealed: data.resultsTotals.revealed, cut: Object.values(data.truncated).some(Boolean) });
     download(data, closure.companyName);
   }, 'Export ready. The file is downloading.');
   const submit = (e: FormEvent) => { e.preventDefault(); void closing.run(() => schedule({ companyId, typedName: typed }), 'Closure scheduled.'); };
@@ -123,6 +123,7 @@ export function DataTab({ companyId }: { companyId: CompanyId }) {
         <li>{summary.audit} audit log {summary.audit === 1 ? 'entry' : 'entries'}</li>
         <li>Results totals and settings</li>
         <li>{summary.revealed} revealed {summary.revealed === 1 ? 'candidate' : 'candidates'}, each only for the job they were revealed for</li>
+        {summary.cut && <li>The export reached its size limit, so it holds the most recent records only.</li>}
       </ul>}
       {exporting.lines('cx-error')}
       <h3 className="ac-sec">Left out, and why</h3>
@@ -133,7 +134,13 @@ export function DataTab({ companyId }: { companyId: CompanyId }) {
         <li><strong>Self-identification answers</strong><span>They’re never shown to employers, only counted in audit totals.</span></li>
       </ul>
     </section>
-    {closure.status === 'scheduled' && closure.effectiveAt !== null
+    {closure.status === 'running'
+      ? <section className="rc-sheet danger" aria-labelledby="co-close-heading">
+          <div className="rc-row between"><h2 id="co-close-heading">Closing your company</h2><span className="rc-badge warn">In progress</span></div>
+          <p className="rc-fine">Closing started{closure.startedAt !== null ? ` on ${dateOf(closure.startedAt)}` : ''}, so it can’t be cancelled now.</p>
+          {what}
+        </section>
+      : closure.status === 'scheduled' && closure.effectiveAt !== null
       ? <section className="rc-sheet danger" aria-labelledby="co-close-heading">
           <div className="rc-row between"><h2 id="co-close-heading">Closing on {dateOf(closure.effectiveAt)}</h2><span className="rc-badge warn">Scheduled</span></div>
           <p className="rc-fine">Asked by {closure.requestedBy ?? 'an Admin'}{closure.requestedAt !== null ? ` on ${dateOf(closure.requestedAt)}` : ''}. Cancel any time before then.</p>

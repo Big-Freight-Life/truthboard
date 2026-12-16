@@ -421,14 +421,22 @@ export const authzTables = {
   // AC1: self-serve closure. Scheduled 14 days out, cancellable until then; the `company.closure` job (JOB1) runs it.
   companyClosures: defineTable({
     companyId: v.id("companies"),
-    status: v.union(v.literal("scheduled"), v.literal("cancelled"), v.literal("closed")),
+    // `running` from the runner's first step: it can no longer be cancelled.
+    status: v.union(v.literal("scheduled"), v.literal("running"), v.literal("cancelled"), v.literal("closed")),
     requestedAt: v.number(),
     requestedBy: v.id("users"),
     effectiveAt: v.number(),
     cancelledAt: v.optional(v.number()),
     cancelledBy: v.optional(v.id("users")),
+    startedAt: v.optional(v.number()),
     closedAt: v.optional(v.number()),
     jobsClosed: v.optional(v.number()),
+    // The job the runner closes next, marked a step before it closes it (companyClosure.ts): left marked by a run that
+    // stopped, it counts as a failed try; after 3 the job is skipped so it can't stall every other closure.
+    closing: v.optional(v.object({ jobId: v.id("jobs"), runAt: v.number(), step: v.number(), tries: v.number() })),
+    skippedJobs: v.optional(v.array(v.id("jobs"))),
+    // The company's status when the closure finished (a company suspended meanwhile stays on record as such).
+    statusBefore: v.optional(v.string()),
   })
     .index("by_company", ["companyId", "requestedAt"])
     .index("by_status", ["status", "effectiveAt"]),

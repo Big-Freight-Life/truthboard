@@ -34,9 +34,19 @@ export function accountErrorMessage(value: unknown): string {
   return MESSAGES.unknown!;
 }
 
-/** Why someone doesn't meet the security policy, as the prototype's gap list and Your account word it. */
+/** Why a teammate doesn't meet the security policy, as the prototype's gap list words it (from their email on record). */
 export function gapText(gap: 'two_step_off' | 'email_off_domain', domain: string | null): string {
   return gap === 'two_step_off' ? 'Two-step verification is off' : `Email isn’t at ${domain ?? 'the verified domain'}`;
+}
+
+/**
+ * Your account's own version. Domain-only is a sign-in rule: the server checks the email this session signed in with,
+ * so the fix is to sign in again with an email at the domain.
+ */
+export function ownGapText(gap: 'two_step_off' | 'email_off_domain', domain: string | null): string {
+  return gap === 'two_step_off'
+    ? 'Two-step verification is off'
+    : `you signed in with an email that isn’t at ${domain ?? 'the verified domain'}, so sign in again with your ${domain ?? 'company'} email`;
 }
 
 type LogKind =

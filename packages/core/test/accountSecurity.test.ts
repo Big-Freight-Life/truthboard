@@ -5,11 +5,13 @@ import {
   DEFAULT_SESSION_HOURS,
   DEFAULT_SECURITY_POLICY,
   EXPORT_FRESH_DAYS,
+  PASSKEY_NAME_MAX,
   SESSION_HOURS,
   accountNameProblem,
   canRevealRole,
   cleanAccountName,
   cleanDeviceLabel,
+  cleanPasskeyName,
   closureEffectiveAt,
   closureNameMatches,
   deviceLabel,
@@ -170,5 +172,25 @@ describe("device labels (AC1)", () => {
     for (const label of ["Evil <script>", "Chrome on macOS ", "x".repeat(500), "", 42, null, "Chrome on Mars"]) {
       expect(cleanDeviceLabel(label), String(label)).toBe("A browser");
     }
+  });
+});
+
+describe("passkey names from the provider (AC1 review)", () => {
+  test("keeps an ordinary name as it is", () => {
+    expect(cleanPasskeyName("Work laptop")).toBe("Work laptop");
+  });
+  test("removes hidden and control characters and collapses spaces", () => {
+    expect(cleanPasskeyName("Work\u200b\u202e  laptop\u0007\n")).toBe("Work laptop");
+    expect(cleanPasskeyName("\uFF37ork")).toBe("Work");
+  });
+  test(`keeps at most ${PASSKEY_NAME_MAX} characters, counting an emoji as one`, () => {
+    expect(PASSKEY_NAME_MAX).toBe(80);
+    expect(cleanPasskeyName("a".repeat(81))).toBe("a".repeat(80));
+    expect(cleanPasskeyName("a".repeat(80))).toBe("a".repeat(80));
+    expect(Array.from(cleanPasskeyName("😀".repeat(100)))).toHaveLength(80);
+    expect(cleanPasskeyName(`${"a".repeat(79)} b`)).toBe("a".repeat(79));
+  });
+  test("names an empty, hidden-only or non-text name Passkey", () => {
+    for (const raw of ["", "  ", "\u200b\u200b", null, 42, undefined]) expect(cleanPasskeyName(raw)).toBe("Passkey");
   });
 });

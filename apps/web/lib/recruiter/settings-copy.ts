@@ -89,6 +89,8 @@ const MESSAGES: Readonly<Record<string, string>> = Object.freeze({
   name_mismatch: 'Type your company’s name exactly to confirm.',
   closure_scheduled: 'Closure is already scheduled.',
   closure_not_scheduled: 'No closure is scheduled.',
+  closure_started: 'Closing has started, so it can’t be cancelled.',
+  company_suspended: 'A suspended company can’t be closed here. Contact the team that runs this Truthboard.',
   time_zone_invalid: 'Choose a U.S. time zone.',
   unknown: 'That didn’t save. Try again.',
 });
@@ -103,6 +105,10 @@ export function settingsErrorCode(value: unknown): string {
 
 /** The sentence for a refused save. A refused placeholder is named, from the text the Admin typed. */
 export function settingsErrorMessage(value: unknown, typed?: { subject: string; intro: string }): string {
+  const data = (value as { data?: unknown } | null)?.data as { code?: unknown; message?: unknown } | undefined;
+  if (data && typeof data === 'object' && data.code === 'rate_limited') {
+    return typeof data.message === 'string' ? data.message : 'Too many attempts. Try again later.';
+  }
   const code = settingsErrorCode(value);
   if (code === 'template_placeholder' && typed) {
     const token = otherPlaceholder(`${typed.subject} ${typed.intro}`);
@@ -181,6 +187,8 @@ export function auditHeadline(entry: AuditEntryText): string {
     case 'data.company_exported': return 'Exported company data';
     case 'data.closure_scheduled': return 'Scheduled the company closure';
     case 'data.closure_cancelled': return 'Cancelled the company closure';
+    case 'data.closure_started': return 'Started closing the company';
+    case 'data.closure_job_skipped': return 'Skipped a job the closure couldn’t close';
     case 'data.closure_ran': return `Closed the company: ${change(changes, 'jobsClosed')?.to ?? '0'} published jobs closed`;
     default:
       if (action.startsWith('company.review.')) return STATUS_HEADLINE[action.slice('company.review.'.length)] ?? 'The company’s review status changed';

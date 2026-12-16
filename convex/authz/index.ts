@@ -2,6 +2,7 @@ import { companyNameKey, readyForEmployers } from "@truthboard/core";
 import type { Id } from "../_generated/dataModel";
 import type { QueryCtx } from "../_generated/server";
 import { resolveSession } from "../identity/resolveSession";
+import { verifiedEmail } from "../identity/verifiedEmail";
 import type { Doc } from "../_generated/dataModel";
 import { policyAccepted } from "./policyState";
 import { employerSessionExpired, memberGaps } from "./securityState";
@@ -162,7 +163,7 @@ async function activeMembership(ctx: QueryCtx, companyId: Id<"companies">, userI
   const company = await ctx.db.get(companyId);
   if (!company) return { deny: "company_not_found" };
   if (company.status === "closed") return { deny: "company_closed" };
-  if ((await memberGaps(ctx, membership, company)).length > 0) return { deny: "policy_not_met" };
+  if ((await memberGaps(ctx, membership, company, () => verifiedEmail(ctx))).length > 0) return { deny: "policy_not_met" };
   return { role: membership.role };
 }
 

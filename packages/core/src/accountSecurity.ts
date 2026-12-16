@@ -84,6 +84,21 @@ export function cleanAccountName(raw: string): string {
   return raw.normalize("NFKC").trim().replace(/ {2,}/g, " ");
 }
 
+/** Longest passkey name kept, and most passkeys kept, from what a provider reports. */
+export const PASSKEY_NAME_MAX = 80;
+export const PASSKEYS_MAX = 50;
+const HIDDEN_ALL = new RegExp(NAME_HIDDEN.source, "gu");
+
+/**
+ * A provider-supplied passkey name as Truthboard keeps and shows it: hidden and control characters removed, spaces
+ * collapsed, at most `PASSKEY_NAME_MAX` characters, "Passkey" when nothing is left.
+ */
+export function cleanPasskeyName(raw: unknown): string {
+  const text = typeof raw === "string" ? raw.normalize("NFKC").replace(HIDDEN_ALL, "").replace(/\s+/g, " ").trim() : "";
+  const name = Array.from(text).slice(0, PASSKEY_NAME_MAX).join("").trim();
+  return name.length > 0 ? name : "Passkey";
+}
+
 export function accountNameProblem(raw: string): "name_required" | "name_too_long" | "name_characters" | null {
   const name = cleanAccountName(raw);
   if (NAME_HIDDEN.test(name)) return "name_characters";

@@ -6,7 +6,10 @@ import { recordSecurityChange } from "./accountSecurity";
 import type { PolicyGap } from "./accountSecurityTypes";
 import type { Capability } from "./contract";
 import { requireActor, requireCapability } from "./guards";
-import { companyPolicy, twoStepOn } from "./securityState";
+import { candidateGate } from "./index";
+import { RATE_LIMITS, rateLimitedError, takeTokens } from "./rateLimit";
+import { verifiedEmail } from "../identity/verifiedEmail";
+import { companyPolicy, memberGaps, twoStepOn } from "./securityState";
 
 /**
  * AC1: Settings → Security and Settings → Data (prototype accounts.js). Admin only: every reader and writer takes an
@@ -54,7 +57,8 @@ export type CompanyExport = {
 };
 
 export type ClosureView = {
-  status: "none" | "scheduled" | "cancelled" | "closed";
+  status: "none" | "scheduled" | "running" | "cancelled" | "closed";
+  startedAt: number | null;
   requestedAt: number | null;
   requestedBy: string | null;
   effectiveAt: number | null;
@@ -67,11 +71,15 @@ export type ClosureView = {
 
 export type SecurityPolicyInput = SecurityPolicyView;
 
-/** Caps for one export (one transaction). Anything past them is flagged in `truncated`. */
-export const EXPORT_JOBS = 200;
-export const EXPORT_TEAM = 500;
+/**
+ * Caps for one export, which is one transaction: Convex limits how much one function reads (documents and calls). Each
+ * revealed candidate costs a full candidate-gate check, so reveals have one budget across every job. Anything past a
+ * cap is flagged in `truncated`. An export that hit a cap still counts as the export closing needs.
+ */
+export const EXPORT_JOBS = 100;
+export const EXPORT_TEAM = 300;
 export const EXPORT_AUDIT = 1000;
-export const EXPORT_REVEALS_PER_JOB = 200;
+export const EXPORT_REVEALS = 200;
 
 /** What the export leaves out, and why (prototype CX_EXCLUDED). */
 export const EXPORT_EXCLUDED: readonly { what: string; why: string }[] = Object.freeze([
@@ -132,6 +140,9 @@ export async function readSecurity(ctx: QueryCtx, capability: Settings): Promise
 /**
  * Saves the company's security policy. The acting Admin must already meet the policy they save
  * (`admin_must_meet_policy`), which also means the company always keeps at least one Admin who can act.
+ *
+ * The list of teammates who don't meet it (`readSecurity`) uses each one's work email on record, as Truthboard can't
+ * know which email another person will sign in with; access itself is decided by each session's own email.
  */
 export async function saveSecurityPolicy(ctx: MutationCtx, capability: Settings, input: SecurityPolicyInput): Promise<void> {
   const { actorId, companyId } = settingsCompany(capability);
@@ -140,7 +151,8 @@ export async function saveSecurityPolicy(ctx: MutationCtx, capability: Settings,
   const problem = securityPolicyProblem(next, { domainVerified: company.domainVerified === true });
   if (problem) fail(problem);
   const own = await ctx.db.query("memberships").withIndex("by_company_user", (q) => q.eq("companyId", companyId).eq("userId", actorId)).unique();
-  if (!own || (await gapsFor(ctx, own, next, company.domain ?? null)).length > 0) fail("admin_must_meet_policy");
+  // The saving Admin as this session stands: domain-only checks the email they signed in with.
+  if (!own || (await memberGaps(ctx, own, company, () => verifiedEmail(ctx), next)).length > 0) fail("admin_must_meet_policy");
   const was = await companyPolicy(ctx, companyId);
   const changes = (["requireTwoStep", "sessionHours", "domainOnly"] as const)
     .filter((field) => next[field] !== was[field])
@@ -157,21 +169,29 @@ export async function saveSecurityPolicy(ctx: MutationCtx, capability: Settings,
 export async function exportCompany(ctx: MutationCtx, capability: Settings): Promise<CompanyExport> {
   const { actorId, companyId } = settingsCompany(capability);
   const company = await companyOf(ctx, companyId);
+  await limitCompany(ctx, "company.export", companyId);
   const now = Date.now();
 
   const jobRows = await ctx.db.query("jobs").withIndex("by_company", (q) => q.eq("companyId", companyId)).take(EXPORT_JOBS + 1);
   let revealedTotal = 0;
   let revealedCut = false;
+  // Candidate-gate checks left: one budget for the whole export.
+  let budget = EXPORT_REVEALS;
   const jobs: CompanyExport["jobs"] = [];
   for (const job of jobRows.slice(0, EXPORT_JOBS)) {
     // Only the reveals made for this job, and still active: an ended reveal's identity isn't the company's any more.
-    const grants = await ctx.db.query("revealGrants").withIndex("by_job", (q) => q.eq("jobId", job._id).eq("status", "active")).take(EXPORT_REVEALS_PER_JOB + 1);
-    if (grants.length > EXPORT_REVEALS_PER_JOB) revealedCut = true;
+    // One more than the budget left, so a reveal left out is known (with no budget left, one read says whether any is).
+    const grants = await ctx.db.query("revealGrants").withIndex("by_job", (q) => q.eq("jobId", job._id).eq("status", "active")).take(budget + 1);
+    if (grants.length > budget) revealedCut = true;
     const seen = new Set<string>();
     const revealedCandidates: CompanyExport["jobs"][number]["revealedCandidates"] = [];
-    for (const g of grants.slice(0, EXPORT_REVEALS_PER_JOB)) {
+    for (const g of grants.slice(0, budget)) {
       if (g.companyId !== companyId || seen.has(g.candidateId)) continue;
       seen.add(g.candidateId);
+      // A reveal doesn't outlast the candidate's own choices: hidden, consent withdrawn, a policy hold, a block or not
+      // eligible any more, and their identity stays out, as it does everywhere else the company reads.
+      budget -= 1;
+      if ((await candidateGate(ctx, { companyId, jobId: job._id, candidateId: g.candidateId })) !== null) continue;
       const profile = await ctx.db.query("candidateProfiles").withIndex("by_user", (q) => q.eq("userId", g.candidateId)).unique();
       revealedCandidates.push({ name: profile?.name ?? null, linkedIn: profile?.linkedinUrl ?? null, revealedAt: g.createdAt });
     }
@@ -257,6 +277,7 @@ export async function readClosure(ctx: QueryCtx, capability: Settings): Promise<
   const lastExport = await latestExport(ctx, companyId);
   return {
     status: closure?.status ?? "none",
+    startedAt: closure?.startedAt ?? null,
     requestedAt: closure?.requestedAt ?? null,
     requestedBy: closure ? await emailOf(ctx, companyId, closure.requestedBy) : null,
     effectiveAt: closure?.effectiveAt ?? null,
@@ -273,16 +294,27 @@ async function requireFreshExport(ctx: QueryCtx, companyId: Id<"companies">): Pr
   if (!exportFresh(lastExport?.at ?? null, Date.now())) fail("export_required");
 }
 
+/** Per-company rate limits on the export and on scheduling or cancelling closure (`company.export`, `company.closure`). */
+async function limitCompany(ctx: MutationCtx, use: "company.export" | "company.closure", companyId: Id<"companies">): Promise<void> {
+  const rule = RATE_LIMITS[use];
+  const decision = await takeTokens(ctx, { use, subject: companyId, limit: { capacity: rule.capacity, refillEveryMs: rule.refillEveryMs } });
+  if (!decision.ok) throw new ConvexError(rateLimitedError(decision.retryAfterMs));
+}
+
 /**
  * Schedules the company's closure 14 days out. Needs an export from the last 30 days and the company's name typed;
- * the `company.closure` job (convex/authz/companyClosure.ts) runs it on the date. TODO(NT1): tell the company's Admins
- * it is scheduled, and again before it runs.
+ * the `company.closure` job (convex/authz/companyClosure.ts) runs it on the date. Not for a suspended company: the
+ * operator reinstates it first, so closing never hides a suspension. TODO(NT1): tell the company's Admins it is
+ * scheduled, and again before it runs.
  */
 export async function scheduleClosure(ctx: MutationCtx, capability: Settings, typedName: string): Promise<void> {
   const { actorId, companyId } = settingsCompany(capability);
   const company = await companyOf(ctx, companyId);
+  await limitCompany(ctx, "company.closure", companyId);
+  if (company.status === "suspended") fail("company_suspended");
   await requireFreshExport(ctx, companyId);
-  if ((await latestClosure(ctx, companyId))?.status === "scheduled") fail("closure_scheduled");
+  const latest = await latestClosure(ctx, companyId);
+  if (latest?.status === "scheduled" || latest?.status === "running") fail("closure_scheduled");
   if (!closureNameMatches(typedName, company.name)) fail("name_mismatch");
   const now = Date.now();
   const effectiveAt = closureEffectiveAt(now);
@@ -296,12 +328,17 @@ export async function scheduleClosure(ctx: MutationCtx, capability: Settings, ty
   });
 }
 
+/**
+ * Cancels a scheduled closure. Cancelling is the safe direction, so it needs no export. Refused once the runner has
+ * started (`closure_started`): some jobs may already be closed.
+ */
 export async function cancelClosure(ctx: MutationCtx, capability: Settings): Promise<void> {
   const { actorId, companyId } = settingsCompany(capability);
   await companyOf(ctx, companyId);
+  await limitCompany(ctx, "company.closure", companyId);
   const closure = await latestClosure(ctx, companyId);
+  if (closure?.status === "running" || (closure?.status === "scheduled" && (closure.jobsClosed ?? 0) > 0)) return fail("closure_started");
   if (!closure || closure.status !== "scheduled") return fail("closure_not_scheduled");
-  await requireFreshExport(ctx, companyId);
   await ctx.db.patch(closure._id, { status: "cancelled", cancelledAt: Date.now(), cancelledBy: actorId });
   await recordSecurityChange(ctx, {
     userId: actorId,

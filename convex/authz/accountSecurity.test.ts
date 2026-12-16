@@ -1,11 +1,14 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { api, internal } from "../_generated/api";
 import type { Id } from "../_generated/dataModel";
+import { CLOSURE_JOB_TRIES, CLOSURE_MAX_STEPS, closureStep } from "./companyClosure";
+import { EXPORT_REVEALS } from "./companySecurity";
 import { jobRowFields, starterDraft } from "./employerJobs";
 import { JOBS } from "./jobs";
 import { authorize } from "./index";
+import { RATE_LIMITS } from "./rateLimit";
 import { employerSessionExpired } from "./securityState";
-import { buildRolesWorld, grant, insertUser, recordSession, sessionIdOf, setMembership, who, type RolesWorld } from "./world.test-helper";
+import { CONSENT_IN_FORCE, buildRolesWorld, grant, insertUser, recordSession, sessionIdOf, setMembership, who, type RolesWorld } from "./world.test-helper";
 
 /**
  * AC1 (build plan row AC1; prototype accounts.js): Your account, Settings → Security and Settings → Data. Every rule
@@ -28,16 +31,22 @@ async function world() {
 }
 type World = RolesWorld;
 
-const as = (w: World, name: string) => w.t.withIdentity(who(name));
+/**
+ * The session's identity: a world member signs in with their work email, verified, as a real sign-in would carry it.
+ * Domain-only is a sign-in rule, so it reads this email, not the one on record.
+ */
+const ident = (name: string, email: string | null = EMAIL[name] ?? null) =>
+  email === null ? who(name) : { ...who(name), email, emailVerified: true };
+const as = (w: World, name: string, email?: string | null) => w.t.withIdentity(ident(name, email));
 const outcome = (promise: Promise<unknown>) => promise.then(() => "ok", (e) => String(e.data ?? e.message));
-const decide = (w: World, name: string, request: Parameters<typeof authorize>[1]) =>
-  as(w, name).run(async (ctx) => {
+const decide = (w: World, name: string, request: Parameters<typeof authorize>[1], email?: string | null) =>
+  as(w, name, email).run(async (ctx) => {
     const r = await authorize(ctx, request);
     return r.allowed ? "allowed" : r.reason;
   });
 /** The same person on another of their sign-in sessions (one `recordSession` recorded under `session`). */
 const decideOn = (w: World, name: string, session: string, request: Parameters<typeof authorize>[1]) =>
-  w.t.withIdentity({ ...who(name), sid: sessionIdOf(session) }).run(async (ctx) => {
+  w.t.withIdentity({ ...ident(name), sid: sessionIdOf(session) }).run(async (ctx) => {
     const r = await authorize(ctx, request);
     return r.allowed ? "allowed" : r.reason;
   });
@@ -103,16 +112,35 @@ describe("the security policy is enforced on every company request", () => {
     expect(await decide(w, "manager", { op: "employer.jobs", companyId: w.ids.company, access: "draft" })).not.toBe("policy_not_met");
   });
 
-  it("refuses anyone whose work email isn't at the verified domain when sign-in is limited to it", async () => {
+  it("refuses a session signed in with an email off the verified domain when sign-in is limited to it", async () => {
     const w = await world();
     await setPolicy(w, { domainOnly: true });
-    await setMembership(w, w.ids.manager, {});
-    await w.t.run(async (ctx) => {
-      const m = (await ctx.db.query("memberships").collect()).find((r) => r.userId === w.ids.manager && r.companyId === w.ids.company)!;
-      await ctx.db.patch(m._id, { email: "hm@gmail.com" });
-    });
-    expect(await decide(w, "manager", { op: "employer.jobs", companyId: w.ids.company, access: "draft" })).toBe("policy_not_met");
+    const hmJobs = { op: "employer.jobs" as const, companyId: w.ids.company, access: "draft" as const };
+    // The email on record is on the domain, but this session signed in with another: refused.
+    expect(await decide(w, "manager", hmJobs, "hm@gmail.com")).toBe("policy_not_met");
+    expect(await decide(w, "manager", hmJobs, "hm@acme.example.evil.com")).toBe("policy_not_met");
     expect(await decide(w, "admin", jobsOp(w))).toBe("allowed");
+  });
+
+  it("goes by the session's email, not the one on record, and fails closed with no verified email", async () => {
+    const w = await world();
+    await setPolicy(w, { domainOnly: true });
+    await w.t.run(async (ctx) => {
+      const m = (await ctx.db.query("memberships").collect()).find((r) => r.userId === w.ids.recruiter && r.companyId === w.ids.company)!;
+      await ctx.db.patch(m._id, { email: "rec@gmail.com" });
+    });
+    // Signed in at the domain: allowed, whatever the email on record says.
+    expect(await decide(w, "recruiter", jobsOp(w))).toBe("allowed");
+    // No email on the session, or one the provider hasn't verified: refused.
+    expect(await decide(w, "recruiter", jobsOp(w), null)).toBe("policy_not_met");
+    const unverified = w.t.withIdentity({ ...who("recruiter"), email: "rec@acme.example", emailVerified: false });
+    expect(await unverified.run(async (ctx) => {
+      const r = await authorize(ctx, jobsOp(w));
+      return r.allowed ? "allowed" : r.reason;
+    })).toBe("policy_not_met");
+    // Without the policy, no email is needed.
+    await setPolicy(w, { domainOnly: false });
+    expect(await decide(w, "recruiter", jobsOp(w), null)).toBe("allowed");
   });
 
   it("keeps Your account open to someone blocked by the policy, so they can fix it", async () => {
@@ -273,21 +301,26 @@ describe("Your account", () => {
     expect((await securityLogOf(w, w.ids.manager)).map((e) => e.kind)).toEqual(["two_step_off"]);
   });
 
-  it("uses the email this session signed in with, while blocked by the domain policy too", async () => {
+  it("uses the email this session signed in with as the work email on record", async () => {
     const w = await world();
     await setPolicy(w, { domainOnly: true });
     await w.t.run(async (ctx) => {
       const m = (await ctx.db.query("memberships").collect()).find((r) => r.userId === w.ids.recruiter && r.companyId === w.ids.company)!;
       await ctx.db.patch(m._id, { email: "rec@gmail.com" });
     });
-    expect(await decide(w, "recruiter", jobsOp(w))).toBe("policy_not_met");
-    const signedIn = { ...who("recruiter"), email: "riley@acme.example", emailVerified: true };
-    await w.t.withIdentity(signedIn).mutation(api.employer.account.useSignInEmail, {});
-    expect(await decide(w, "recruiter", jobsOp(w))).toBe("allowed");
+    const home = await as(w, "recruiter", "riley@acme.example").query(api.employer.account.home, {});
+    expect(home.signInEmail).toBe("riley@acme.example");
+    expect(home.gaps).toEqual([]);
+    await as(w, "recruiter", "riley@acme.example").mutation(api.employer.account.useSignInEmail, {});
+    const record = await w.t.run(async (ctx) => (await ctx.db.query("memberships").collect()).find((r) => r.userId === w.ids.recruiter && r.companyId === w.ids.company)!);
+    expect(record.email).toBe("riley@acme.example");
     // Already the email on record: nothing changes, and nothing more is logged.
-    await w.t.withIdentity(signedIn).mutation(api.employer.account.useSignInEmail, {});
+    await as(w, "recruiter", "riley@acme.example").mutation(api.employer.account.useSignInEmail, {});
     expect((await securityLogOf(w, w.ids.recruiter)).map((e) => e.kind)).toEqual(["email_updated"]);
-    expect(await outcome(as(w, "recruiter").mutation(api.employer.account.useSignInEmail, {}))).toBe("email_not_verified");
+    expect(await outcome(as(w, "recruiter", null).mutation(api.employer.account.useSignInEmail, {}))).toBe("email_not_verified");
+    // Signed in off the domain: Your account stays open and shows why, so they can sign in again.
+    const off = await as(w, "recruiter", "rec@gmail.com").query(api.employer.account.home, {});
+    expect(off.gaps).toEqual(["email_off_domain"]);
   });
 
   it("won't let the last Admin who meets the policy switch to an email off the domain", async () => {
@@ -334,11 +367,9 @@ describe("Settings → Security (Admins only)", () => {
   it("an Admin can only turn on a policy they already meet", async () => {
     const w = await world();
     expect(await outcome(save(w, "admin", { requireTwoStep: true, sessionHours: 168, domainOnly: false }))).toBe("admin_must_meet_policy");
-    await w.t.run(async (ctx) => {
-      const m = (await ctx.db.query("memberships").collect()).find((r) => r.userId === w.ids.admin && r.companyId === w.ids.company)!;
-      await ctx.db.patch(m._id, { email: "admin@gmail.com" });
-    });
-    expect(await outcome(save(w, "admin", { requireTwoStep: false, sessionHours: 168, domainOnly: true }))).toBe("admin_must_meet_policy");
+    // Domain-only goes by the email this session signed in with.
+    const offDomain = as(w, "admin", "admin@gmail.com").mutation(api.employer.security.savePolicy, { companyId: w.ids.company, requireTwoStep: false, sessionHours: 168, domainOnly: true });
+    expect(await outcome(offDomain)).toBe("admin_must_meet_policy");
     expect(await w.t.run((ctx) => ctx.db.query("securityPolicies").collect())).toEqual([]);
   });
 
@@ -481,16 +512,18 @@ describe("Settings → Data: closing the company", () => {
     expect((await securityLogOf(w, w.ids.admin)).map((e) => e.kind)).toEqual(["company_exported", "closure_scheduled", "closure_cancelled"]);
   });
 
-  it("cancelling also needs an export from the last 30 days", async () => {
+  it("cancelling needs no export: it's the safe direction", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     const w = await world();
     await exportNow(w);
     await schedule(w, "Acme");
-    vi.setSystemTime(Date.now() + 31 * DAY);
+    vi.setSystemTime(Date.now() + 13 * DAY);
     await w.t.run(async (ctx) => {
+      await ctx.db.delete((await ctx.db.query("companyExports").collect())[0]!._id);
       for (const s of await ctx.db.query("signInSessions").collect()) await ctx.db.patch(s._id, { startedAt: Date.now() });
     });
-    expect(await outcome(cancel(w))).toBe("export_required");
+    expect(await outcome(cancel(w))).toBe("ok");
+    expect((await closure(w)).status).toBe("cancelled");
   });
 
   it("is refused to everyone but an Admin", async () => {
@@ -604,5 +637,273 @@ describe("the security state authorize reads (securityState.ts)", () => {
     await setMethods(w, w.ids.recruiter, { twoStep: false, google: true });
     expect(await decide(w, "recruiter", jobsOp(w))).toBe("policy_not_met");
     expect(await decide(w, "admin", jobsOp(w))).toBe("allowed");
+  });
+});
+
+describe("AC1 review: the export runs the candidate gate for every reveal", () => {
+  async function revealedWorld() {
+    const w = await world();
+    await w.t.run((ctx) => ctx.db.insert("candidateProfiles", { userId: w.ids.candidate, name: "Revealed Person", linkedinUrl: "https://www.linkedin.com/in/revealed-person", bio: "", updatedAt: 1 }));
+    await grant(w, w.ids.recruiter);
+    return w;
+  }
+  const exportText = async (w: World) => JSON.stringify(await as(w, "admin").mutation(api.employer.companyData.exportCompany, { companyId: w.ids.company }));
+  const settingsOf = async (ctx: Parameters<Parameters<World["t"]["run"]>[0]>[0], w: World) =>
+    (await ctx.db.query("candidateSettings").withIndex("by_user", (q) => q.eq("userId", w.ids.candidate)).unique())!;
+
+  it("includes a revealed candidate whose gate is open", async () => {
+    const w = await revealedWorld();
+    expect(await exportText(w)).toContain("Revealed Person");
+  });
+
+  const holds: [string, (w: World) => Promise<unknown>][] = [
+    ["hidden their profile", (w) => w.t.run(async (ctx) => ctx.db.patch((await settingsOf(ctx, w))._id, { visible: false }))],
+    ["deleted their account", (w) => w.t.run(async (ctx) => ctx.db.patch((await settingsOf(ctx, w))._id, { deleted: true }))],
+    ["withdrawn consent", (w) => w.t.run(async (ctx) => {
+      const row = await settingsOf(ctx, w);
+      await ctx.db.patch(row._id, { consent: { ...row.consent!, points: { ...row.consent!.points, reveal: false } } });
+    })],
+    ["no publication-rights attestation", (w) => w.t.run(async (ctx) => ctx.db.patch((await settingsOf(ctx, w))._id, { rightsAttestedAt: undefined }))],
+    ["an RC1 policy hold (current terms not accepted)", (w) => w.t.run((ctx) =>
+      ctx.db.insert("policyVersions", { kind: "candidate", version: "2", summary: "Updated terms", effective: "2026-12-01", publishedBy: w.ids.operator, publishedAt: 1 }))],
+    ["blocked the company", (w) => w.t.run((ctx) => ctx.db.insert("blocks", { candidateId: w.ids.candidate, companyId: w.ids.company, createdAt: 1 } as never))],
+    ["blocked the company by name", (w) => w.t.run((ctx) => ctx.db.insert("nameBlocks", { candidateId: w.ids.candidate, name: "Acme", nameKey: "acme", createdAt: 1 } as never))],
+    ["is no longer eligible", (w) => w.t.run(async (ctx) => {
+      for (const d of await ctx.db.query("eligibilityDecisions").collect()) await ctx.db.delete(d._id);
+    })],
+  ];
+  for (const [why, hold] of holds) {
+    it(`leaves out a revealed candidate who has ${why}`, async () => {
+      const w = await revealedWorld();
+      await hold(w);
+      const text = await exportText(w);
+      expect(text).not.toContain("Revealed Person");
+      expect(text).not.toContain("revealed-person");
+    });
+  }
+
+  it("checks at most EXPORT_REVEALS reveals in one export, across jobs, and says when it stopped", async () => {
+    const w = await world();
+    const add = (n: number) => w.t.run(async (ctx) => {
+      for (let i = 0; i < n; i += 1) {
+        const c = await insertUser(ctx, `many-${Date.now()}-${i}-${Math.random()}`, "candidate");
+        await ctx.db.insert("revealGrants", { recruiterId: w.ids.recruiter, companyId: w.ids.company, jobId: w.ids.job, candidateId: c, status: "active", createdAt: 1 });
+      }
+    });
+    await add(EXPORT_REVEALS);
+    const full = await as(w, "admin").mutation(api.employer.companyData.exportCompany, { companyId: w.ids.company });
+    expect(full.truncated.revealed).toBe(false);
+    await add(1);
+    const over = await as(w, "admin").mutation(api.employer.companyData.exportCompany, { companyId: w.ids.company });
+    expect(over.truncated.revealed).toBe(true);
+  });
+
+  it("spends one budget of EXPORT_REVEALS gate checks across every job", async () => {
+    expect(EXPORT_REVEALS).toBe(200);
+    const w = await world();
+    const second = await w.t.run((ctx) => ctx.db.insert("jobs", { companyId: w.ids.company, status: "published", ...jobRowFields(starterDraft("Second job"), 1) }));
+    // Candidates whose gate is open for the job, each revealed for it.
+    const reveal = (jobId: Id<"jobs">, n: number, tag: string) => w.t.run(async (ctx) => {
+      for (let i = 0; i < n; i += 1) {
+        const c = await insertUser(ctx, `${tag}-${i}`, "candidate");
+        await ctx.db.insert("candidateSettings", { userId: c, visible: true, deleted: false, consent: CONSENT_IN_FORCE, rightsAttestedAt: 1 });
+        await ctx.db.insert("eligibilityDecisions", { candidateId: c, jobId, outcome: "allow", version: "test-1" });
+        await ctx.db.insert("revealGrants", { recruiterId: w.ids.recruiter, companyId: w.ids.company, jobId, candidateId: c, status: "active", createdAt: 1 });
+      }
+    });
+    await reveal(w.ids.job, 150, "first");
+    await reveal(second, 50, "second");
+    const exact = await as(w, "admin").mutation(api.employer.companyData.exportCompany, { companyId: w.ids.company });
+    expect(exact.resultsTotals.revealed).toBe(200);
+    expect(exact.truncated.revealed).toBe(false);
+    await reveal(second, 1, "extra");
+    const over = await as(w, "admin").mutation(api.employer.companyData.exportCompany, { companyId: w.ids.company });
+    expect(over.resultsTotals.revealed).toBe(200);
+    expect(over.jobs.find((j) => j.id === second)?.revealedCandidates).toHaveLength(50);
+    expect(over.truncated.revealed).toBe(true);
+  });
+
+  it("has the registered limits for the export and for scheduling or cancelling closure", () => {
+    expect(RATE_LIMITS["company.export"]).toEqual({ capacity: 5, refillEveryMs: 12 * 60_000 });
+    expect(RATE_LIMITS["company.closure"]).toEqual({ capacity: 10, refillEveryMs: 6 * 60_000 });
+  });
+
+  it("is rate limited per company", async () => {
+    const w = await world();
+    const { capacity } = RATE_LIMITS["company.export"];
+    for (let i = 0; i < capacity; i += 1) await as(w, "admin").mutation(api.employer.companyData.exportCompany, { companyId: w.ids.company });
+    const refused = await as(w, "admin").mutation(api.employer.companyData.exportCompany, { companyId: w.ids.company }).then(() => null, (e) => e.data);
+    expect(refused).toMatchObject({ code: "rate_limited" });
+    expect(await w.t.run((ctx) => ctx.db.query("companyExports").collect())).toHaveLength(capacity);
+  });
+});
+
+describe("AC1 review: closure scheduling and the run", () => {
+  const schedule = (w: World, typedName: string) => as(w, "admin").mutation(api.employer.companyData.scheduleClosure, { companyId: w.ids.company, typedName });
+  const cancel = (w: World) => as(w, "admin").mutation(api.employer.companyData.cancelClosure, { companyId: w.ids.company });
+  const exportNow = (w: World) => as(w, "admin").mutation(api.employer.companyData.exportCompany, { companyId: w.ids.company });
+  const closure = (w: World) => as(w, "admin").query(api.employer.companyData.closure, { companyId: w.ids.company });
+  const row = (w: World) => w.t.run((ctx) => ctx.db.query("companyClosures").first());
+  const step = (w: World, asOf: number, n: number) => w.t.run((ctx) => closureStep(ctx, asOf, n));
+  const due = async (w: World) => {
+    await exportNow(w);
+    await schedule(w, "Acme");
+    return (await row(w))!.effectiveAt + 1;
+  };
+
+  it("schedule and cancel are rate limited per company", async () => {
+    const w = await world();
+    const { capacity } = RATE_LIMITS["company.closure"];
+    await exportNow(w);
+    // Each schedule and each cancel that goes through takes from the same bucket (a refused one rolls back).
+    for (let i = 0; i < capacity; i += 1) expect(await outcome(i % 2 === 0 ? schedule(w, "Acme") : cancel(w))).toBe("ok");
+    const refused = (capacity % 2 === 0 ? schedule(w, "Acme") : cancel(w)).then(() => null, (e) => e.data);
+    expect(await refused).toMatchObject({ code: "rate_limited" });
+    const rows = await w.t.run((ctx) => ctx.db.query("companyClosures").collect());
+    expect(rows).toHaveLength(Math.ceil(capacity / 2));
+  });
+
+  it("refuses to schedule closing a suspended company", async () => {
+    const w = await world();
+    await exportNow(w);
+    await w.t.run((ctx) => ctx.db.patch(w.ids.company, { status: "suspended" }));
+    expect(await outcome(schedule(w, "Acme"))).toBe("company_suspended");
+    expect(await row(w)).toBeNull();
+  });
+
+  it("marks the closure running on its first step, and from then on it can't be cancelled", async () => {
+    const w = await world();
+    const asOf = await due(w);
+    await step(w, asOf, 0);
+    expect(await row(w)).toMatchObject({ status: "running" });
+    const view = await closure(w);
+    expect(view.status).toBe("running");
+    expect(view.startedAt).not.toBeNull();
+    expect(await outcome(cancel(w))).toBe("closure_started");
+    expect(await outcome(schedule(w, "Acme"))).toBe("closure_scheduled");
+    expect((await companyAudit(w)).map((e) => e.action)).toContain("data.closure_started");
+    // The job isn't closed yet: the first step only started the run.
+    expect((await w.t.run((ctx) => ctx.db.get(w.ids.job)))?.status).toBe("published");
+  });
+
+  it("refuses to cancel a scheduled closure that has already closed a job", async () => {
+    const w = await world();
+    await due(w);
+    await w.t.run(async (ctx) => ctx.db.patch((await ctx.db.query("companyClosures").first())!._id, { jobsClosed: 1 }));
+    expect(await outcome(cancel(w))).toBe("closure_started");
+    expect((await row(w))?.status).toBe("scheduled");
+  });
+
+  it("keeps the company's status from before the closure", async () => {
+    const w = await world();
+    const asOf = await due(w);
+    await w.t.run((ctx) => ctx.db.patch(w.ids.company, { status: "suspended" }));
+    for (let i = 0; i < 10; i += 1) await step(w, asOf, i);
+    expect(await row(w)).toMatchObject({ status: "closed", statusBefore: "suspended" });
+    const audit = await w.t.run((ctx) => ctx.db.query("auditLog").collect());
+    expect(audit.find((e) => e.action === "company.closed")?.reason).not.toContain("skipped");
+    expect((await companyAudit(w)).find((e) => e.action === "data.closure_ran")?.changes.map((c) => c.field)).toEqual(["status", "jobsClosed"]);
+  });
+
+  it("skips a job the run keeps failing to close after CLOSURE_JOB_TRIES runs, and closes the rest", async () => {
+    const w = await world();
+    const second = await w.t.run((ctx) => ctx.db.insert("jobs", { companyId: w.ids.company, status: "published", ...jobRowFields(starterDraft("Second job"), 1) }));
+    const asOf = await due(w);
+    await step(w, asOf, 0); // running
+    await step(w, asOf, 1); // marks the first job
+    const stuck = (await row(w))!.closing!.jobId;
+    // Each later run finds the mark of a run that stopped before closing it: a failed try.
+    for (let run = 1; run < CLOSURE_JOB_TRIES; run += 1) {
+      await step(w, asOf + run, 0);
+      expect((await row(w))!.closing).toMatchObject({ jobId: stuck, tries: run, runAt: asOf + run });
+    }
+    await step(w, asOf + CLOSURE_JOB_TRIES, 0);
+    const after = (await row(w))!;
+    expect(after.closing).toBeUndefined();
+    expect(after.skippedJobs).toEqual([stuck]);
+    expect((await companyAudit(w)).map((e) => e.action)).toContain("data.closure_job_skipped");
+    const next = asOf + CLOSURE_JOB_TRIES + 1;
+    for (let i = 0; i < 10; i += 1) await step(w, next, i);
+    const done = await w.t.run(async (ctx) => ({ closure: await ctx.db.query("companyClosures").first(), stuck: await ctx.db.get(stuck), other: await ctx.db.get(stuck === w.ids.job ? second : w.ids.job) }));
+    expect(done.closure).toMatchObject({ status: "closed", jobsClosed: 1 });
+    expect(done.stuck?.status).toBe("published");
+    expect(done.other?.status).toBe("closed");
+    // The operator is told which closure left a job open.
+    const audit = await w.t.run((ctx) => ctx.db.query("auditLog").collect());
+    expect(audit.find((e) => e.action === "company.closed")?.reason).toContain("1 published jobs skipped");
+    const ran = (await companyAudit(w)).find((e) => e.action === "data.closure_ran")!;
+    expect(ran.changes).toContainEqual({ field: "jobsSkipped", from: "0", to: "1" });
+  });
+
+  it("doesn't count a mark left by a run's last step as a failed try", async () => {
+    const w = await world();
+    const asOf = await due(w);
+    await step(w, asOf, 0);
+    await step(w, asOf, CLOSURE_MAX_STEPS - 1); // the run's budget ran out right after marking
+    await step(w, asOf + 1, 0);
+    expect((await row(w))!.closing).toMatchObject({ tries: 0, runAt: asOf + 1 });
+    await step(w, asOf + 1, 1);
+    expect((await w.t.run((ctx) => ctx.db.get(w.ids.job)))?.status).toBe("closed");
+  });
+});
+
+describe("AC1 review: signing out other sessions and the sessions list", () => {
+  it("lists a live session even behind many ended ones", async () => {
+    const w = await world();
+    await w.t.run(async (ctx) => {
+      await recordSession(ctx, "recruiter-phone", w.ids.recruiter, Date.now() - HOUR);
+      for (let i = 0; i < 60; i += 1) {
+        const ended = await recordSession(ctx, `recruiter-ended-${i}`, w.ids.recruiter);
+        await ctx.db.patch(ended, { endedAt: Date.now(), endedReason: "signed_out" });
+      }
+    });
+    const home = await as(w, "recruiter").query(api.employer.account.home, {});
+    expect(home.sessions).toHaveLength(2);
+  });
+
+  it("ends every live session, however many, continuing in later transactions", async () => {
+    vi.useFakeTimers();
+    const w = await world();
+    await w.t.run(async (ctx) => {
+      for (let i = 0; i < 500; i += 1) {
+        const ended = await recordSession(ctx, `recruiter-old-${i}`, w.ids.recruiter);
+        if (i < 50) await ctx.db.patch(ended, { endedAt: Date.now(), endedReason: "signed_out" });
+      }
+    });
+    const open = () => w.t.run(async (ctx) => (await ctx.db.query("signInSessions").collect()).filter((r) => r.userId === w.ids.recruiter && r.endedAt === undefined));
+    // 450 other live sessions: the first transaction ends SIGN_OUT_PER_TRANSACTION (400) of them.
+    expect(await as(w, "recruiter").mutation(api.employer.account.signOutOthers, {})).toEqual({ ended: 400 });
+    expect(await open()).toHaveLength(51);
+    await w.t.finishAllScheduledFunctions(vi.runAllTimers);
+    expect((await open()).map((r) => r.sessionId)).toEqual([sessionIdOf("recruiter")]);
+    expect((await securityLogOf(w, w.ids.recruiter)).map((e) => e.kind)).toEqual(["other_sessions_signed_out"]);
+  });
+});
+
+describe("AC1 review: two-step and passkeys from the provider", () => {
+  it("refuses recording two-step off when the policy came to require it after the check", async () => {
+    const w = await world();
+    await setMethods(w, w.ids.recruiter, { twoStep: true });
+    // The policy changed between the action's check and its record: the record re-checks.
+    await setPolicy(w, { requireTwoStep: true });
+    const record = as(w, "recruiter").mutation(internal.employer.account.recordFactor, { change: { kind: "turnOffTwoStep" }, after: { twoStep: false, google: false, passkeys: [] } });
+    expect(await outcome(record)).toBe("two_step_required");
+    expect((await as(w, "recruiter").query(api.employer.account.home, {})).methods.twoStep).toBe(true);
+    expect(await securityLogOf(w, w.ids.recruiter)).toEqual([]);
+    // A provider report that drops two-step for another reason is refused the same way.
+    const dropped = as(w, "recruiter").mutation(internal.employer.account.recordFactor, { change: { kind: "disconnectGoogle" }, after: { twoStep: false, google: false, passkeys: [] } });
+    expect(await outcome(dropped)).toBe("two_step_required");
+  });
+
+  it("caps and cleans passkey names the provider reports", async () => {
+    const w = await world();
+    await setMethods(w, w.ids.recruiter, { google: true });
+    const long = "Laptop​ " + "x".repeat(200);
+    const after = { twoStep: false, google: false, passkeys: [{ id: "pk_1", name: long, addedAt: 5 }, { id: "pk_2", name: "​ ", addedAt: 6 }] };
+    await as(w, "recruiter").mutation(internal.employer.account.recordFactor, { change: { kind: "disconnectGoogle" }, after });
+    const stored = await w.t.run(async (ctx) => (await ctx.db.query("signInMethods").withIndex("by_user", (q) => q.eq("userId", w.ids.recruiter)).unique())!);
+    expect([...stored.passkeys[0]!.name].length).toBe(80);
+    expect(stored.passkeys[0]!.name.startsWith("Laptop x")).toBe(true);
+    expect(stored.passkeys[1]!.name).toBe("Passkey");
   });
 });

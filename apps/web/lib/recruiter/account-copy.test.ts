@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { SESSION_HOURS } from '@truthboard/core';
-import { SESSION_LENGTHS, accountErrorMessage, gapText, securityLogText, sessionLengthLabel } from './account-copy';
+import { SESSION_LENGTHS, accountErrorMessage, gapText, ownGapText, securityLogText, sessionLengthLabel } from './account-copy';
 
 describe('Your account copy (AC1)', () => {
   it('offers exactly the session lengths the server accepts, each with the prototype label', () => {
@@ -20,6 +20,12 @@ describe('Your account copy (AC1)', () => {
   it('says why someone does not meet the policy', () => {
     expect(gapText('two_step_off', 'acme.example')).toBe('Two-step verification is off');
     expect(gapText('email_off_domain', 'acme.example')).toBe('Email isn’t at acme.example');
+  });
+
+  it('tells you to sign in again with an email at the domain, as domain-only is a sign-in rule', () => {
+    expect(ownGapText('two_step_off', 'acme.example')).toBe('Two-step verification is off');
+    expect(ownGapText('email_off_domain', 'acme.example')).toBe('you signed in with an email that isn’t at acme.example, so sign in again with your acme.example email');
+    expect(ownGapText('email_off_domain', null)).toContain('the verified domain');
   });
 
   it('writes each security log line, from display text only', () => {

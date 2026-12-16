@@ -1,4 +1,4 @@
-import { DEFAULT_SECURITY_POLICY, accountNameProblem, canRevealRole, cleanAccountName, policyGaps, sessionExpired } from "@truthboard/core";
+import { DEFAULT_SECURITY_POLICY, PASSKEYS_MAX, accountNameProblem, canRevealRole, cleanAccountName, cleanPasskeyName, policyGaps, sessionExpired } from "@truthboard/core";
 import { ConvexError } from "convex/values";
 import { internal } from "../_generated/api";
 import type { Doc, Id } from "../_generated/dataModel";
@@ -21,7 +21,9 @@ export type { PolicyGap, SignInMethodsView };
  * signed-in person's own rows; the person comes from the verified session, never from input.
  *
  * `self.account` stays open to someone the company's security policy blocks (`policy_not_met`), so they can see why
- * and fix it here: use the email they signed in with, or read their two-step status. Turning two-step on is the
+ * and fix it here, or read their two-step status. Domain-only sign-in checks the email each session signed in with,
+ * so a person blocked by it signs in again with their email at the domain; "Use the email I signed in with" keeps the
+ * work email on record in step with it. Turning two-step on is the
  * provider's own flow (F1). Every change is one entry in the person's security log, one in their company's audit log
  * (area `account`) when they belong to one, and one in the hash-chained auditLog. A save that changes nothing writes
  * nothing.
@@ -29,6 +31,8 @@ export type { PolicyGap, SignInMethodsView };
 export type AccountHome = {
   name: string | null;
   email: string | null;
+  /** The provider-verified email this session signed in with: what the domain policy checks. */
+  signInEmail: string | null;
   companyName: string | null;
   teamRole: "admin" | "recruiter" | "hiring_manager" | null;
   domain: string | null;
@@ -47,8 +51,11 @@ export type AccountHome = {
 export type FactorChange = { kind: "removePasskey"; passkeyId: string } | { kind: "disconnectGoogle" } | { kind: "turnOffTwoStep" };
 type SecurityKind = Doc<"securityLog">["kind"];
 
-/** Sessions listed and signed out at once; a person has a handful. */
+/** Live sessions listed, newest first; a person has a handful. */
 export const SESSIONS_SHOWN = 50;
+/** Sessions Sign out other sessions ends per read, and per transaction before it continues in another. */
+export const SIGN_OUT_PAGE = 100;
+export const SIGN_OUT_PER_TRANSACTION = 400;
 /** Security log entries shown, newest first. */
 export const SECURITY_LOG_SHOWN = 50;
 
@@ -83,9 +90,13 @@ async function methodsOf(ctx: QueryCtx, userId: Id<"users">): Promise<SignInMeth
   return row ? { twoStep: row.twoStep, google: row.google, passkeys: row.passkeys.map((p) => ({ id: p.id, name: p.name, addedAt: p.addedAt })) } : { ...NO_METHODS, passkeys: [] };
 }
 
+/** The person's sessions not yet ended, newest first (through `by_user_live`, so ended rows are never read). */
+const openSessions = (ctx: QueryCtx, userId: Id<"users">) =>
+  ctx.db.query("signInSessions").withIndex("by_user_live", (q) => q.eq("userId", userId).eq("endedAt", undefined)).order("desc");
+
 /** The person's live sessions: not ended, and inside their company's session length. Newest first. */
 async function liveSessions(ctx: QueryCtx, userId: Id<"users">, sessionHours: number): Promise<Doc<"signInSessions">[]> {
-  const rows = await ctx.db.query("signInSessions").withIndex("by_user", (q) => q.eq("userId", userId)).order("desc").take(SESSIONS_SHOWN);
+  const rows = await openSessions(ctx, userId).take(SESSIONS_SHOWN);
   const now = Date.now();
   return rows.filter((row) => row.endedAt === undefined && !sessionExpired(row.startedAt, sessionHours, now));
 }
@@ -125,6 +136,7 @@ export async function readAccountHome(ctx: QueryCtx): Promise<AccountHome> {
   const profile = await ctx.db.query("accountProfiles").withIndex("by_user", (q) => q.eq("userId", userId)).unique();
   const log = await ctx.db.query("securityLog").withIndex("by_user", (q) => q.eq("userId", userId)).order("desc").take(SECURITY_LOG_SHOWN);
   const role = membership && membership.role !== "viewer" ? membership.role : null;
+  const signInEmail = await verifiedEmail(ctx);
   return {
     name: profile?.name ?? null,
     email: membership?.email ?? null,
@@ -134,7 +146,8 @@ export async function readAccountHome(ctx: QueryCtx): Promise<AccountHome> {
     domainManaged: company?.domainVerified === true,
     methods: await methodsOf(ctx, userId),
     twoStepRequired: policy.requireTwoStep && role !== null && canRevealRole(role),
-    gaps: membership && company ? await memberGaps(ctx, membership, company, policy) : [],
+    signInEmail,
+    gaps: membership && company ? await memberGaps(ctx, membership, company, async () => signInEmail, policy) : [],
     sessionHours: policy.sessionHours,
     domainOnly: policy.domainOnly,
     sessions: (await liveSessions(ctx, userId, policy.sessionHours)).map((row) => ({ id: row._id, device: row.device, startedAt: row.startedAt, current: row._id === current })),
@@ -155,11 +168,16 @@ export async function saveAccountName(ctx: MutationCtx, raw: string): Promise<vo
 }
 
 /** Ends the session in Truthboard's record (which refuses its next request at once), then at the provider. */
-async function endAndRevoke(ctx: MutationCtx, row: Doc<"signInSessions">, reason: "signed_out_elsewhere" | "signed_out_others"): Promise<boolean> {
+async function endAndRevoke(ctx: MutationCtx, row: Doc<"signInSessions">, reason: "signed_out_elsewhere" | "signed_out_others", subject: string): Promise<boolean> {
   if (!(await endSignInSession(ctx, row, reason))) return false;
-  const identity = await ctx.auth.getUserIdentity();
-  if (identity) await ctx.scheduler.runAfter(0, internal.identity.session.revokeAtProvider, { provider: row.provider, subject: identity.subject, sessionId: row.sessionId });
+  await ctx.scheduler.runAfter(0, internal.identity.session.revokeAtProvider, { provider: row.provider, subject, sessionId: row.sessionId });
   return true;
+}
+
+/** The provider's subject for the signed-in person, from the verified token. */
+async function subjectOf(ctx: QueryCtx): Promise<string> {
+  const identity = await ctx.auth.getUserIdentity();
+  return identity?.subject ?? fail("forbidden");
 }
 
 /** Signs out one of the person's other sessions. This session signs out from the menu (`use_sign_out`). */
@@ -168,21 +186,47 @@ export async function signOutSession(ctx: MutationCtx, sessionId: Id<"signInSess
   const row = await ctx.db.get(sessionId);
   if (!row || row.userId !== userId || row.endedAt !== undefined) return fail("session_not_found");
   if (row._id === (await currentSessionId(ctx))) return fail("use_sign_out");
-  await endAndRevoke(ctx, row, "signed_out_elsewhere");
+  await endAndRevoke(ctx, row, "signed_out_elsewhere", await subjectOf(ctx));
   await recordSecurityChange(ctx, { userId, kind: "session_signed_out", detail: row.device, companyId: company?._id ?? null, area: "account" });
 }
 
+/**
+ * Signs out every other session the person has: each one not yet ended, however many (the expired ones too, so none
+ * is left open). Their next requests are refused at once. Past `SIGN_OUT_PER_TRANSACTION` the rest continue in another
+ * transaction (`endOtherSessions`). The count logged is the sessions that were still live.
+ */
 export async function signOutOtherSessions(ctx: MutationCtx): Promise<{ ended: number }> {
   const { userId, company } = await me(ctx);
   const current = await currentSessionId(ctx);
-  const rows = await ctx.db.query("signInSessions").withIndex("by_user", (q) => q.eq("userId", userId)).order("desc").take(SESSIONS_SHOWN);
+  const subject = await subjectOf(ctx);
+  const sessionHours = company ? (await companyPolicy(ctx, company._id)).sessionHours : DEFAULT_SECURITY_POLICY.sessionHours;
+  const { live } = await endOtherSessions(ctx, { userId, keep: current, subject, sessionHours });
+  if (live > 0) await recordSecurityChange(ctx, { userId, kind: "other_sessions_signed_out", detail: String(live), companyId: company?._id ?? null, area: "account" });
+  return { ended: live };
+}
+
+/**
+ * Ends up to `SIGN_OUT_PER_TRANSACTION` of the person's sessions not yet ended, all but `keep`, and schedules itself
+ * for any left. Each read is of open rows only, and each row it ends leaves that range, so it always moves on.
+ */
+export async function endOtherSessions(
+  ctx: MutationCtx,
+  args: { userId: Id<"users">; keep: string | null; subject: string; sessionHours: number },
+): Promise<{ ended: number; live: number }> {
+  const now = Date.now();
   let ended = 0;
-  for (const row of rows) {
-    if (row.endedAt !== undefined || row._id === current) continue;
-    if (await endAndRevoke(ctx, row, "signed_out_others")) ended += 1;
+  let live = 0;
+  // A fixed number of pages, so a transaction's reads and scheduled revocations stay bounded whatever happens.
+  for (let page = 0; page < SIGN_OUT_PER_TRANSACTION / SIGN_OUT_PAGE; page += 1) {
+    const others = (await openSessions(ctx, args.userId).take(SIGN_OUT_PAGE + 1)).filter((row) => row._id !== args.keep).slice(0, SIGN_OUT_PAGE);
+    if (others.length === 0) return { ended, live };
+    for (const row of others) {
+      if (!sessionExpired(row.startedAt, args.sessionHours, now)) live += 1;
+      if (await endAndRevoke(ctx, row, "signed_out_others", args.subject)) ended += 1;
+    }
   }
-  if (ended > 0) await recordSecurityChange(ctx, { userId, kind: "other_sessions_signed_out", detail: String(ended), companyId: company?._id ?? null, area: "account" });
-  return { ended };
+  await ctx.scheduler.runAfter(0, internal.employer.account.endOtherSessionsLater, args);
+  return { ended, live };
 }
 
 /** Active Admins of the company who would meet `policy` (one membership's email swapped for `swap`, if given). */
@@ -240,16 +284,36 @@ function applyLocally(methods: SignInMethodsView, change: FactorChange): SignInM
 const SAME = (a: SignInMethodsView, b: SignInMethodsView) => JSON.stringify(a) === JSON.stringify(b);
 const KIND: Record<FactorChange["kind"], SecurityKind> = { removePasskey: "passkey_removed", disconnectGoogle: "google_disconnected", turnOffTwoStep: "two_step_off" };
 
+/** What a provider reports, as Truthboard keeps it: passkey names cleaned and capped, at most `PASSKEYS_MAX`. */
+function fromProvider(methods: SignInMethodsView): SignInMethodsView {
+  return {
+    twoStep: methods.twoStep,
+    google: methods.google,
+    passkeys: methods.passkeys.slice(0, PASSKEYS_MAX).map((p) => ({ id: p.id, name: cleanPasskeyName(p.name), addedAt: p.addedAt })),
+  };
+}
+
 /**
  * After the provider made the change: keeps Truthboard's record of the person's methods (what the policy reads) from
- * what the provider now reports, or, when it reports nothing for them, from the change itself. TODO(F1): the provider's
- * webhooks also refresh this record when a person changes a method in the provider's own screens.
+ * what the provider now reports, or, when it reports nothing for them, from the change itself.
+ *
+ * Checked again here, in the transaction that writes: two-step can't go from on to off for someone the company
+ * requires it of (`two_step_required`), whatever changed since `checkFactorChange`. That is also the last-Admin rule
+ * for two-step: an Admin who meets a two-step policy can't stop meeting it, so the company never loses its last Admin
+ * who can act this way. Refused here, the provider has already made its change while Truthboard keeps two-step on:
+ * TODO(F1): the real adapter asks the provider only after this check passes, restores two-step when the record is
+ * refused, and the provider's webhooks (which also refresh this record when a person changes a method in the
+ * provider's own screens) apply the same rule, or hand the account to the operator's recovery path.
  */
 export async function recordFactorChange(ctx: MutationCtx, change: FactorChange, after: SignInMethodsView | null): Promise<void> {
-  const { userId, company } = await me(ctx);
+  const { userId, membership, company } = await me(ctx);
   const before = await methodsOf(ctx, userId);
-  const next = after ?? applyLocally(before, change);
+  const next = after ? fromProvider(after) : applyLocally(before, change);
   if (SAME(before, next)) return;
+  if (before.twoStep && !next.twoStep && membership && company) {
+    const policy = await companyPolicy(ctx, company._id);
+    if (policy.requireTwoStep && canRevealRole(membership.role)) fail("two_step_required");
+  }
   const row = await methodsRow(ctx, userId);
   const fields = { twoStep: next.twoStep, google: next.google, passkeys: next.passkeys, updatedAt: Date.now() };
   if (row) await ctx.db.patch(row._id, fields);

@@ -57,6 +57,10 @@ export const RATE_LIMITS = {
   "invite.open": { capacity: 500, refillEveryMs: 6_000 },
   // (I1) Applicant invite emails per company, one token per address: 1,000 a day.
   "invite.email": { capacity: 1_000, refillEveryMs: 86_400 },
+  // (AC1) Company exports per company: 5 at once, then one every 12 minutes. Each is a large read.
+  "company.export": { capacity: 5, refillEveryMs: 720_000 },
+  // (AC1) Scheduling or cancelling a company's closure, per company: 10 at once, then one every 6 minutes.
+  "company.closure": { capacity: 10, refillEveryMs: 360_000 },
 } as const satisfies Record<string, RateLimitRule>;
 export type RateLimitUse = keyof typeof RATE_LIMITS;
 

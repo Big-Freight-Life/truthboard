@@ -58,5 +58,8 @@ export const identityTables = {
     endedReason: v.optional(v.union(v.literal("signed_out"), v.literal("signed_out_elsewhere"), v.literal("signed_out_others"))),
   })
     .index("by_provider_session", ["provider", "sessionId"])
-    .index("by_user", ["userId", "startedAt"]),
+    .index("by_user", ["userId", "startedAt"])
+    // A person's sessions not yet ended, newest first: Your account and Sign out other sessions read only these, so
+    // ended rows never crowd a live one out of a bounded read.
+    .index("by_user_live", ["userId", "endedAt", "startedAt"]),
 };

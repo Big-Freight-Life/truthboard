@@ -79,10 +79,18 @@ describe('company settings copy (E1)', () => {
     expect(auditHeadline({ area: 'data', action: 'data.closure_scheduled', changes: [] })).toBe('Scheduled the company closure');
     expect(auditHeadline({ area: 'data', action: 'data.closure_cancelled', changes: [] })).toBe('Cancelled the company closure');
     expect(auditHeadline({ area: 'data', action: 'data.closure_ran', changes: [{ field: 'jobsClosed', from: '0', to: '3' }] })).toBe('Closed the company: 3 published jobs closed');
-    for (const code of ['session_length_invalid', 'domain_unverified', 'admin_must_meet_policy', 'export_required', 'name_mismatch', 'closure_scheduled', 'closure_not_scheduled']) {
+    expect(auditHeadline({ area: 'data', action: 'data.closure_started', changes: [] })).toBe('Started closing the company');
+    expect(auditHeadline({ area: 'data', action: 'data.closure_job_skipped', changes: [] })).toBe('Skipped a job the closure couldn’t close');
+    for (const code of ['session_length_invalid', 'domain_unverified', 'admin_must_meet_policy', 'export_required', 'name_mismatch', 'closure_scheduled', 'closure_not_scheduled', 'closure_started', 'company_suspended']) {
       expect(settingsErrorCode({ data: code }), code).toBe(code);
       expect(settingsErrorMessage({ data: code }), code).not.toBe(settingsErrorMessage({ data: 'unknown' }));
     }
+  });
+
+  it('passes on the server’s rate-limit message', () => {
+    expect(settingsErrorMessage({ data: { code: 'rate_limited', message: 'Too many attempts. Try again in about 12 minutes.', retryAfterSeconds: 700 } })).toBe('Too many attempts. Try again in about 12 minutes.');
+    expect(settingsErrorMessage({ data: { code: 'rate_limited' } })).toBe('Too many attempts. Try again later.');
+    expect(settingsErrorMessage({ data: { code: 'other' } })).toBe(settingsErrorMessage({ data: 'unknown' }));
   });
 
   it('names who made a change, and Truthboard for an operator or the system', () => {

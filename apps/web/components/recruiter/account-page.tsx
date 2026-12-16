@@ -6,7 +6,7 @@ import type { FunctionReturnType } from 'convex/server';
 import { useState, type FormEvent, type ReactNode } from 'react';
 import { api } from '../../../../convex/_generated/api';
 import type { Id } from '../../../../convex/_generated/dataModel';
-import { PROVIDER_FLOW_NOTE, ROLE_NAME, accountErrorMessage, gapText, securityLogText, sessionLengthLabel } from '../../lib/recruiter/account-copy';
+import { PROVIDER_FLOW_NOTE, ROLE_NAME, accountErrorMessage, ownGapText, securityLogText, sessionLengthLabel } from '../../lib/recruiter/account-copy';
 import { dateOf } from '../../lib/recruiter/company-copy';
 import { WorkspaceTopBar } from '../workspace/top-bar';
 import { RECRUITER_NAV } from './frame';
@@ -47,7 +47,7 @@ export function AccountPage() {
   </main>;
   if (home === undefined) return shell(<p className="rc-loading" role="status">Loading…</p>);
   return shell(<div className="rc-stack ac-page">
-    {home.gaps.length > 0 && <p className="rc-callout warn" role="note">Your company’s security policy needs a change before you can use Truthboard: {home.gaps.map((g) => gapText(g, home.domain)).join('; ')}.</p>}
+    {home.gaps.length > 0 && <p className="rc-callout warn" role="note">Your company’s security policy needs a change before you can use Truthboard: {home.gaps.map((g) => ownGapText(g, home.domain)).join('; ')}.</p>}
     <Profile home={home} />
     <Methods home={home} />
     <Passkeys home={home} />
@@ -66,7 +66,8 @@ function Profile({ home }: { home: Home }) {
   const { busy, run, lines } = useFeedback();
   const email = useFeedback();
   const submit = (e: FormEvent) => { e.preventDefault(); void run(() => save({ name }), 'Saved.'); };
-  const offDomain = home.gaps.includes('email_off_domain');
+  // Offered when this session's verified sign-in email isn't the work email on record.
+  const otherEmail = home.signInEmail !== null && home.signInEmail.toLowerCase() !== (home.email ?? '').toLowerCase();
   const managed = home.domainManaged && home.domain !== null && (home.email ?? '').toLowerCase().endsWith(`@${home.domain}`);
   return <form className="rc-sheet" onSubmit={submit} aria-labelledby="ac-profile-heading">
     <h2 id="ac-profile-heading">Profile</h2>
@@ -75,10 +76,10 @@ function Profile({ home }: { home: Home }) {
     <div className="rc-field"><label htmlFor="ac-email">Work email</label><input id="ac-email" className="rc-input" value={home.email ?? 'Not set'} readOnly aria-describedby="ac-email-help" />
       <small id="ac-email-help">{managed ? `Managed by your company’s verified domain, ${home.domain}. An Admin can change it.` : 'Set when you were invited.'}</small>
     </div>
-    {offDomain && <div className="rc-row">
+    {otherEmail && <div className="rc-row">
       <button type="button" className="rc-btn" disabled={email.busy} onClick={() => void email.run(() => useEmail({}), 'Your work email is now the one you signed in with.')}>Use the email I signed in with</button>
     </div>}
-    {offDomain && email.lines('ac-email-error')}
+    {otherEmail && email.lines('ac-email-error')}
     {lines('ac-profile-error')}
     <div className="rc-row end"><button className="rc-btn primary" type="submit" disabled={busy}>Save</button></div>
   </form>;

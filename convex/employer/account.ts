@@ -3,6 +3,7 @@ import { internal } from "../_generated/api";
 import { action, internalMutation, mutation, query } from "../_generated/server";
 import {
   checkFactorChange,
+  endOtherSessions,
   readAccountHome,
   recordFactorChange,
   saveAccountName,
@@ -28,6 +29,14 @@ export const signOutSession = mutation({
 });
 
 export const signOutOthers = mutation({ args: {}, handler: (ctx) => signOutOtherSessions(ctx) });
+
+/** The rest of a Sign out other sessions past one transaction's share. Scheduled only by `endOtherSessions`. */
+export const endOtherSessionsLater = internalMutation({
+  args: { userId: v.id("users"), keep: v.union(v.string(), v.null()), subject: v.string(), sessionHours: v.number() },
+  handler: async (ctx, args) => {
+    await endOtherSessions(ctx, args);
+  },
+});
 
 export const useSignInEmail = mutation({ args: {}, handler: (ctx) => useSignInEmailAuthz(ctx) });
 
