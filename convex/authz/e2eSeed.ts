@@ -224,6 +224,26 @@ export const seedCompany = internalMutation({
   },
 });
 
+/**
+ * (I1) An allowing eligibility decision for the seeded candidate `subject` on the published job of the company at
+ * `domain`, standing in for the eligibility slice that writes them, so the invite's "shared" tally counts them (it
+ * counts only candidates the company may see). Local deployment only.
+ */
+export const allowCandidateForJob = internalMutation({
+  args: { subject: v.string(), domain: v.string() },
+  handler: async (ctx, { subject, domain }) => {
+    assertSeedingAllowed();
+    const candidateId = await seededUser(ctx, subject);
+    const company = await ctx.db.query("companies").withIndex("by_domain", (q) => q.eq("domain", domain)).first();
+    if (!company) throw new Error("seed the company first");
+    const job = (await ctx.db.query("jobs").withIndex("by_company", (q) => q.eq("companyId", company._id)).take(10)).find((j) => j.status === "published");
+    if (!job) throw new Error("the seeded company has no published job");
+    for (const row of await ctx.db.query("eligibilityDecisions").withIndex("by_pair", (q) => q.eq("candidateId", candidateId).eq("jobId", job._id)).take(10)) await ctx.db.delete(row._id);
+    await ctx.db.insert("eligibilityDecisions", { candidateId, jobId: job._id, outcome: "allow", version: "e2e-seed" });
+    return { jobId: job._id };
+  },
+});
+
 /** (IN1) The fixture companies the operator test needs: two, so single company is unavailable whatever ran before. */
 const INSTANCE_FIXTURES = [
   { name: "Instance Fixture One", domain: "instance-one.example" },

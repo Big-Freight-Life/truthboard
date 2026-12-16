@@ -5,6 +5,7 @@ import { useQuery } from 'convex/react';
 import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, type ReactNode } from 'react';
 import { AccountMenu } from '../workspace/top-bar';
+import { InviteBanners } from './invite-banners';
 
 export type AccountStatus = {
   profile: { name: string; linkedinUrl: string; bio: string } | null;
@@ -52,5 +53,5 @@ export function CandidateTopBar({ current }: { current: Section }) {
 }
 
 export function CandidatePage({ current, title, lead, children }: { current: Section; title: string; lead: string; children: ReactNode }) {
-  return <main className="candidate-shell"><CandidateTopBar current={current} /><div className="candidate-content"><VisibilityNotice /><div className="candidate-head"><div><h1>{title}</h1><p>{lead}</p></div></div>{children}</div></main>;
+  return <main className="candidate-shell"><CandidateTopBar current={current} /><div className="candidate-content"><VisibilityNotice /><InviteBanners /><div className="candidate-head"><div><h1>{title}</h1><p>{lead}</p></div></div>{children}</div></main>;
 }

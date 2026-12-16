@@ -18,7 +18,7 @@ export function RecruiterFrame({ title, lead, current, actions, children }: { ti
 }
 
 /** A modal dialog: Escape and the backdrop close it, Tab stays inside, focus starts on the first field. */
-export function Dialog({ title, id, onClose, children, wide = false }: { title: string; id: string; onClose: () => void; children: ReactNode; wide?: boolean }) {
+export function Dialog({ title, id, onClose, children, wide = false, className = '' }: { title: string; id: string; onClose: () => void; children: ReactNode; wide?: boolean; className?: string }) {
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const opener = document.activeElement as HTMLElement | null;
@@ -36,7 +36,7 @@ export function Dialog({ title, id, onClose, children, wide = false }: { title: 
     return () => { document.removeEventListener('keydown', onKey); opener?.focus?.(); };
   }, [onClose]);
   return <div className="rc-backdrop" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-    <div ref={box} className={`rc-dialog${wide ? ' wide' : ''}`} role="dialog" aria-modal="true" aria-labelledby={id}>
+    <div ref={box} className={`rc-dialog${wide ? ' wide' : ''}${className ? ` ${className}` : ''}`} role="dialog" aria-modal="true" aria-labelledby={id}>
       <div className="rc-dialog-head"><h2 id={id}>{title}</h2><button type="button" className="rc-btn quiet small" aria-label="Close" onClick={onClose}>×</button></div>
       {children}
     </div>

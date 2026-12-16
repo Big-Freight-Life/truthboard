@@ -203,3 +203,22 @@ textarea.rc-input{min-height:120px;resize:vertical;line-height:1.5}
 .set-readonly{margin:0;font-size:14px;color:var(--ink)}
 @media(prefers-color-scheme:dark){.set-yes{color:#a6f2d7}.set-some{color:#b8c6f2}}
 @media(max-width:760px){.rc-settings{grid-template-columns:1fr;row-gap:20px}.rc-subnav{position:static;display:flex;flex-wrap:wrap;gap:6px}}
+/* I1: invite card and dialog (prototype styles.css "employer invite" and sources) */
+.rc-invite-mini{display:grid;gap:8px}.rc-invite-mini h3{margin:0}
+.rc-invite-funnel{display:flex;gap:14px;font-size:13px;color:var(--mute);margin:0}.rc-invite-funnel b{color:var(--ink);font-weight:650;margin-right:3px}
+.rc-dialog.rc-invite-dialog{max-width:980px}
+.rc-invite-cols{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.15fr);gap:32px;align-items:start}
+.rc-invite-stats{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin:16px 0 18px}
+.rc-invite-stats div{background:var(--canvas);border-radius:12px;padding:12px 14px;display:grid;gap:2px}
+.rc-invite-stats b{font-size:22px;font-weight:650;letter-spacing:-.02em}.rc-invite-stats span{font-size:12.5px;color:var(--mute)}
+.rc-copy-row{display:flex;gap:8px;align-items:center}.rc-copy-row .rc-input{flex:1;min-width:0}
+.rc-invite-msg{font-size:13.5px;line-height:1.5;color:var(--ink-2);resize:vertical;min-height:250px}
+.rc-invite-email{margin:16px 0 0;border:1px solid var(--line);border-radius:12px;padding:10px 14px}.rc-invite-email summary{font-weight:600;margin:0}
+.rc-src-block,.rc-ref-block{display:grid;gap:8px;margin:16px 0}.rc-src-block h3,.rc-ref-block h3{font-size:16px;margin:0}
+.rc-ref-block{padding-top:16px;border-top:1px solid var(--line)}.rc-ref-block>.rc-btn{justify-self:start}
+.rc-src-list{display:grid;gap:8px;list-style:none;margin:0;padding:0}
+.rc-src-item{display:grid;gap:6px;padding:10px 12px;border:1px solid var(--line);border-radius:12px}.rc-src-item small{font-size:12.5px;color:var(--mute)}
+.rc-dialog form.rc-src-add{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr) auto;gap:8px;align-items:end;margin-top:4px}.rc-src-add .rc-field{margin:0}
+.rc-dialog form.rc-ref-name{display:flex;gap:8px;align-items:end;margin:0}.rc-ref-name .rc-field{margin:0;flex:1}
+@media(max-width:820px){.rc-invite-cols{grid-template-columns:1fr;gap:4px}.rc-invite-msg{min-height:0}}
+@media(max-width:560px){.rc-copy-row{flex-wrap:wrap}.rc-dialog form.rc-src-add{grid-template-columns:1fr}.rc-invite-stats b{font-size:18px}}
