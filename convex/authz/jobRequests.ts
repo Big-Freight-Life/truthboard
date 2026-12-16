@@ -1,0 +1,242 @@
+import {
+  checkDecisionNote, checkNewRequestTitle, checkRequestFields, decisionNoteMessage, isEditableRequest, isOpenRequest, isRestartableRequest, jobFromRequest,
+  jobLocationLabel, newRequestTitleMessage, nextRequestState, requestFindings, requestPayLabel,
+  type JobRequestAction, type JobRequestFields, type JobRequestState, type RequestFinding,
+} from "@truthboard/core";
+import { ConvexError } from "convex/values";
+import type { Doc, Id } from "../_generated/dataModel";
+import type { MutationCtx, QueryCtx } from "../_generated/server";
+import {
+  FORBIDDEN, type Capability, type CompanyRole, type JobDraftCapability, type JobRequestDecideCapability, type JobRequestReadCapability, type JobRequestWriteCapability,
+} from "./contract";
+import { requireActor, requireCapability } from "./guards";
+import { authorize } from "./index";
+import { appendAudit } from "./logs";
+
+/**
+ * Q1: job requests (build plan Q1, spec 6b, 6d; prototype requisitions.js). A hiring manager writes a request; an Admin,
+ * or only the named approver while one is named (E1), decides; approving creates exactly one unpublished draft job of
+ * the company, pre-filled from the request, through J2's `insertDraftJob`. Every writer checks its
+ * `employer.jobRequest` capability first (`requireCapability`, `requireActor`) and acts only on a request of the
+ * capability's company; the field rules are core `checkRequestFields` and `requestFindings`, so the page and the server
+ * agree. Requests are employer-internal: no candidate data, no candidate reader, and the draft job they create is never
+ * published by this path.
+ *
+ * Who sees what (Z1 README): a hiring manager reads only their own requests; an Admin reads every request of the
+ * company that was sent for approval (`sentAt`), never another person's draft. Anything else is refused like a missing
+ * request (opaque `forbidden`), so the API is not an oracle for which requests exist.
+ *
+ * State changes are audited and recorded in the request's history in the same transaction. Saving a draft is neither:
+ * nothing about a draft leaves its author until it is sent (prototype: edits are not history entries).
+ *
+ * TODO(RL1): rate-limit creating and saving requests once the limits are decided (one bucket per user).
+ * TODO(NT1): tell the author about a decision, and the deciders about a new or resubmitted request (prototype notify.js).
+ * TODO(EN1): request counts by status and how long each open request has waited (prototype enhance.js).
+ * TODO(EN2): the live job status line's reminder when changes are asked (prototype enhance2.js).
+ */
+type Requests = Capability<"employer.jobRequest">;
+
+/** A list reads at most this many requests, the most recent first (`more` says when there are more). */
+export const MAX_REQUESTS_LISTED = 200;
+/** A request's history shows at most this many entries, oldest first. */
+export const MAX_HISTORY = 200;
+
+const fail = (code: string): never => {
+  throw new ConvexError(code);
+};
+
+function held(capability: Requests, access: "write" | "read" | "decide") {
+  const checked = requireCapability(capability, "employer.jobRequest", { access });
+  const role = checked.companyRole;
+  if (role !== "admin" && role !== "hiring_manager") return fail(FORBIDDEN);
+  return { actorId: requireActor(checked).userId, companyId: checked.companyId!, role: role as "admin" | "hiring_manager" };
+}
+
+/** The request, only if it belongs to the company; anything else is refused like a missing request. */
+async function ownRequest(ctx: QueryCtx, companyId: Id<"companies">, requestId: Id<"jobRequests">): Promise<Doc<"jobRequests">> {
+  const row = await ctx.db.get(requestId);
+  if (!row || row.companyId !== companyId) return fail(FORBIDDEN);
+  return row!;
+}
+
+/** The author's own request: a hiring manager acts only on what they wrote. */
+async function authored(ctx: QueryCtx, companyId: Id<"companies">, actorId: Id<"users">, requestId: Id<"jobRequests">): Promise<Doc<"jobRequests">> {
+  const row = await ownRequest(ctx, companyId, requestId);
+  if (row.authorId !== actorId) return fail(FORBIDDEN);
+  return row;
+}
+
+/** Whether a reader with this role may see this request: the author their own; an Admin a request that was sent. */
+const visibleTo = (row: Doc<"jobRequests">, actorId: Id<"users">, role: CompanyRole | undefined): boolean =>
+  role === "hiring_manager" ? row.authorId === actorId : role === "admin" ? row.sentAt !== undefined : false;
+
+const fieldsOf = (row: Doc<"jobRequests">): JobRequestFields => ({
+  title: row.title, reason: row.reason, headcount: row.headcount, start: row.start, location: row.location, city: row.city,
+  payMin: row.payMin, payMax: row.payMax, payPeriod: row.payPeriod, suggestions: row.suggestions.map((s) => ({ name: s.name, evidence: s.evidence })),
+});
+
+/** The state an action moves the request to, or the refusal `request_state`. */
+function moved(row: Doc<"jobRequests">, action: JobRequestAction): JobRequestState {
+  const to = nextRequestState(row.status, action);
+  if (to === null) return fail("request_state");
+  return to!;
+}
+
+type HistoryAction = Doc<"jobRequestHistory">["action"];
+
+async function record(
+  ctx: MutationCtx, row: Pick<Doc<"jobRequests">, "_id" | "companyId">, who: { actorId: Id<"users">; role: "admin" | "hiring_manager" }, action: HistoryAction, at: number, note?: string,
+) {
+  await ctx.db.insert("jobRequestHistory", { requestId: row._id, companyId: row.companyId, at, actorId: who.actorId, actorRole: who.role, action, ...(note === undefined ? {} : { note }) });
+}
+
+const audit = (ctx: MutationCtx, actorId: Id<"users">, action: string, requestId: Id<"jobRequests">, reason?: string) =>
+  appendAudit(ctx, { actorId, action: `jobRequest.${action}`, targetKind: "jobRequest", targetId: requestId, ...(reason === undefined ? {} : { reason }) });
+
+export type RequestResult = { ok: true } | { ok: false; message: string };
+
+// ---- Writers: the hiring manager ----
+
+/** Request a role (prototype `rqNew`): a draft from its title alone, in Texas, one opening, paid by the year. */
+export async function createRequest(ctx: MutationCtx, capability: JobRequestWriteCapability, rawTitle: string): Promise<{ ok: true; requestId: Id<"jobRequests"> } | { ok: false; message: string }> {
+  // Q1 contract: deny-all until the writers and readers land.
+  return fail(FORBIDDEN);
+}
+
+/** Save the author's draft (or a request sent back for changes) as they type. Findings block sending, not saving. */
+export async function saveRequest(ctx: MutationCtx, capability: JobRequestWriteCapability, requestId: Id<"jobRequests">, input: JobRequestFields): Promise<{ findings: RequestFinding[] }> {
+  // Q1 contract: deny-all until the writers and readers land.
+  return fail(FORBIDDEN);
+}
+
+/** Send for approval, or resubmit after changes (prototype `rqSubmit`): refused while any finding stands. */
+export async function submitRequest(ctx: MutationCtx, capability: JobRequestWriteCapability, requestId: Id<"jobRequests">): Promise<RequestResult> {
+  // Q1 contract: deny-all until the writers and readers land.
+  return fail(FORBIDDEN);
+}
+
+/** Withdraw an open request (prototype `rqWithdraw`): only its author. Nothing is deleted; the history keeps it. */
+export async function withdrawRequest(ctx: MutationCtx, capability: JobRequestWriteCapability, requestId: Id<"jobRequests">): Promise<void> {
+  // Q1 contract: deny-all until the writers and readers land.
+  return fail(FORBIDDEN);
+}
+
+/**
+ * Start again from a declined or withdrawn request (prototype `rqCopy`): a new linked draft with the same fields. The
+ * original keeps its decision; it is never reopened.
+ */
+export async function restartRequest(ctx: MutationCtx, capability: JobRequestWriteCapability, requestId: Id<"jobRequests">): Promise<{ requestId: Id<"jobRequests"> }> {
+  // Q1 contract: deny-all until the writers and readers land.
+  return fail(FORBIDDEN);
+}
+
+// ---- Writers: the decider ----
+
+/** A decider never decides a request they wrote (a hiring manager who later became an Admin). */
+async function toDecide(ctx: MutationCtx, capability: JobRequestDecideCapability, requestId: Id<"jobRequests">) {
+  const who = held(capability, "decide");
+  if (who.role !== "admin") fail(FORBIDDEN);
+  const row = await ownRequest(ctx, who.companyId, requestId);
+  if (row.sentAt === undefined || row.authorId === who.actorId) fail(FORBIDDEN);
+  return { who, row };
+}
+
+/**
+ * Approve (prototype `rqDecide` approve, `rqCreateJob`): re-runs the findings, then creates exactly one unpublished
+ * draft job of the company from the request through J2's `insertDraftJob` and links it, in one transaction. A second
+ * approval is refused by the state (only a request waiting for approval moves to approved). The author gets no access
+ * to the job: an Admin assigns it through J1's job access.
+ */
+export async function approveRequest(
+  ctx: MutationCtx, capability: JobRequestDecideCapability, jobs: JobDraftCapability, requestId: Id<"jobRequests">,
+): Promise<{ ok: true; jobId: Id<"jobs"> } | { ok: false; message: string }> {
+  // Q1 contract: deny-all until the writers and readers land.
+  return fail(FORBIDDEN);
+}
+
+/** Ask for changes or decline (prototype `rqDecide`): a note is required and held to the person-wording check. Declining creates nothing. */
+export async function decideWithNote(
+  ctx: MutationCtx, capability: JobRequestDecideCapability, requestId: Id<"jobRequests">, choice: "changes" | "decline", rawNote: string,
+): Promise<RequestResult> {
+  // Q1 contract: deny-all until the writers and readers land.
+  return fail(FORBIDDEN);
+}
+
+// ---- Readers ----
+
+export type RequestRow = {
+  id: Id<"jobRequests">;
+  title: string;
+  status: JobRequestState;
+  headcount: number | null;
+  start: string;
+  author: string;
+  updatedAt: number;
+};
+
+export type RequestsHome =
+  | { state: "none" }
+  | { state: "forbidden" }
+  | { state: "member"; role: Doc<"memberships">["role"] }
+  | { state: "author"; companyId: Id<"companies">; requests: RequestRow[]; more: boolean }
+  | { state: "decider"; companyId: Id<"companies">; canDecide: boolean; requests: RequestRow[]; more: boolean };
+
+/** How the page names a teammate: their work email, or "A former teammate" once they have left the company. */
+async function teammates(ctx: QueryCtx, companyId: Id<"companies">) {
+  const names = new Map<string, string>();
+  return async (userId: Id<"users">): Promise<string> => {
+    const known = names.get(userId);
+    if (known !== undefined) return known;
+    const m = await ctx.db.query("memberships").withIndex("by_company_user", (q) => q.eq("companyId", companyId).eq("userId", userId)).first();
+    const name = m?.email ?? "A former teammate";
+    names.set(userId, name);
+    return name;
+  };
+}
+
+/**
+ * The Requests page: a hiring manager's own requests, or the Admin queue (every request that was sent). Any other
+ * caller gets a state the page explains, never a request.
+ */
+export async function requestsHome(ctx: QueryCtx): Promise<RequestsHome> {
+  // Q1 contract: deny-all until the writers and readers land.
+  return fail(FORBIDDEN);
+}
+
+export type RequestHistoryEntry = { at: number; actor: string; role: "Admin" | "Hiring manager"; action: HistoryAction; note: string | null };
+export type RequestJobLine = { id: Id<"jobs">; title: string; status: "Draft" | "Published" | "Closed" | "Filled" };
+
+export type RequestDetail = {
+  id: Id<"jobRequests">;
+  title: string;
+  status: JobRequestState;
+  reason: string;
+  headcount: number | null;
+  start: string;
+  location: string;
+  locationLabel: string;
+  city: string;
+  payMin: number | null;
+  payMax: number | null;
+  payPeriod: "year" | "hour";
+  payLabel: string;
+  suggestions: { name: string; evidence: string }[];
+  author: string;
+  history: RequestHistoryEntry[];
+  /** The draft job approval created: its title and status only, never anything about candidates. */
+  job: RequestJobLine | null;
+  /** The request this draft was started from, when the reader may see it. */
+  from: { id: Id<"jobRequests">; title: string } | null;
+  /** What blocks sending it, for its author while they can edit it. */
+  findings: RequestFinding[];
+  can: { edit: boolean; withdraw: boolean; restart: boolean; decide: boolean };
+};
+
+const JOB_STATUS = (job: Doc<"jobs">): RequestJobLine["status"] =>
+  job.status === "draft" ? "Draft" : job.status === "published" ? "Published" : job.closeReason === "filled" ? "Filled" : "Closed";
+
+/** One request with its history, for its author or an Admin; anything else is refused like a missing request. */
+export async function readRequest(ctx: QueryCtx, capability: JobRequestReadCapability, requestId: Id<"jobRequests">): Promise<RequestDetail> {
+  // Q1 contract: deny-all until the writers and readers land.
+  return fail(FORBIDDEN);
+}

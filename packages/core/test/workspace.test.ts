@@ -27,7 +27,7 @@ const facts = (over: Partial<GateFacts> = {}): GateFacts => ({
 describe("workspace areas", () => {
   it("lists the four signed-in workspaces and the prototype's Admin and evidence pages", () => {
     expect([...WORKSPACE_AREAS]).toEqual(["candidate", "recruiter", "manager", "operator"]);
-    expect([...ADMIN_PAGES]).toEqual(["company", "rsettings"]);
+    expect([...ADMIN_PAGES]).toEqual(["company", "rsettings", "reqs"]);
     expect([...EVIDENCE_PAGES]).toEqual(["review", "saved", "compare", "results", "minbox", "mcompare"]);
   });
 
@@ -42,11 +42,11 @@ describe("workspace areas", () => {
     expect(accountWorkspace(null, null)).toBeNull();
   });
 
-  it("starts each workspace at its home; the manager workspace has no page until HM1", () => {
+  it("starts each workspace at its home; the manager workspace at Requests until HM1", () => {
     expect(workspaceHome("candidate")).toBe("/candidate");
     expect(workspaceHome("recruiter")).toBe("/recruiter");
     expect(workspaceHome("operator")).toBe("/operator");
-    expect(workspaceHome("manager")).toBeNull();
+    expect(workspaceHome("manager")).toBe("/manager/requests");
     expect(workspaceHome(null)).toBeNull();
   });
 });
@@ -117,10 +117,10 @@ describe("the workspace gate", () => {
 
   it("sends a hiring manager to the manager workspace, except for Your account", () => {
     expect(workspaceGate(facts({ page: "review", teamRole: "hiring_manager" }))).toEqual({
-      kind: "access-denied", need: "Recruiter", as: "hiring manager", back: null,
+      kind: "access-denied", need: "Recruiter", as: "hiring manager", back: "/manager/requests",
     });
     expect(workspaceGate(facts({ page: "company", teamRole: "hiring_manager" }))).toEqual({
-      kind: "access-denied", need: "Admin", as: "hiring manager", back: null,
+      kind: "access-denied", need: "Admin", as: "hiring manager", back: "/manager/requests",
     });
     expect(workspaceGate(facts({ page: "racct", teamRole: "hiring_manager" }))).toEqual({ kind: "open" });
     // Only a hiring manager keeps Your account there: no other account opens it through that exception.
@@ -128,6 +128,14 @@ describe("the workspace gate", () => {
     expect(workspaceGate(facts({ page: "racct", role: "operator", teamRole: null }))).toMatchObject({ kind: "access-denied", as: "operator" });
     expect(workspaceGate(facts({ page: "racct", teamRole: "viewer" }))).toMatchObject({ kind: "access-denied", as: "viewer" });
     expect(workspaceGate(facts({ area: "manager", page: "minbox", teamRole: "hiring_manager" }))).toEqual({ kind: "open" });
+    expect(workspaceGate(facts({ area: "manager", page: "mreqs", teamRole: "hiring_manager" }))).toEqual({ kind: "open" });
+  });
+
+  // Q1 (spec 6b): the request queue is an Admin page; a Recruiter gets the access-denied page from the gate.
+  it("opens the request queue to an Admin only", () => {
+    expect(workspaceGate(facts({ page: "reqs", teamRole: "admin" }))).toEqual({ kind: "open" });
+    expect(workspaceGate(facts({ page: "reqs", teamRole: "recruiter" }))).toEqual({ kind: "access-denied", need: "Admin", as: "recruiter", back: "/recruiter" });
+    expect(workspaceGate(facts({ page: "reqs", teamRole: "hiring_manager" }))).toEqual({ kind: "access-denied", need: "Admin", as: "hiring manager", back: "/manager/requests" });
   });
 
   it("keeps an Admin or Recruiter out of the manager workspace, and a viewer out of both", () => {

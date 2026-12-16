@@ -41,7 +41,7 @@ export function deniedHow(need: string): string {
 
 /** The workspaces the switcher names. */
 export const WORKSPACE_LABEL: Record<WorkspaceArea, string> = { candidate: 'Candidate', recruiter: 'Recruiter', manager: 'Hiring manager', operator: 'Operator' };
-export const WORKSPACE_HOME: Record<WorkspaceArea, string | null> = { candidate: '/candidate', recruiter: '/recruiter', manager: null, operator: '/operator' };
+export const WORKSPACE_HOME: Record<WorkspaceArea, string | null> = { candidate: '/candidate', recruiter: '/recruiter', manager: '/manager/requests', operator: '/operator' };
 
 /** The top bar shows at most this many links; the rest go under More, so labels never wrap (prototype `NAV_MAX`). */
 export const NAV_MAX = 6;

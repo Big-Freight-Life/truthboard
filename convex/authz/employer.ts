@@ -39,3 +39,22 @@ export async function requireJob<A extends "draft" | "publish">(ctx: QueryCtx | 
   if (!jobId || !job) throw new ConvexError(FORBIDDEN);
   return { jobId, capability: await requireCompanyJobs(ctx, job.companyId, access) };
 }
+
+/** (Q1) The company's job requests: an `employer.jobRequest` capability for one company, or the opaque `forbidden` error. */
+export async function requireCompanyRequests<A extends "write" | "read" | "decide">(ctx: QueryCtx | MutationCtx, companyId: Id<"companies">, access: A) {
+  const decision = await authorize(ctx, { op: "employer.jobRequest", companyId, access });
+  if (!decision.allowed) throw new ConvexError(FORBIDDEN);
+  return decision.capability;
+}
+
+/**
+ * (Q1) One request's company, then its `employer.jobRequest` capability. A request id that doesn't parse, doesn't
+ * exist or belongs to a company the caller can't act for is refused the same way. Which request of the company the
+ * caller may see or change is then decided by the reader or writer (convex/authz/jobRequests.ts).
+ */
+export async function requireRequest<A extends "write" | "read" | "decide">(ctx: QueryCtx | MutationCtx, rawRequestId: string, access: A) {
+  const requestId = ctx.db.normalizeId("jobRequests", rawRequestId);
+  const row = requestId ? await ctx.db.get(requestId) : null;
+  if (!requestId || !row) throw new ConvexError(FORBIDDEN);
+  return { requestId, capability: await requireCompanyRequests(ctx, row.companyId, access) };
+}
