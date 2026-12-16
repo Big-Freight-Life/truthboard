@@ -688,7 +688,7 @@ M = [
     # Not listed: dropping `startersTotal > 0 &&` in runEvaluation is equivalent (STARTER_EXAMPLES is a frozen, non-empty list; a test pins 22).
     ('simulated-judge', 'ownPassed * 100 >= ownTotal * Math.round(EVALUATION_TARGET * 100)', 'ownPassed * 100 > ownTotal * Math.round(EVALUATION_TARGET * 100)'),
     ('simulated-judge', '|| !QUESTION_CONCEPTS[question].test(String(wording[question] ?? ""))) return "unsettled";', ') return "unsettled";'),
-    ('judgment-config', '!(QUESTION_KEYS as readonly string[]).includes(question)) return { problem: "unknown_question" };', '!(question in QUESTION_CONCEPTS)) return { problem: "unknown_question" };'),
+    ('judgment-config', '!(QUESTION_KEYS as readonly string[]).includes(question)) return { problem: "unknown_question" };', '!(question in QUESTION_SET_V1)) return { problem: "unknown_question" };'),
     # JM1 review: settings in force, starters as their own gate, phone/ID and duplicate examples
     ('judgment-config', '  if ("problem" in thresholds) return thresholds;\n  return { ...choice, ...thresholds };', '  return { ...choice, ...thresholds };'),
     ('judgment-config', '  if ("problem" in choice) return choice;\n  const thresholds', '  const thresholds'),
