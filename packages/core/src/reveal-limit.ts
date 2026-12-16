@@ -75,10 +75,15 @@ const DAY_STRING = /^(\d{4})-(\d{2})-(\d{2})$/;
 
 /** The calendar day `n` whole days before `day` (YYYY-MM-DD). A malformed day gives "", which sorts before every day. */
 export function daysBefore(day: string, n: number): string {
-  return "";
+  const m = DAY_STRING.exec(day);
+  if (!m || !Number.isSafeInteger(n) || n < 0) return "";
+  const start = Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+  // A day that doesn't exist (Feb 30) rolls over in Date.UTC: refuse it rather than count from the wrong day.
+  if (new Date(start).toISOString().slice(0, 10) !== day) return "";
+  return new Date(start - n * DAY).toISOString().slice(0, 10);
 }
 
 /** The oldest Central day whose reveal count is kept at `at`: rows for days before it may be deleted. */
 export function revealUsageCutoff(at: number): string {
-  return "";
+  return daysBefore(centralDay(at), REVEAL_USAGE_KEEP_DAYS);
 }

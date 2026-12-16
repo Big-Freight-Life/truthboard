@@ -131,6 +131,7 @@ describe("(JOB1 retention) pruning past days of reveal counts", () => {
   });
 
   it("works in bounded batches, oldest first, and says when more is left", async () => {
+    expect(REVEAL_USAGE_PRUNE_BATCH).toBe(200);
     const { t, company } = await world();
     const days = Array.from({ length: REVEAL_USAGE_PRUNE_BATCH + 5 }, (_, i) => new Date(Date.UTC(2026, 0, 1) + i * 86_400_000).toISOString().slice(0, 10));
     await t.run(async (ctx) => { for (const day of days) await ctx.db.insert("revealUsage", { companyId: company, day, used: 1, updatedAt: 0 }); });

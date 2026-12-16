@@ -71,7 +71,21 @@ export const SCHEDULED_RUNS_PRUNE_BATCH = 200;
  * deleted row's period is long past, so it can't be claimed again: pruning never lets a run repeat.
  */
 export async function pruneScheduledRuns(ctx: MutationCtx, { now }: { now: number }): Promise<{ deleted: number; more: boolean }> {
-  return { deleted: 0, more: false };
+  const rows = await ctx.db.query("scheduledRuns").withIndex("by_slot", (q) => q.lt("slotAt", now - SCHEDULED_RUNS_KEEP_MS)).take(SCHEDULED_RUNS_PRUNE_BATCH);
+  const newest = new Map<string, Id<"scheduledRuns"> | undefined>();
+  let deleted = 0;
+  for (const row of rows) {
+    if (row.status === "running" && now - row.ranAt < LEASE_MS) continue;
+    if (!newest.has(row.job)) {
+      newest.set(row.job, (await ctx.db.query("scheduledRuns").withIndex("by_job_slot", (q) => q.eq("job", row.job)).order("desc").first())?._id);
+    }
+    if (newest.get(row.job) === row._id) continue;
+    await ctx.db.delete(row._id);
+    deleted += 1;
+  }
+  // Kept rows (each job's newest) sit at the front of every batch, so a full batch counts as "more" only if it deleted
+  // something: a batch of nothing but kept rows ends the run instead of repeating it.
+  return { deleted, more: rows.length === SCHEDULED_RUNS_PRUNE_BATCH && deleted > 0 };
 }
 
 /**

@@ -543,6 +543,8 @@ describe("(JOB1 retention) pruning run records", () => {
 
   it("runs daily, and keeps 90 days", () => {
     expect(SCHEDULED_RUNS_KEEP_MS).toBe(90 * DAY);
+    // A step's batch stays well inside one transaction's limits.
+    expect(SCHEDULED_RUNS_PRUNE_BATCH).toBe(200);
     expect(JOBS["scheduled-runs.prune"]).toMatchObject({ status: "active", everyMs: DAY });
     expect(JOBS["reveal-usage.prune"]).toMatchObject({ status: "active", everyMs: DAY });
   });
@@ -550,13 +552,13 @@ describe("(JOB1 retention) pruning run records", () => {
   it("deletes records older than 90 days, keeping each job's newest record and anything newer", async () => {
     const t = world();
     await addRuns(t, [
-      { job: "test.a", slotAt: T0 - 120 * DAY }, { job: "test.a", slotAt: T0 - 91 * DAY, status: "failed" }, { job: "test.a", slotAt: T0 - 89 * DAY },
+      { job: "test.a", slotAt: T0 - 120 * DAY }, { job: "test.a", slotAt: T0 - 91 * DAY, status: "failed" }, { job: "test.a", slotAt: T0 - 89 * DAY }, { job: "test.a", slotAt: T0 - 10 * DAY },
       { job: "test.b", slotAt: T0 - 200 * DAY }, { job: "test.b", slotAt: T0 - 150 * DAY },
       // A removed job's last record is still its newest: kept.
       { job: "test.gone", slotAt: T0 - 300 * DAY },
     ]);
     expect(await tick(t, "scheduled-runs.prune")).toEqual({ ran: true, steps: 1, more: false });
-    expect(await keys(t, "test.a")).toEqual([-89 * DAY]);
+    expect(await keys(t, "test.a")).toEqual([-89 * DAY, -10 * DAY]);
     expect(await keys(t, "test.b")).toEqual([-150 * DAY]);
     expect(await keys(t, "test.gone")).toEqual([-300 * DAY]);
     const own = (await runs(t)).find((r) => r.job === "scheduled-runs.prune");

@@ -55,5 +55,9 @@ export const REVEAL_USAGE_PRUNE_BATCH = 200;
  * `revealUsageCutoff(now)`, oldest first, for every company. Today's row is never touched, so no limit decision changes.
  */
 export async function pruneRevealUsage(ctx: MutationCtx, { now }: { now: number }): Promise<{ deleted: number; more: boolean }> {
-  return { deleted: 0, more: false };
+  const cutoff = revealUsageCutoff(now);
+  // A malformed cutoff is "", before every day: nothing is deleted.
+  const rows = await ctx.db.query("revealUsage").withIndex("by_day", (q) => q.lt("day", cutoff)).take(REVEAL_USAGE_PRUNE_BATCH);
+  for (const row of rows) await ctx.db.delete(row._id);
+  return { deleted: rows.length, more: rows.length === REVEAL_USAGE_PRUNE_BATCH };
 }
