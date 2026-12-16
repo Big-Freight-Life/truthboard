@@ -9,7 +9,7 @@ import { request, type FullConfig } from '@playwright/test';
 export const ROUTES = [
   '/', '/employers', '/how-it-works', '/privacy', '/terms', '/support', '/status', '/does-not-exist', '/operator', '/operator/companies', '/operator/instance', '/operator/ai-ratings', '/check-email',
   '/invite/warm', '/candidate', '/candidate/invite/warm', '/candidate/onboarding', '/candidate/activity', '/candidate/settings', '/candidate/settings/profile',
-  '/recruiter', '/recruiter/company', '/recruiter/jobs', '/recruiter/jobs/warm', '/recruiter/settings/roles',
+  '/recruiter', '/recruiter/company', '/recruiter/jobs', '/recruiter/jobs/warm', '/recruiter/settings/roles', '/recruiter/requests', '/manager', '/manager/requests',
   '/api/health',
 ];
 

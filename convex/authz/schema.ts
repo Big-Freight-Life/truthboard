@@ -343,6 +343,51 @@ export const authzTables = {
     changes: v.optional(v.array(v.object({ field: v.string(), from: v.string(), to: v.string() }))),
   }).index("by_company", ["companyId", "at"]),
 
+  // Q1 (spec 6d): job requests. A hiring manager (`authorId`) writes one; an Admin, or only the named approver, decides.
+  // Written only by convex/authz/jobRequests.ts. Employer-internal: no candidate data, never read for a candidate.
+  // `sentAt` is set when it is first sent for approval: Admins see only requests that were sent (a draft stays the
+  // author's). `jobId` is the one draft job approval created; `fromRequestId` the declined or withdrawn request a new
+  // draft was started from (a decided request is never reopened).
+  jobRequests: defineTable({
+    companyId: v.id("companies"),
+    authorId: v.id("users"),
+    status: v.union(v.literal("draft"), v.literal("submitted"), v.literal("changes"), v.literal("approved"), v.literal("declined"), v.literal("withdrawn")),
+    title: v.string(),
+    reason: v.string(),
+    headcount: v.union(v.number(), v.null()),
+    start: v.string(),
+    location: v.string(),
+    city: v.string(),
+    payMin: v.union(v.number(), v.null()),
+    payMax: v.union(v.number(), v.null()),
+    payPeriod: v.union(v.literal("year"), v.literal("hour")),
+    suggestions: v.array(v.object({ name: v.string(), evidence: v.string() })),
+    jobId: v.optional(v.id("jobs")),
+    fromRequestId: v.optional(v.id("jobRequests")),
+    sentAt: v.optional(v.number()),
+    createdAt: v.number(),
+    updatedAt: v.number(),
+  })
+    // The author's own requests, most recently changed first.
+    .index("by_company_author_updated", ["companyId", "authorId", "updatedAt"])
+    // The Admin queue: requests that were sent, most recently sent first.
+    .index("by_company_sent", ["companyId", "sentAt"]),
+
+  // Q1: each request's history, insert-only: who did what, and when, with the decision note. Written only by
+  // convex/authz/jobRequests.ts, in the same transaction as the change it records.
+  jobRequestHistory: defineTable({
+    requestId: v.id("jobRequests"),
+    companyId: v.id("companies"),
+    at: v.number(),
+    actorId: v.id("users"),
+    actorRole: v.union(v.literal("admin"), v.literal("hiring_manager")),
+    action: v.union(
+      v.literal("started"), v.literal("submitted"), v.literal("resubmitted"), v.literal("approved"), v.literal("changes"), v.literal("declined"),
+      v.literal("withdrawn"), v.literal("restarted_from"), v.literal("restarted_as"),
+    ),
+    note: v.optional(v.string()),
+  }).index("by_request", ["requestId", "at"]),
+
   // Z1, IN1: one row at most. No row (or more than one) means `multiple`: an operator reviews every company, until the
   // operator chooses. Written only by convex/authz/instance.ts.
   instanceSettings: defineTable({

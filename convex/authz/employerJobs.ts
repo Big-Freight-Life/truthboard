@@ -116,21 +116,35 @@ export interface NewJobInput {
  * company's default samples needed. A company may draft before approval (spec 6 step 2); publishing needs approval.
  */
 export async function createJob(ctx: MutationCtx, capability: JobDraftCapability, input: NewJobInput): Promise<{ jobId: Id<"jobs"> }> {
-  const { actorId, companyId } = draftCapability(capability);
   // TODO(RL1): wire the RL1 rate limiter here once its callers land (one bucket per user and per company).
   // TODO(J2 follow-up): cap the number of jobs a company can hold (drafts and open jobs) once the limit is decided; until
   // then the Jobs list reads at most MAX_JOBS_LISTED of them.
-  const settings = await ctx.db.query("companySettings").withIndex("by_company", (q) => q.eq("companyId", companyId)).first();
+  const { companyId } = draftCapability(capability);
   const kinds = CORE_REQUIREMENTS.map(() => "core" as const);
   const weights = balancedWeights(kinds);
-  const draft = checked({
+  return insertDraftJob(ctx, capability, {
     ...input,
-    minSamples: validMinSamples(settings?.defaultMinSamples) ? settings!.defaultMinSamples! : DEFAULT_MIN_SAMPLES,
+    minSamples: await companyMinSamples(ctx, companyId),
     requirements: CORE_REQUIREMENTS.map((c, i) => ({ kind: "core" as const, key: c.key, weight: weights[i]! })),
   });
+}
+
+/** The company's default samples needed for new jobs (E1, spec 6h), or the default when unset or out of range. */
+export async function companyMinSamples(ctx: QueryCtx, companyId: Id<"companies">): Promise<number> {
+  const settings = await ctx.db.query("companySettings").withIndex("by_company", (q) => q.eq("companyId", companyId)).first();
+  return validMinSamples(settings?.defaultMinSamples) ? settings!.defaultMinSamples! : DEFAULT_MIN_SAMPLES;
+}
+
+/**
+ * Inserts one new, unpublished draft job of the capability's company from full content, checked by core
+ * `checkJobContent`, and audits it. New job and (Q1) an approved job request both create jobs only through here.
+ */
+export async function insertDraftJob(ctx: MutationCtx, capability: JobDraftCapability, input: JobContentInput, reason?: string): Promise<{ jobId: Id<"jobs"> }> {
+  const { actorId, companyId } = draftCapability(capability);
+  const draft = checked(input);
   const now = Date.now();
   const jobId = await ctx.db.insert("jobs", { companyId, status: "draft", ...jobRowFields(draft, now) });
-  await appendAudit(ctx, { actorId, action: "job.create", targetKind: "job", targetId: jobId });
+  await appendAudit(ctx, { actorId, action: "job.create", targetKind: "job", targetId: jobId, ...(reason === undefined ? {} : { reason }) });
   return { jobId };
 }
 
