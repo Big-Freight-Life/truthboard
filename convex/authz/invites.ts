@@ -81,7 +81,14 @@ async function sha256Hex(text: string): Promise<string> {
  * TODO(EM1): sending uses the deployment's configured site origin, never one from the browser.
  */
 export function siteOrigin(raw: string): string {
-  throw new Error("not_implemented");
+  let url: URL;
+  try {
+    url = new URL(raw);
+  } catch {
+    return fail("invalid_request");
+  }
+  if ((url.protocol !== "https:" && url.protocol !== "http:") || url.origin !== raw) fail("invalid_request");
+  return url.origin;
 }
 
 export const inviteUrl = (origin: string, code: string) => `${origin}/invite/${code}`;
@@ -177,7 +184,45 @@ const SOURCE_KIND_SET: ReadonlySet<string> = new Set(SOURCE_KINDS);
 
 /** The invite dialog (prototype `invite-applicants` and `srcLinksBlock`): links with their counts, totals and the message. */
 export async function readInvite(ctx: QueryCtx, capability: Tallies, rawOrigin: string): Promise<InviteView> {
-  throw new Error("not_implemented");
+  const { companyId, jobId } = jobScope(capability);
+  const origin = siteOrigin(rawOrigin);
+  const state = await jobStateOf(ctx, jobId);
+  const all = await jobLinks(ctx, jobId, companyId);
+  const plain = all.find((l) => l.kind === "ats") ?? null;
+  const sources = all.filter((l) => SOURCE_KIND_SET.has(l.kind)).sort((a, b) => a.createdAt - b.createdAt);
+  const refs = all.filter((l) => l.kind === "referral");
+  const listed = [...(plain ? [plain] : []), ...sources];
+  const tallies: { opened: number; started: number; shared: number }[] = [];
+  for (const link of listed) tallies.push({ opened: link.opened, started: link.started, shared: await sharedThrough(ctx, link) });
+  const pooled = { opened: 0, started: 0, shared: 0 };
+  for (const link of refs) {
+    pooled.opened += link.opened;
+    pooled.started += link.started;
+    pooled.shared += await sharedThrough(ctx, link);
+  }
+  const rows = refs.length ? [...tallies, pooled] : tallies;
+  const hide = hiddenShared(rows);
+  const totals = rows.reduce((a, r) => ({ opened: a.opened + r.opened, started: a.started + r.started, shared: a.shared + r.shared }), { opened: 0, started: 0, shared: 0 });
+  const message = state.live && plain ? await composed(ctx, "invite", state, inviteUrl(origin, plain.code)) : null;
+  return {
+    open: state.live,
+    jobTitle: state.content.title,
+    links: listed.map((link, i) => ({
+      id: link._id,
+      kind: link.kind,
+      label: link.label ? `${LINK_KIND_LABEL[link.kind]}: ${link.label}` : LINK_KIND_LABEL[link.kind],
+      name: link.label,
+      url: inviteUrl(origin, link.code),
+      opened: tallies[i]!.opened,
+      started: tallies[i]!.started,
+      shared: hide[i] ? null : tallies[i]!.shared,
+      removable: link.kind !== "ats" && link.opened === 0 && link.started === 0,
+    })),
+    referrals: refs.length ? { links: refs.length, opened: pooled.opened, started: pooled.started, shared: hide[rows.length - 1] ? null : pooled.shared } : null,
+    totals,
+    emailed: plain?.emailed ?? 0,
+    message: message ? { subject: message.subject, body: message.body } : null,
+  };
 }
 
 /** The job's plain link, made on first use. Refused (`invite_inactive`) unless the invite is open. */
@@ -199,17 +244,36 @@ async function freshCode(ctx: QueryCtx): Promise<string> {
 
 /** Makes the job's plain invite link if it has none (the dialog calls this when it opens). */
 export async function ensureInviteLink(ctx: MutationCtx, capability: Tallies): Promise<void> {
-  throw new Error("not_implemented");
+  const { jobId } = jobScope(capability);
+  await plainLink(ctx, await jobStateOf(ctx, jobId));
 }
 
 /** Adds a tagged source link (prototype `src-add-form`): a kind other than the plain link, and an optional name. */
 export async function addSourceLink(ctx: MutationCtx, capability: Tallies, kind: string, rawLabel: string): Promise<{ id: Id<"inviteLinks"> }> {
-  throw new Error("not_implemented");
+  const { actorId, companyId, jobId } = jobScope(capability);
+  if (!SOURCE_KIND_SET.has(kind)) fail("invalid_request");
+  const label = sourceLabel(rawLabel);
+  if ("problem" in label) return fail(label.problem);
+  const state = await jobStateOf(ctx, jobId);
+  await plainLink(ctx, state);
+  const sources = (await jobLinks(ctx, jobId, companyId)).filter((l) => SOURCE_KIND_SET.has(l.kind));
+  if (sources.length >= MAX_SOURCE_LINKS) fail("source_limit");
+  const id = await ctx.db.insert("inviteLinks", {
+    companyId, jobId, code: await freshCode(ctx), kind: kind as InviteLinkKind, label: label.label, opened: 0, started: 0, createdAt: Date.now(),
+  });
+  await appendAudit(ctx, { actorId, action: "invite.source.added", targetKind: "job", targetId: jobId, reason: LINK_KIND_LABEL[kind as InviteLinkKind] });
+  return { id };
 }
 
 /** Removes a source link nobody has used (opened or started); a used link stays (spec 6c). */
 export async function removeSourceLink(ctx: MutationCtx, capability: Tallies, rawLinkId: string): Promise<void> {
-  throw new Error("not_implemented");
+  const { actorId, companyId, jobId } = jobScope(capability);
+  const linkId = ctx.db.normalizeId("inviteLinks", rawLinkId);
+  const link = linkId ? await ctx.db.get(linkId) : null;
+  if (!link || link.jobId !== jobId || link.companyId !== companyId || !SOURCE_KIND_SET.has(link.kind)) return fail("forbidden");
+  if (link.opened > 0 || link.started > 0) fail("link_used");
+  await ctx.db.delete(link!._id);
+  await appendAudit(ctx, { actorId, action: "invite.source.removed", targetKind: "job", targetId: jobId, reason: LINK_KIND_LABEL[link!.kind] });
 }
 
 /**
@@ -219,7 +283,22 @@ export async function removeSourceLink(ctx: MutationCtx, capability: Tallies, ra
  * TODO(EM1): hand each address and the composed message to the email sender here, in this request; nothing is sent yet.
  */
 export async function emailApplicants(ctx: MutationCtx, capability: Tallies, rawEmails: string, rawOrigin: string): Promise<{ count: number }> {
-  throw new Error("not_implemented");
+  const { actorId, companyId, jobId } = jobScope(capability);
+  const origin = siteOrigin(rawOrigin);
+  const parsed = applicantEmails(rawEmails);
+  if ("problem" in parsed) throw new ConvexError({ code: parsed.problem, bad: parsed.bad });
+  const state = await jobStateOf(ctx, jobId);
+  const plain = await plainLink(ctx, state);
+  const count = parsed.emails.length;
+  const outcome = await rateLimitedAttempt(ctx, "invite.email", companyId, async () => {
+    // TODO(EM1): for each address, send `message` (plain text, link tracking and auto-linking off), then forget it.
+    const message = await composed(ctx, "invite", state, inviteUrl(origin, plain.code));
+    void message;
+    await ctx.db.patch(plain._id, { emailed: (plain.emailed ?? 0) + count });
+    await appendAudit(ctx, { actorId, action: "invite.emailed", targetKind: "job", targetId: jobId, reason: `${count}` });
+    return { ok: true as const, value: count };
+  }, Math.min(count, RATE_LIMITS["invite.email"].capacity));
+  return { count: outcome.ok ? outcome.value : 0 };
 }
 
 // ---- Employer: the caller's own referral link (`employer.inviteTallies`, view `ownReferral`) ----
@@ -239,12 +318,29 @@ async function ownReferralLink(ctx: QueryCtx, jobId: Id<"jobs">, companyId: Id<"
 
 /** The referrer's own link, counts (only once no one person's choice can show) and message. */
 export async function readOwnReferral(ctx: QueryCtx, capability: Tallies, rawOrigin: string): Promise<OwnReferral> {
-  throw new Error("not_implemented");
+  const { actorId, companyId, jobId } = referralScope(capability);
+  const origin = siteOrigin(rawOrigin);
+  const state = await jobStateOf(ctx, jobId);
+  const link = await ownReferralLink(ctx, jobId, companyId, actorId);
+  if (!link) return { open: state.live, jobTitle: state.content.title, link: null, message: null };
+  const url = inviteUrl(origin, link.code);
+  const message = state.live ? await composed(ctx, "referral", state, url) : null;
+  return {
+    open: state.live,
+    jobTitle: state.content.title,
+    link: { url, named: !!link.referrerName, name: link.referrerName ?? null, counts: referrerView({ opened: link.opened, started: link.started, shared: await sharedThrough(ctx, link) }) },
+    message: message ? { subject: message.subject, body: message.body } : null,
+  };
 }
 
 /** Makes the caller's one referral link for the job (prototype `ref-get`); a second call keeps the first. */
 export async function createOwnReferral(ctx: MutationCtx, capability: Tallies): Promise<void> {
-  throw new Error("not_implemented");
+  const { actorId, companyId, jobId } = referralScope(capability);
+  if (await ownReferralLink(ctx, jobId, companyId, actorId)) return;
+  const state = await jobStateOf(ctx, jobId);
+  if (!state.live) fail("invite_inactive");
+  await ctx.db.insert("inviteLinks", { companyId, jobId, code: await freshCode(ctx), kind: "referral", label: "", memberId: actorId, opened: 0, started: 0, createdAt: Date.now() });
+  await appendAudit(ctx, { actorId, action: "invite.referral.created", targetKind: "job", targetId: jobId });
 }
 
 /**
@@ -252,7 +348,20 @@ export async function createOwnReferral(ctx: MutationCtx, capability: Tallies): 
  * (null). Off by default (spec 6c).
  */
 export async function setOwnReferrerName(ctx: MutationCtx, capability: Tallies, rawName: string | null): Promise<void> {
-  throw new Error("not_implemented");
+  const { actorId, companyId, jobId } = referralScope(capability);
+  const link = await ownReferralLink(ctx, jobId, companyId, actorId);
+  if (!link) return fail("forbidden");
+  if (rawName === null) {
+    if (link.referrerName === undefined) return;
+    await ctx.db.patch(link._id, { referrerName: undefined });
+    await appendAudit(ctx, { actorId, action: "invite.referral.unnamed", targetKind: "job", targetId: jobId });
+    return;
+  }
+  const name = referrerName(rawName);
+  if ("problem" in name) return fail(name.problem);
+  if (link.referrerName === name.name) return;
+  await ctx.db.patch(link._id, { referrerName: name.name });
+  await appendAudit(ctx, { actorId, action: "invite.referral.named", targetKind: "job", targetId: jobId });
 }
 
 // ---- Public: the invite page (`public.invite`) ----
@@ -290,12 +399,31 @@ async function requirePublic(ctx: QueryCtx): Promise<void> {
 
 /** The invite page (prototype `invitePage`): the job and its published requirements, or nothing. Never a count. */
 export async function readInvitePage(ctx: QueryCtx, code: string): Promise<InvitePage> {
-  throw new Error("not_implemented");
+  await requirePublic(ctx);
+  const found = await liveLink(ctx, code);
+  if (!found) return { state: "inactive" };
+  const { link, state } = found;
+  const c = state.content;
+  return {
+    state: "open",
+    company: state.company!.name,
+    jobTitle: c.title,
+    place: jobLocationLabel(c.location, c.city),
+    employmentType: c.employmentType,
+    workMode: c.workMode,
+    pay: { min: c.payMin, max: c.payMax, period: c.payPeriod },
+    requirements: c.requirements.map((r) => ({ name: r.name, evidence: r.evidence })),
+    referral: link.kind === "referral" ? { canShow: (await shownReferrer(ctx, link)) !== null } : null,
+  };
 }
 
 /** "Show who referred me": the referrer's chosen name, only if they opted in (and are still on the team). */
 export async function readInviteReferrer(ctx: QueryCtx, code: string): Promise<{ name: string } | null> {
-  throw new Error("not_implemented");
+  await requirePublic(ctx);
+  const found = await liveLink(ctx, code);
+  if (!found) return null;
+  const name = await shownReferrer(ctx, found.link);
+  return name ? { name } : null;
 }
 
 /**
@@ -304,7 +432,21 @@ export async function readInviteReferrer(ctx: QueryCtx, code: string): Promise<{
  * `invite.open` rate limit per link. Best effort: anything else counts nothing and is not an error.
  */
 export async function countInviteOpen(ctx: MutationCtx, code: string, browser: string): Promise<{ counted: boolean }> {
-  throw new Error("not_implemented");
+  await requirePublic(ctx);
+  if (typeof browser !== "string" || !BROWSER_ID.test(browser)) return { counted: false };
+  const found = await liveLink(ctx, code);
+  if (!found) return { counted: false };
+  const { link } = found;
+  // The employer's own preview: anyone who may see this job's referral counts is on the job's team.
+  if ((await authorize(ctx, { op: "employer.inviteTallies", jobId: link.jobId, view: "ownReferral" })).allowed) return { counted: false };
+  const key = await sha256Hex(`${link._id}\u0000${browser}`);
+  if (await ctx.db.query("inviteOpens").withIndex("by_key", (q) => q.eq("key", key)).first()) return { counted: false };
+  const rule = RATE_LIMITS["invite.open"];
+  const decision = await takeTokens(ctx, { use: "invite.open", subject: link.code, limit: { capacity: rule.capacity, refillEveryMs: rule.refillEveryMs } });
+  if (!decision.ok) return { counted: false };
+  await ctx.db.insert("inviteOpens", { key, at: Date.now() });
+  await ctx.db.patch(link._id, { opened: link.opened + 1 });
+  return { counted: true };
 }
 
 // ---- Candidate: their own invites (`candidate.self`) ----
@@ -319,7 +461,15 @@ function candidateOf(capability: Self): Id<"users"> {
  * link's `started` tally moves once. Starting again, from any link of the same job, changes nothing.
  */
 export async function startInvite(ctx: MutationCtx, capability: Self, code: string): Promise<{ inviteId: Id<"candidateInvites"> }> {
-  throw new Error("not_implemented");
+  const candidateId = candidateOf(capability);
+  const found = await liveLink(ctx, code);
+  if (!found) return fail("invite_inactive");
+  const { link } = found;
+  const existing = await ctx.db.query("candidateInvites").withIndex("by_candidate_job", (q) => q.eq("candidateId", candidateId).eq("jobId", link.jobId)).first();
+  if (existing) return { inviteId: existing._id };
+  const inviteId = await ctx.db.insert("candidateInvites", { candidateId, companyId: link.companyId, jobId: link.jobId, linkId: link._id, startedAt: Date.now(), shared: false });
+  await ctx.db.patch(link._id, { started: link.started + 1 });
+  return { inviteId };
 }
 
 async function approvedSamples(ctx: QueryCtx, candidateId: Id<"users">): Promise<number> {
@@ -348,7 +498,28 @@ export type OwnInvite = {
 
 /** The candidate's own invites (prototype `inviteBanner`), newest first. */
 export async function readOwnInvites(ctx: QueryCtx, capability: Self): Promise<OwnInvite[]> {
-  throw new Error("not_implemented");
+  const candidateId = candidateOf(capability);
+  const rows = await ctx.db.query("candidateInvites").withIndex("by_candidate_job", (q) => q.eq("candidateId", candidateId)).take(OWN_INVITES_SHOWN);
+  const problem = shareProblem({ approvedSamples: await approvedSamples(ctx, candidateId), readyForEmployers: await readyOf(ctx, candidateId) });
+  const out: OwnInvite[] = [];
+  for (const row of rows.sort((a, b) => b.startedAt - a.startedAt)) {
+    const job = await ctx.db.get(row.jobId);
+    if (!job) continue;
+    const state = await jobState(ctx, job);
+    const link = await ctx.db.get(row.linkId);
+    const name = link ? await shownReferrer(ctx, link) : null;
+    out.push({
+      id: row._id,
+      company: state.company?.name ?? "",
+      jobTitle: state.content.title,
+      open: state.live,
+      shared: row.shared,
+      sharedAt: row.sharedAt ?? null,
+      shareProblem: problem,
+      referral: link?.kind === "referral" ? { canShow: name !== null, name: row.showReferrer && name !== null ? name : null } : null,
+    });
+  }
+  return out;
 }
 
 async function ownInvite(ctx: QueryCtx, candidateId: Id<"users">, rawId: string): Promise<Doc<"candidateInvites">> {
@@ -365,20 +536,54 @@ async function ownInvite(ctx: QueryCtx, candidateId: Id<"users">, rawId: string)
  * nothing is rated (R1 isn't built), and R1 must not rate a share that has no recorded notice.
  */
 export async function setInviteSharing(ctx: MutationCtx, capability: Self, rawId: string, share: boolean): Promise<void> {
-  throw new Error("not_implemented");
+  const candidateId = candidateOf(capability);
+  const row = await ownInvite(ctx, candidateId, rawId);
+  if (!share) {
+    if (row.shared) await ctx.db.patch(row._id, { shared: false });
+    return;
+  }
+  const job = await ctx.db.get(row.jobId);
+  if (!job || !(await jobState(ctx, job)).live) fail("invite_inactive");
+  const problem = shareProblem({ approvedSamples: await approvedSamples(ctx, candidateId), readyForEmployers: await readyOf(ctx, candidateId) });
+  if (problem) fail(problem);
+  if (row.shared) return;
+  await ctx.db.patch(row._id, { shared: true, sharedAt: Date.now(), endedAt: undefined });
 }
 
 /** "Show who referred me": the candidate's choice to see the referrer's name (shown only while the referrer opts in). */
 export async function setShowReferrer(ctx: MutationCtx, capability: Self, rawId: string, show: boolean): Promise<void> {
-  throw new Error("not_implemented");
+  const candidateId = candidateOf(capability);
+  const row = await ownInvite(ctx, candidateId, rawId);
+  await ctx.db.patch(row._id, { showReferrer: show });
 }
 
 /** The candidate's invites for the export (C4): every field of their own rows, with the job and company names. */
 export async function exportOwnInvites(ctx: QueryCtx, candidateId: Id<"users">) {
-  throw new Error("not_implemented");
+  const rows = await ctx.db.query("candidateInvites").withIndex("by_candidate_job", (q) => q.eq("candidateId", candidateId)).collect();
+  const out = [];
+  for (const row of rows) {
+    const job = await ctx.db.get(row.jobId);
+    const company = await ctx.db.get(row.companyId);
+    const link = await ctx.db.get(row.linkId);
+    out.push({
+      jobId: row.jobId,
+      jobTitle: job?.draft.title ?? null,
+      company: company?.name ?? null,
+      via: link?.kind === "referral" ? "referral" : link?.kind === "ats" ? "invite link" : "source link",
+      startedAt: row.startedAt,
+      shared: row.shared,
+      sharedAt: row.sharedAt ?? null,
+      endedAt: row.endedAt ?? null,
+      showReferrer: row.showReferrer ?? false,
+    });
+  }
+  return out;
 }
 
 /** Ends invite shares made for a closed job, up to `limit` rows; returns how many ended and whether more remain. */
 export async function endInviteShares(ctx: MutationCtx, jobId: Id<"jobs">, closedAt: number, limit: number): Promise<{ ended: number; more: boolean }> {
-  throw new Error("not_implemented");
+  const rows = (await ctx.db.query("candidateInvites").withIndex("by_job_shared", (q) => q.eq("jobId", jobId).eq("shared", true)).take(limit + 1)).filter((r) => (r.sharedAt ?? 0) <= closedAt);
+  const page = rows.slice(0, limit);
+  for (const row of page) await ctx.db.patch(row._id, { shared: false, endedAt: closedAt });
+  return { ended: page.length, more: rows.length > limit };
 }

@@ -38,7 +38,7 @@ export type InviteTally = { opened: number; started: number; shared: number };
 
 /** A link opens the invite only for a published job at an approved company. */
 export function inviteLive(job: { status: string } | null, company: { status: string } | null): boolean {
-  throw new Error("not_implemented");
+  return !!job && !!company && job.status === "published" && company.status === "approved";
 }
 
 /**
@@ -46,28 +46,46 @@ export function inviteLive(job: { status: string } | null, company: { status: st
  * row, the shown row with the fewest starts (above zero) as well. A row nobody started shares nothing, so it stays.
  */
 export function hiddenShared(rows: readonly { started: number }[]): boolean[] {
-  throw new Error("not_implemented");
+  const hide = rows.map((r) => r.started > 0 && r.started < SMALL_COUNT_MIN);
+  if (hide.filter(Boolean).length === 1) {
+    let next = -1;
+    rows.forEach((r, i) => {
+      if (!hide[i] && r.started > 0 && (next === -1 || r.started < rows[next]!.started)) next = i;
+    });
+    if (next !== -1) hide[next] = true;
+  }
+  return hide;
 }
 
 /** What a referrer may see about their own link: nothing below 3 opened, and the shared count only from 3 started. */
 export type ReferrerView = { ready: false } | { ready: true; opened: number; started: number; shared: number | null };
 
 export function referrerView(tally: InviteTally): ReferrerView {
-  throw new Error("not_implemented");
+  if (tally.opened < SMALL_COUNT_MIN) return { ready: false };
+  return { ready: true, opened: tally.opened, started: tally.started, shared: tally.started >= SMALL_COUNT_MIN ? tally.shared : null };
 }
 
 export type LinkLabelProblem = "label_too_long" | "label_characters" | "label_link";
 
 /** A source link's optional name, normalized (NFKC, trimmed); empty is allowed. */
 export function sourceLabel(raw: unknown): { label: string } | { problem: LinkLabelProblem } {
-  throw new Error("not_implemented");
+  const label = typeof raw === "string" ? raw.normalize("NFKC").trim() : "";
+  if (textLength(label) > MAX_LINK_LABEL) return { problem: "label_too_long" };
+  const text = freeTextProblem(label);
+  if (text) return { problem: text === "text_link" ? "label_link" : "label_characters" };
+  return { label };
 }
 
 export type ReferrerNameProblem = "name_missing" | "name_too_long" | "name_characters" | "name_link";
 
 /** The name a referrer chooses to show to people they refer (1 to 60 characters, plain text). */
 export function referrerName(raw: unknown): { name: string } | { problem: ReferrerNameProblem } {
-  throw new Error("not_implemented");
+  const name = typeof raw === "string" ? raw.normalize("NFKC").trim() : "";
+  if (!name) return { problem: "name_missing" };
+  if (textLength(name) > MAX_REFERRER_NAME) return { problem: "name_too_long" };
+  const text = freeTextProblem(name);
+  if (text) return { problem: text === "text_link" ? "name_link" : "name_characters" };
+  return { name };
 }
 
 export type ApplicantEmailsProblem = "emails_missing" | "emails_invalid" | "emails_too_many";
@@ -79,12 +97,20 @@ const EMAIL = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
  * semicolons, lowercased and de-duplicated. `bad` lists up to three addresses that don't look like email.
  */
 export function applicantEmails(raw: unknown): { emails: string[] } | { problem: ApplicantEmailsProblem; bad: string[] } {
-  throw new Error("not_implemented");
+  const text = typeof raw === "string" ? raw : "";
+  const emails = [...new Set(text.split(/[\s,;]+/).map((x) => x.trim().toLowerCase()).filter(Boolean))];
+  if (!emails.length) return { problem: "emails_missing", bad: [] };
+  const bad = emails.filter((e) => !EMAIL.test(e));
+  if (bad.length) return { problem: "emails_invalid", bad: bad.slice(0, 3) };
+  if (emails.length > MAX_INVITE_EMAILS) return { problem: "emails_too_many", bad: [] };
+  return { emails };
 }
 
 export type ShareProblem = "no_approved_sample" | "sharing_choices_needed";
 
 /** A candidate shares with an invited job only with at least one approved sample and their sharing choices confirmed. */
 export function shareProblem(input: { approvedSamples: number; readyForEmployers: boolean }): ShareProblem | null {
-  throw new Error("not_implemented");
+  if (!input.readyForEmployers) return "sharing_choices_needed";
+  if (input.approvedSamples < 1) return "no_approved_sample";
+  return null;
 }
