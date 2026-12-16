@@ -207,3 +207,14 @@ export function defaultsProblem(input: { minSamples: unknown; timeZone: unknown 
   if (!isTimeZone(input.timeZone)) return "time_zone_invalid";
   return null;
 }
+
+/**
+ * (I1) A short free-text field shown to people outside the company (a source link's name, a referrer's chosen name):
+ * after NFKC it must hold no hidden, control or combining characters and nothing that reads as a link, by the same
+ * rules as saved templates. Returns the problem, or null.
+ */
+export function freeTextProblem(text: string): "text_characters" | "text_link" | null {
+  if (HIDDEN.test(text)) return "text_characters";
+  if (LINK.test(text)) return "text_link";
+  return null;
+}

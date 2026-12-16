@@ -1,3 +1,4 @@
+import { exportOwnInvites } from "./invites";
 import {
   CONSENT_POINTS,
   CONSENT_VERSION,
@@ -301,6 +302,8 @@ export async function exportProtected(ctx: QueryCtx, capability: Self) {
     accessLog: await readOwnAccessLog(ctx, capability),
     requests: await requestRows(ctx, candidateId),
     eligibility,
+    // I1: the candidate's invites: the job, how they came (invite, source or referral link), and their sharing.
+    invites: await exportOwnInvites(ctx, candidateId),
     // RC1: policy acceptances (newest first) and the Global Privacy Control record.
     ...(await privacyRecordsOf(ctx, candidateId).then((r) => ({ policyAcceptances: r.acceptances, globalPrivacyControl: r.globalPrivacyControl }))),
   };

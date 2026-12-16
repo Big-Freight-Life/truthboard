@@ -5,7 +5,7 @@ const baseURL = process.env.WTL_BASE_URL ?? `http://localhost:${port}`;
 
 export default defineConfig({
   testDir: './e2e',
-  testMatch: ['**/health.spec.ts', '**/security-policy.spec.ts', '**/public.spec.ts', '**/operator.spec.ts', '**/candidate.spec.ts', '**/candidate-account.spec.ts', '**/recruiter-company.spec.ts', '**/instance.spec.ts', '**/workspace.spec.ts', '**/recruiter-jobs.spec.ts', '**/employers.spec.ts', '**/recruiter-settings.spec.ts'],
+  testMatch: ['**/health.spec.ts', '**/security-policy.spec.ts', '**/public.spec.ts', '**/operator.spec.ts', '**/candidate.spec.ts', '**/candidate-account.spec.ts', '**/recruiter-company.spec.ts', '**/instance.spec.ts', '**/workspace.spec.ts', '**/recruiter-jobs.spec.ts', '**/employers.spec.ts', '**/recruiter-settings.spec.ts', '**/invites.spec.ts'],
   // The dev server compiles a route on its first request and then reloads every open page; warm all routes first.
   globalSetup: './e2e/support/warm-routes.ts',
   fullyParallel: true,
@@ -30,7 +30,8 @@ export default defineConfig({
     { name: 'judgment', testMatch: '**/judgment.spec.ts', dependencies: ['ai-ratings'], fullyParallel: false, use: { ...devices['Desktop Chrome'] } },
   ],
   webServer: {
-    env: { TRUTHBOARD_LOCAL_ONLY: '1', E2E_TEST_MODE: '1' },
+    // INVITE_OPEN_SECRET: the test-only value scripts/e2e-prepare.mjs sets on the local Convex deployment (never a real one).
+    env: { TRUTHBOARD_LOCAL_ONLY: '1', E2E_TEST_MODE: '1', INVITE_OPEN_SECRET: 'test-only-invite-open-secret-for-local-e2e' },
     command: `npm run dev -- --hostname 127.0.0.1 --port ${port}`,
     url: baseURL,
     reuseExistingServer: !process.env.CI,

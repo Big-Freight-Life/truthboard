@@ -15,3 +15,7 @@ company an Admin acts on, which `authorize` checks against their membership.
 - `settings.ts` (E1): company settings for Admins (`home`, `rolesMatrix`, `audit`, `saveApprovals`, `saveTemplate`,
   `resetTemplate`, `saveDefaults`). Each authorizes with `requireCompanyAdmin` and passes the capability to
   `convex/authz/companySettings.ts`; the page's tabs are display only.
+- `invites.ts` (I1): a job's invite for its team (`home`, `ensure`, `addSource`, `removeSource`, `emailInvites`, and the
+  member's own `referral`, `getReferral`, `setReferrerName`). Each authorizes with `requireInviteTallies` (view `job` or
+  `ownReferral`) and passes the capability to `convex/authz/invites.ts`. `origin` is the page's own origin, used only in
+  the links the server composes (TODO(EM1): the configured site origin once email sending exists).

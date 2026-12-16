@@ -11,6 +11,7 @@ import { clearJudgmentForE2e } from "./judgment";
 import { jobRowFields, starterDraft } from "./employerJobs";
 import { endMaintenanceForE2e, resetToMultipleForE2e } from "./instance";
 import { appendAccess } from "./logs";
+import { isLoopbackUrl } from "./loopback";
 
 /**
  * Test fixtures for the end-to-end suite only: an internal mutation (no browser can call it; only the Convex CLI with
@@ -27,13 +28,7 @@ const TEXTS = [
   "Shipped the feature behind a flag and monitored error rates for a week.",
 ];
 
-export function isLoopbackUrl(value: string | undefined): boolean {
-  if (!value) return false;
-  try {
-    const host = new URL(value).hostname;
-    return host === "127.0.0.1" || host === "localhost" || host === "[::1]";
-  } catch { return false; }
-}
+export { isLoopbackUrl } from "./loopback";
 
 /** The stand-in user for this subject: the one its identity link names, or a new candidate with a new link. */
 async function seededUser(ctx: MutationCtx, subject: string, role: "candidate" | "recruiter" | "operator" = "candidate"): Promise<Id<"users">> {
@@ -61,6 +56,8 @@ async function resetAccount(ctx: MutationCtx, userId: Id<"users">, onboarded: bo
     for (const row of await ctx.db.query(table).withIndex("by_candidate", (q) => q.eq("candidateId", userId)).collect()) await ctx.db.delete(row._id);
   }
   for (const row of await ctx.db.query("nameBlocks").withIndex("by_candidate_key", (q) => q.eq("candidateId", userId)).collect()) await ctx.db.delete(row._id);
+  // I1: the candidate's invites.
+  for (const row of await ctx.db.query("candidateInvites").withIndex("by_candidate_job", (q) => q.eq("candidateId", userId)).collect()) await ctx.db.delete(row._id);
   for (const row of await ctx.db.query("candidateProfiles").withIndex("by_user", (q) => q.eq("userId", userId)).collect()) await ctx.db.delete(row._id);
   const settings = await ctx.db.query("candidateSettings").withIndex("by_user", (q) => q.eq("userId", userId)).first();
   const now = Date.now();
@@ -146,6 +143,9 @@ async function removeCompanyFor(ctx: MutationCtx, domain: string) {
     for (const job of await ctx.db.query("jobs").withIndex("by_company", (q) => q.eq("companyId", company._id)).collect()) {
       for (const row of await ctx.db.query("jobAccess").withIndex("by_job_user", (q) => q.eq("jobId", job._id)).collect()) await ctx.db.delete(row._id);
       for (const row of await ctx.db.query("jobVersions").withIndex("by_job", (q) => q.eq("jobId", job._id)).collect()) await ctx.db.delete(row._id);
+      // I1: the job's invite links and the candidates' invites for it.
+      for (const row of await ctx.db.query("inviteLinks").withIndex("by_job", (q) => q.eq("jobId", job._id)).collect()) await ctx.db.delete(row._id);
+      for (const row of await ctx.db.query("candidateInvites").withIndex("by_job_shared", (q) => q.eq("jobId", job._id)).collect()) await ctx.db.delete(row._id);
       await ctx.db.delete(job._id);
     }
     await ctx.db.delete(company._id);
@@ -217,6 +217,26 @@ export const seedCompany = internalMutation({
       await ctx.db.insert("companyReviewNotes", { companyId, from: "operator", action: "Needs info", text: "Please link a public page that names your hiring team.", at: now - 3_600_000 });
     }
     return { userId, companyId };
+  },
+});
+
+/**
+ * (I1) An allowing eligibility decision for the seeded candidate `subject` on the published job of the company at
+ * `domain`, standing in for the eligibility slice that writes them, so the invite's "shared" tally counts them (it
+ * counts only candidates the company may see). Local deployment only.
+ */
+export const allowCandidateForJob = internalMutation({
+  args: { subject: v.string(), domain: v.string() },
+  handler: async (ctx, { subject, domain }) => {
+    assertSeedingAllowed();
+    const candidateId = await seededUser(ctx, subject);
+    const company = await ctx.db.query("companies").withIndex("by_domain", (q) => q.eq("domain", domain)).first();
+    if (!company) throw new Error("seed the company first");
+    const job = (await ctx.db.query("jobs").withIndex("by_company", (q) => q.eq("companyId", company._id)).take(10)).find((j) => j.status === "published");
+    if (!job) throw new Error("the seeded company has no published job");
+    for (const row of await ctx.db.query("eligibilityDecisions").withIndex("by_pair", (q) => q.eq("candidateId", candidateId).eq("jobId", job._id)).take(10)) await ctx.db.delete(row._id);
+    await ctx.db.insert("eligibilityDecisions", { candidateId, jobId: job._id, outcome: "allow", version: "e2e-seed" });
+    return { jobId: job._id };
   },
 });
 

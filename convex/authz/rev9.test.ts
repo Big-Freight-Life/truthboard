@@ -62,7 +62,7 @@ const OPERATOR_OPS: AuthzRequest[] = [
   { op: "operator.home" },
 ];
 const SELF_OPS = [{ op: "self.notifications" }, { op: "self.policyAcceptance" }, { op: "self.account" }] as const;
-const PUBLIC_OPS = [{ op: "public.status" }, { op: "public.policyVersions" }, { op: "public.instance" }, { op: "public.ratingStates" }] as const;
+const PUBLIC_OPS = [{ op: "public.status" }, { op: "public.policyVersions" }, { op: "public.instance" }, { op: "public.ratingStates" }, { op: "public.invite" }] as const;
 const SETTINGS_OPS = ["employer.companyDataRequests", "employer.writingStyle", "employer.branding", "employer.email"] as const;
 const SIGNED_IN = ["candidate", "recruiter", "admin", "manager", "viewer", "outsider", "operator"] as const;
 
