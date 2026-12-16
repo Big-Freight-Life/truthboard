@@ -25,6 +25,7 @@ import type * as authz_invites from "../authz/invites.js";
 import type * as authz_jobs from "../authz/jobs.js";
 import type * as authz_jobsSmoke from "../authz/jobsSmoke.js";
 import type * as authz_logs from "../authz/logs.js";
+import type * as authz_loopback from "../authz/loopback.js";
 import type * as authz_migrationSmoke from "../authz/migrationSmoke.js";
 import type * as authz_migrations from "../authz/migrations.js";
 import type * as authz_notificationPrefs from "../authz/notificationPrefs.js";
@@ -110,6 +111,7 @@ declare const fullApi: ApiFromModules<{
   "authz/jobs": typeof authz_jobs;
   "authz/jobsSmoke": typeof authz_jobsSmoke;
   "authz/logs": typeof authz_logs;
+  "authz/loopback": typeof authz_loopback;
   "authz/migrationSmoke": typeof authz_migrationSmoke;
   "authz/migrations": typeof authz_migrations;
   "authz/notificationPrefs": typeof authz_notificationPrefs;
