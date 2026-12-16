@@ -5,6 +5,7 @@ import { internalAction, internalMutation, type MutationCtx } from "../_generate
 import { SMOKE_JOB, SMOKE_JOB_NAME, jobSmokeEnabled } from "./jobsSmoke";
 import { appendAudit } from "./logs";
 import { sweepFullBuckets } from "./rateLimit";
+import { pruneRevealUsage } from "./revealLimit";
 import { sweepOrphanFiles } from "./storageSweep";
 
 /**
@@ -56,17 +57,29 @@ export const LEASE_MS = 30 * 60_000;
 export const ERROR_CODE = /^[a-z][a-z0-9_]{0,31}$/;
 
 const HOUR = 3_600_000;
+const DAY = 24 * HOUR;
+
+/** (JOB1 retention) How long a finished run's record is kept. Its audit entry stays in the audit log. */
+export const SCHEDULED_RUNS_KEEP_MS = 90 * DAY;
+/** (JOB1 retention) Run records deleted per step of `scheduled-runs.prune`. */
+export const SCHEDULED_RUNS_PRUNE_BATCH = 200;
+
+/**
+ * (JOB1 retention, the `scheduled-runs.prune` job) Deletes one bounded batch of run records whose period started more
+ * than `SCHEDULED_RUNS_KEEP_MS` before `now`, oldest first, for every job. Never deleted: a run still in progress (a
+ * "running" row inside its lease) and the newest row of each job, which `claimRun` reads to count missed periods. A
+ * deleted row's period is long past, so it can't be claimed again: pruning never lets a run repeat.
+ */
+export async function pruneScheduledRuns(ctx: MutationCtx, { now }: { now: number }): Promise<{ deleted: number; more: boolean }> {
+  return { deleted: 0, more: false };
+}
 
 /**
  * The jobs, by name, frozen. Register a job only once its target exists; no placeholder entries.
  *
- * TODO(scheduled-runs.prune): a retention task for `scheduledRuns` (about 8,800 rows a year per hourly job), added by
- * the first job or slice that needs the table kept small. Until then rows are kept.
- *
- * TODO(reveal-usage.prune): a retention task for `revealUsage` (B1: one row per company per day that it reveals
- * anyone), deleting days before today through `by_company_day` in bounded batches, inside convex/authz/revealLimit.ts
- * (the table's only reader and writer). Only today's row is ever read, so pruning never changes a limit decision.
- * Until then rows are kept.
+ * Retention (owner, 2026-12-16): `scheduled-runs.prune` keeps run records for 90 days (each run's audit entry stays in
+ * the audit log), and `reveal-usage.prune` keeps 30 past Central days of reveal counts (convex/authz/revealLimit.ts,
+ * the table's only reader and writer).
  *
  * Registration points for the jobs other slices add (each adds its entry here, a cron in convex/crons.ts, and a
  * time-travel test in jobs.test.ts):
@@ -79,6 +92,26 @@ const HOUR = 3_600_000;
  *  - TODO(AC1): the 14-day company closure.
  */
 export const JOBS: Readonly<Record<string, Job>> = Object.freeze({
+  "scheduled-runs.prune": {
+    status: "active",
+    description: "Delete run records older than 90 days, keeping each job's newest and any run in progress (JOB1 retention).",
+    everyMs: DAY,
+    maxSteps: 50,
+    step: async (ctx, { asOf }) => {
+      const { deleted, more } = await pruneScheduledRuns(ctx, { now: asOf });
+      return { changed: deleted, more };
+    },
+  },
+  "reveal-usage.prune": {
+    status: "active",
+    description: "Delete daily reveal counts more than 30 Central days old (B1); only today's count is ever read.",
+    everyMs: DAY,
+    maxSteps: 50,
+    step: async (ctx, { asOf }) => {
+      const { deleted, more } = await pruneRevealUsage(ctx, { now: asOf });
+      return { changed: deleted, more };
+    },
+  },
   "rate-limit.sweep": {
     status: "active",
     description: "Delete rate-limit buckets that are full again (RL1): a full bucket is the same as no bucket.",

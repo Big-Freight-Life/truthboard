@@ -11,7 +11,7 @@ import { describe, expect, it } from "vitest";
 import type { Id } from "../_generated/dataModel";
 import schema from "../schema";
 import { modules } from "../test.setup";
-import { revealLimitReached, takeRevealAllowance } from "./revealLimit";
+import { REVEAL_USAGE_PRUNE_BATCH, pruneRevealUsage, revealLimitReached, takeRevealAllowance } from "./revealLimit";
 
 const utc = (iso: string) => Date.parse(iso);
 const NOON = utc("2027-01-15T18:00:00Z"); // noon Central, Jan 15
@@ -101,5 +101,42 @@ describe("reveal safety limit (B1)", () => {
     expect(await take(t, company)).toMatchObject({ allowed: false });
     expect(await reached(t, company)).toMatchObject({ kind: "quota" });
     expect((await usage(t)).map((row) => row.used)).toEqual([10]);
+  });
+});
+
+describe("(JOB1 retention) pruning past days of reveal counts", () => {
+  const prune = (t: ReturnType<typeof convexTest>, now = NOON) => t.run((ctx) => pruneRevealUsage(ctx, { now }));
+  const addDay = (t: ReturnType<typeof convexTest>, companyId: Id<"companies">, day: string, used = 5) =>
+    t.run((ctx) => ctx.db.insert("revealUsage", { companyId, day, used, updatedAt: 0 }));
+
+  it("deletes days more than 30 Central days old for every company, and keeps the cutoff day and today", async () => {
+    const { t, company, other } = await world();
+    for (const day of ["2026-11-01", "2026-12-15"]) await addDay(t, company, day);
+    await addDay(t, other, "2026-12-01");
+    for (const day of ["2026-12-16", "2027-01-14"]) await addDay(t, company, day);
+    await take(t, company);
+    expect(await prune(t)).toEqual({ deleted: 3, more: false });
+    expect((await usage(t)).map((row) => row.day).sort()).toEqual(["2026-12-16", "2027-01-14", "2027-01-15"]);
+    expect(await prune(t)).toEqual({ deleted: 0, more: false });
+  });
+
+  it("never changes a limit decision: today's count survives, and the 101st reveal is still refused", async () => {
+    const { t, company } = await world();
+    await addDay(t, company, "2026-10-01", 100);
+    for (let i = 0; i < 100; i++) await take(t, company);
+    await prune(t);
+    expect((await usage(t)).map((row) => [row.day, row.used])).toEqual([["2027-01-15", 100]]);
+    expect(await take(t, company)).toEqual({ allowed: false, limit: 100, kind: "safety", reopensAt: NEXT_MIDNIGHT });
+    expect(await reached(t, company)).toEqual({ kind: "safety", reopensAt: NEXT_MIDNIGHT });
+  });
+
+  it("works in bounded batches, oldest first, and says when more is left", async () => {
+    const { t, company } = await world();
+    const days = Array.from({ length: REVEAL_USAGE_PRUNE_BATCH + 5 }, (_, i) => new Date(Date.UTC(2026, 0, 1) + i * 86_400_000).toISOString().slice(0, 10));
+    await t.run(async (ctx) => { for (const day of days) await ctx.db.insert("revealUsage", { companyId: company, day, used: 1, updatedAt: 0 }); });
+    expect(await prune(t)).toEqual({ deleted: REVEAL_USAGE_PRUNE_BATCH, more: true });
+    expect((await usage(t)).map((row) => row.day).sort()).toEqual(days.slice(REVEAL_USAGE_PRUNE_BATCH));
+    expect(await prune(t)).toEqual({ deleted: 5, more: false });
+    expect(await usage(t)).toEqual([]);
   });
 });

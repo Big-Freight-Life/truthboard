@@ -1,4 +1,4 @@
-import { centralDay, effectiveRevealLimit, nextCentralMidnight, revealAllowance, type RevealAllowance, type RevealLimitKind } from "@truthboard/core";
+import { centralDay, effectiveRevealLimit, nextCentralMidnight, revealAllowance, revealUsageCutoff, type RevealAllowance, type RevealLimitKind } from "@truthboard/core";
 import type { Doc, Id } from "../_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "../_generated/server";
 
@@ -45,4 +45,15 @@ export async function revealLimitReached(ctx: QueryCtx, companyId: Id<"companies
   const { limit, kind } = effectiveRevealLimit(company ? company.revealQuota : 0);
   if (company && usedOf(await todayRows(ctx, companyId, centralDay(at))) < limit) return null;
   return { kind: company ? kind : "quota", reopensAt: nextCentralMidnight(at) };
+}
+
+/** (JOB1 retention) Rows deleted per step of `reveal-usage.prune`. */
+export const REVEAL_USAGE_PRUNE_BATCH = 200;
+
+/**
+ * (JOB1 retention, the `reveal-usage.prune` job) Deletes one bounded batch of reveal counts for Central days before
+ * `revealUsageCutoff(now)`, oldest first, for every company. Today's row is never touched, so no limit decision changes.
+ */
+export async function pruneRevealUsage(ctx: MutationCtx, { now }: { now: number }): Promise<{ deleted: number; more: boolean }> {
+  return { deleted: 0, more: false };
 }

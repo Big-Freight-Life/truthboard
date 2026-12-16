@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { REVEAL_SAFETY_LIMIT, centralDay, effectiveRevealLimit, nextCentralMidnight, revealAllowance } from "../src/reveal-limit";
+import { REVEAL_SAFETY_LIMIT, REVEAL_USAGE_KEEP_DAYS, centralDay, daysBefore, effectiveRevealLimit, nextCentralMidnight, revealAllowance, revealUsageCutoff } from "../src/reveal-limit";
 
 const utc = (iso: string) => Date.parse(iso);
 
@@ -70,5 +70,29 @@ describe("the reveal safety limit (spec 2b)", () => {
       expect(centralDay(next)).not.toBe(centralDay(at));
       expect(centralDay(next - 1)).toBe(centralDay(at));
     }
+  });
+});
+
+describe("(JOB1 retention) how many days of reveal counts are kept", () => {
+  it("counts whole calendar days back, across months, years and a leap day", () => {
+    expect(daysBefore("2027-03-01", 1)).toBe("2027-02-28");
+    expect(daysBefore("2028-03-01", 1)).toBe("2028-02-29");
+    expect(daysBefore("2027-01-01", 1)).toBe("2026-12-31");
+    expect(daysBefore("2027-01-15", 30)).toBe("2026-12-16");
+    expect(daysBefore("2027-01-15", 0)).toBe("2027-01-15");
+  });
+
+  it("gives an empty string, which sorts before every day, for anything malformed, so a prune deletes nothing", () => {
+    for (const bad of ["", "2027-1-15", "2027-01-15T00:00", "2027-02-30", "2027-13-01", "x027-01-15"]) expect(daysBefore(bad, 1)).toBe("");
+    for (const n of [-1, 1.5, Number.NaN]) expect(daysBefore("2027-01-15", n)).toBe("");
+    expect("" < "0000-01-01").toBe(true);
+  });
+
+  it("keeps today and the 30 Central days before it", () => {
+    expect(REVEAL_USAGE_KEEP_DAYS).toBe(30);
+    expect(revealUsageCutoff(Date.parse("2027-01-15T18:00:00Z"))).toBe("2026-12-16");
+    // 05:30 UTC on Jan 16 is still Jan 15 in Central time.
+    expect(revealUsageCutoff(Date.parse("2027-01-16T05:30:00Z"))).toBe("2026-12-16");
+    expect(revealUsageCutoff(Date.parse("2027-01-16T06:00:00Z"))).toBe("2026-12-17");
   });
 });

@@ -8,7 +8,7 @@ import { modules } from "../test.setup";
 import * as jobs from "./jobs";
 import { readFileSync } from "node:fs";
 import { REAL_ISSUER_ENV } from "../identity/authProviders";
-import { checkJobs, clip, ERROR_CODE, JOBS, LEASE_MS, MAX_REASON, MAX_STEPS, registerTestJob, registry, type ActiveJob, type Job } from "./jobs";
+import { checkJobs, clip, ERROR_CODE, JOBS, LEASE_MS, MAX_REASON, MAX_STEPS, SCHEDULED_RUNS_KEEP_MS, SCHEDULED_RUNS_PRUNE_BATCH, registerTestJob, registry, type ActiveJob, type Job } from "./jobs";
 import { jobSmokeEnabled, SMOKE_JOB, SMOKE_JOB_NAME, SMOKE_STEPS } from "./jobsSmoke";
 import { takeTokens } from "./rateLimit";
 
@@ -77,7 +77,7 @@ afterEach(() => {
 describe("(JOB1) the job table", () => {
   it("registers only jobs whose targets exist: the bucket sweep, the orphan-file sweep (FS1), and the purge blocked on S6", () => {
     expect(() => checkJobs(JOBS)).not.toThrow();
-    expect(Object.keys(JOBS).sort()).toEqual(["archive.purge", "rate-limit.sweep", "storage.orphan-sweep"]);
+    expect(Object.keys(JOBS).sort()).toEqual(["archive.purge", "rate-limit.sweep", "reveal-usage.prune", "scheduled-runs.prune", "storage.orphan-sweep"]);
     expect(JOBS["rate-limit.sweep"]).toMatchObject({ status: "active", everyMs: HOUR });
     expect(JOBS["archive.purge"]).toEqual({ status: "blocked", description: expect.any(String), blockedOn: "S6" });
   });
@@ -95,7 +95,7 @@ describe("(JOB1) the job table", () => {
     const done = registerTestJob("test.inside", JOBS["rate-limit.sweep"]!);
     expect(Object.keys(registry({}))).toContain("test.inside");
     done();
-    expect(Object.keys(registry({})).sort()).toEqual(["archive.purge", "rate-limit.sweep", "storage.orphan-sweep"]);
+    expect(Object.keys(registry({})).sort()).toEqual(["archive.purge", "rate-limit.sweep", "reveal-usage.prune", "scheduled-runs.prune", "storage.orphan-sweep"]);
   });
 
   it("an audit reason is clipped to the audit field limit, and kept whole when it fits", () => {
@@ -524,5 +524,99 @@ describe("(JOB1) a blocked job refuses to run", () => {
     const t = world();
     for (const name of ["nothing.here", "toString", "constructor", "__proto__"]) expect(await outcome(tick(t, name)), name).toBe("job_unknown");
     expect(await runs(t)).toEqual([]);
+  });
+});
+
+describe("(JOB1 retention) pruning run records", () => {
+  const DAY = 24 * HOUR;
+  type RunRow = { job: string; slotAt: number; status?: "running" | "done" | "failed"; ranAt?: number };
+  const addRuns = (t: T, rows: RunRow[]) =>
+    t.run(async (ctx) => {
+      for (const r of rows) {
+        await ctx.db.insert("scheduledRuns", {
+          job: r.job, key: new Date(r.slotAt).toISOString(), slotAt: r.slotAt, ranAt: r.ranAt ?? r.slotAt, status: r.status ?? "done",
+          attempts: 1, finishedAt: r.status === "running" ? null : r.slotAt, steps: 1, changed: 0, more: false, missed: 0, error: null,
+        });
+      }
+    });
+  const keys = async (t: T, job: string) => (await runs(t)).filter((r) => r.job === job).map((r) => r.slotAt - T0).sort((a, b) => a - b);
+
+  it("runs daily, and keeps 90 days", () => {
+    expect(SCHEDULED_RUNS_KEEP_MS).toBe(90 * DAY);
+    expect(JOBS["scheduled-runs.prune"]).toMatchObject({ status: "active", everyMs: DAY });
+    expect(JOBS["reveal-usage.prune"]).toMatchObject({ status: "active", everyMs: DAY });
+  });
+
+  it("deletes records older than 90 days, keeping each job's newest record and anything newer", async () => {
+    const t = world();
+    await addRuns(t, [
+      { job: "test.a", slotAt: T0 - 120 * DAY }, { job: "test.a", slotAt: T0 - 91 * DAY, status: "failed" }, { job: "test.a", slotAt: T0 - 89 * DAY },
+      { job: "test.b", slotAt: T0 - 200 * DAY }, { job: "test.b", slotAt: T0 - 150 * DAY },
+      // A removed job's last record is still its newest: kept.
+      { job: "test.gone", slotAt: T0 - 300 * DAY },
+    ]);
+    expect(await tick(t, "scheduled-runs.prune")).toEqual({ ran: true, steps: 1, more: false });
+    expect(await keys(t, "test.a")).toEqual([-89 * DAY]);
+    expect(await keys(t, "test.b")).toEqual([-150 * DAY]);
+    expect(await keys(t, "test.gone")).toEqual([-300 * DAY]);
+    const own = (await runs(t)).find((r) => r.job === "scheduled-runs.prune");
+    expect(own).toMatchObject({ status: "done", changed: 3, steps: 1 });
+    expect((await audit(t)).map((e) => [e.action, e.targetId, e.reason])).toEqual([
+      ["job.run", "scheduled-runs.prune", "slot 2027-01-01T00:00:00.000Z; attempt 1; steps 1; changed 3; more false; missed 0"],
+    ]);
+  });
+
+  it("never deletes a run in progress; an abandoned one (its lease long over) goes like any old record", async () => {
+    const t = world();
+    await addRuns(t, [
+      { job: "test.a", slotAt: T0 - 100 * DAY, status: "running", ranAt: T0 - 100 * DAY },
+      { job: "test.a", slotAt: T0 - 95 * DAY, status: "running", ranAt: T0 - LEASE_MS / 2 },
+      { job: "test.a", slotAt: T0 - DAY },
+    ]);
+    await tick(t, "scheduled-runs.prune");
+    expect(await keys(t, "test.a")).toEqual([-95 * DAY, -DAY]);
+  });
+
+  it("never lets a run repeat or changes the missed count: the next run reads the newest record, which is kept", async () => {
+    const t = world();
+    const company = await addCompany(t);
+    const done = withJob("test.count", countingJob(() => company));
+    try {
+      await tick(t, "test.count");
+      clock.at(T0 + HOUR);
+      await tick(t, "test.count");
+      clock.at(T0 + 92 * DAY);
+      await tick(t, "scheduled-runs.prune");
+      expect(await keys(t, "test.count")).toEqual([HOUR]);
+      clock.at(T0 + 92 * DAY + 5 * 60_000);
+      expect(await tick(t, "test.count")).toMatchObject({ ran: true });
+      const latest = (await runs(t)).filter((r) => r.job === "test.count").sort((a, b) => b.slotAt - a.slotAt)[0]!;
+      expect(latest).toMatchObject({ slotAt: T0 + 92 * DAY, missed: 92 * 24 - 2 });
+      expect(await tick(t, "test.count")).toEqual({ ran: false, steps: 0, more: false });
+      expect(await acts(t, company)).toBe(3);
+    } finally {
+      done();
+    }
+  });
+
+  it("works in bounded batches, oldest first, within one run", async () => {
+    const t = world();
+    const n = SCHEDULED_RUNS_PRUNE_BATCH * 2 + 7;
+    await addRuns(t, [...Array.from({ length: n }, (_, i) => ({ job: "test.old", slotAt: T0 - 400 * DAY + i * HOUR })), { job: "test.old", slotAt: T0 - DAY }]);
+    expect(await tick(t, "scheduled-runs.prune")).toEqual({ ran: true, steps: 3, more: false });
+    expect(await keys(t, "test.old")).toEqual([-DAY]);
+    expect((await runs(t)).find((r) => r.job === "scheduled-runs.prune")).toMatchObject({ changed: n, steps: 3 });
+  });
+
+  it("the reveal-count prune runs as a job too, with one audit entry", async () => {
+    const t = world();
+    const company = await addCompany(t);
+    await t.run(async (ctx) => {
+      await ctx.db.insert("revealUsage", { companyId: ctx.db.normalizeId("companies", company)!, day: "2026-10-01", used: 3, updatedAt: 0 });
+      await ctx.db.insert("revealUsage", { companyId: ctx.db.normalizeId("companies", company)!, day: "2026-12-31", used: 3, updatedAt: 0 });
+    });
+    expect(await tick(t, "reveal-usage.prune")).toEqual({ ran: true, steps: 1, more: false });
+    expect((await t.run((ctx) => ctx.db.query("revealUsage").collect())).map((r) => r.day)).toEqual(["2026-12-31"]);
+    expect((await audit(t)).map((e) => [e.action, e.targetId])).toEqual([["job.run", "reveal-usage.prune"]]);
   });
 });
