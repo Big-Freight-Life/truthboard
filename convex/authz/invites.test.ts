@@ -379,6 +379,8 @@ describe("small-count suppression (minimum 3) in the employer's rows", () => {
     for (const name of ["admin", "manager"]) await as(w, name).mutation(api.employer.invites.getReferral, { jobId: w.ids.job });
     const view = await home(w);
     expect(view.referrals).toEqual({ links: 2, opened: 0, started: 0, shared: 0, sharedMore: false });
+    // Nobody has started yet: no row is hidden (nothing to hide), but the total waits for 3 starts all the same.
+    expect(view.totals).toEqual({ opened: 0, started: 0, shared: null, sharedMore: false });
     expect(JSON.stringify(view)).not.toContain(w.ids.manager);
     // One person started from a referral and shared: the pooled row's shared count is hidden.
     const refCode = codeOf((await as(w, "admin").query(api.employer.invites.referral, { jobId: w.ids.job, origin: ORIGIN })).link!.url);

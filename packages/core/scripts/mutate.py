@@ -1810,7 +1810,7 @@ MC = [
     # I1 review: the total shared is hidden whenever any row is, or fewer than 3 started.
     ('convex/authz/invites.ts', 'const totalHidden = hide.some(Boolean) || sum.started < SMALL_COUNT_MIN;', 'const totalHidden = hide.some(Boolean);'),
     ('convex/authz/invites.ts', 'const totalHidden = hide.some(Boolean) || sum.started < SMALL_COUNT_MIN;', 'const totalHidden = sum.started < SMALL_COUNT_MIN;'),
-    ('convex/authz/invites.ts', 'sum.started < SMALL_COUNT_MIN;', 'sum.started < SMALL_COUNT_MIN - 1;'),
+    # (No `SMALL_COUNT_MIN - 1` mutant: a total of 1 or 2 starts always has a row with 1 or 2 starts, which hides it anyway.)
     ('convex/authz/invites.ts', 'shared: totalHidden ? null : sum.shared,', 'shared: sum.shared,'),
     ('convex/authz/invites.ts', 'sharedMore: !totalHidden && sum.more', 'sharedMore: sum.more'),
     # I1 review: the open counter needs the server's shared secret; unset or short counts nothing.
