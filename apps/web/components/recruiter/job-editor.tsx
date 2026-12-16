@@ -6,6 +6,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '../../../../convex/_generated/api';
 import { NOT_ASSESSED, OWN_TAG, dateOf, jobErrorMessage, jobLead, plural, publishStatus, weightLine } from '../../lib/recruiter/job-copy';
 import { RecruiterFrame } from './frame';
+import { InviteRail } from './invite-dialog';
 import { CloseJobDialog } from './jobs-page';
 
 type Job = NonNullable<FunctionReturnType<typeof api.employer.jobs.get>>;
@@ -286,6 +287,7 @@ function Editor({ job, options }: { job: Job; options: FormOptions | undefined }
           </>}
           <p className="rc-error" role="alert">{error}</p>
         </div>
+        {job.status !== 'draft' && <InviteRail jobId={job.id} />}
       </aside>
     </div>
     {closing && <CloseJobDialog jobId={job.id} title={job.draft.title} reveals={job.reveals} revealsMore={job.revealsMore} onClose={() => setClosing(false)} />}

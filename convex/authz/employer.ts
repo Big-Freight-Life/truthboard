@@ -58,3 +58,16 @@ export async function requireRequest<A extends "write" | "read" | "decide">(ctx:
   if (!requestId || !row) throw new ConvexError(FORBIDDEN);
   return { requestId, capability: await requireCompanyRequests(ctx, row.companyId, access) };
 }
+
+/**
+ * (I1) One job's invite: an `employer.inviteTallies` capability for the job (`job` for its links, counts and applicant
+ * emails; `ownReferral` for the caller's own referral link), or the opaque `forbidden` error. A job id that doesn't
+ * parse or doesn't exist is refused the same way.
+ */
+export async function requireInviteTallies<V extends "job" | "ownReferral">(ctx: QueryCtx | MutationCtx, rawJobId: string, view: V) {
+  const jobId = ctx.db.normalizeId("jobs", rawJobId);
+  if (!jobId) throw new ConvexError(FORBIDDEN);
+  const decision = await authorize(ctx, { op: "employer.inviteTallies", jobId, view });
+  if (!decision.allowed) throw new ConvexError(FORBIDDEN);
+  return decision.capability;
+}

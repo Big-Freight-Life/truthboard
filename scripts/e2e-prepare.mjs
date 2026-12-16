@@ -7,6 +7,13 @@ import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+/**
+ * I1: the test-only `INVITE_OPEN_SECRET` for local e2e (this local deployment and `apps/web/playwright.config.ts`'s web
+ * server). A fixed, public value: never a real secret. TODO(F1): the owner sets a fresh random value of 32 or more
+ * characters in both Vercel and Convex.
+ */
+export const E2E_INVITE_OPEN_SECRET = 'test-only-invite-open-secret-for-local-e2e';
+
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 /** Variables that make the Convex CLI talk to a deployment other than the one CONVEX_DEPLOYMENT names. */
@@ -64,6 +71,8 @@ function main() {
   // FS1: the fake malware scanner, so local uploads leave quarantine. It also refuses unless stand-in sign-in is
   // allowed and CONVEX_CLOUD_URL is loopback, so it can never screen a production upload.
   convex('env', 'set', 'TRUTHBOARD_FAKE_SCANNER', '1');
+  // I1: the invite page's open counter, with a fixed test-only value the e2e web server passes too. Never a real secret.
+  convex('env', 'set', 'INVITE_OPEN_SECRET', E2E_INVITE_OPEN_SECRET);
   console.log('local convex prepared for e2e (public key only)');
 }
 

@@ -51,7 +51,13 @@ export const MAX_SUBJECT_LENGTH = 512;
  * proof-link opens X2, ...): each adds its use here with its numbers (and a global ceiling where a caller can make up
  * subjects) and a test, and calls `rateLimitedAttempt`.
  */
-export const RATE_LIMITS = {} as const satisfies Record<string, RateLimitRule>;
+export const RATE_LIMITS = {
+  // (I1) Invite page visits counted as "opened", per link: a burst of 500, then one every 6 seconds (600 an hour). A
+  // refused take only skips the count; the page still opens. Counts are best effort, never a gate.
+  "invite.open": { capacity: 500, refillEveryMs: 6_000 },
+  // (I1) Applicant invite emails per company, one token per address: 1,000 a day.
+  "invite.email": { capacity: 1_000, refillEveryMs: 86_400 },
+} as const satisfies Record<string, RateLimitRule>;
 export type RateLimitUse = keyof typeof RATE_LIMITS;
 
 /** The shortest refill interval: one token a second. */

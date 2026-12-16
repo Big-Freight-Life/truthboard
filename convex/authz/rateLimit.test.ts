@@ -270,7 +270,7 @@ describe("(RL1) a failed attempt returns, so its take is kept", () => {
     } finally {
       delete rules["test.registered"];
     }
-    expect(Object.keys(RATE_LIMITS)).toEqual([]);
+    expect(Object.keys(RATE_LIMITS)).toEqual(["invite.open", "invite.email"]);
   });
 
   it("rateLimitedAttempt takes only registered uses", async () => {

@@ -23,3 +23,10 @@ composes through core `composeEmail`, so the required lines shown are the ones e
 the company Audit log. Reminders (EN1) and Records (CP2) join with their slices. The routes render inside the `Workspace`
 gate with page `rsettings`, which only an Admin opens; every query and save is authorized again on the server
 (`api.employer.settings`). The "Settings" link on Admin & team is shown to Admins only, for convenience.
+
+`invite-dialog.tsx` is the job's invite (I1), ported from the prototype's `invite.js` and `sources.js`: the card in the
+job editor's rail (published and closed jobs) and the dialog with the invite link, the message composed on the server
+from the company's invite template (so its locked lines are always there), links by source (add, copy, remove an unused
+one), "Email applicants" (checked and counted on the server; the list is never stored, and nothing is sent until EM1),
+and the member's own referral link with its opt-in name. Counts only: whether a shared count is hidden, and what a
+referrer may see, come from the server (`api.employer.invites`). Copy lives in `lib/invite/invite-copy.ts`.
