@@ -3,7 +3,18 @@
  * read them; the decision behind each page is the server's (`api.workspace.shell.gate`).
  */
 export type WorkspaceArea = 'candidate' | 'recruiter' | 'manager' | 'operator';
-export type SystemPageKind = 'access-denied' | 'session-expired' | 'sign-in' | 'account-suspended' | 'maintenance' | 'unavailable' | 'policy-update';
+export type SystemPageKind =
+  | 'access-denied'
+  | 'session-expired'
+  | 'sign-in'
+  | 'account-suspended'
+  | 'maintenance'
+  | 'unavailable'
+  | 'policy-update'
+  // AC1
+  | 'session-unregistered'
+  | 'policy-not-met'
+  | 'company-closed';
 
 /** Each system page's tab title (prototype `sysRoute`), after "Truthboard · ". */
 export const SYSTEM_TITLE: Record<SystemPageKind | 'check-email', string> = {
@@ -16,6 +27,10 @@ export const SYSTEM_TITLE: Record<SystemPageKind | 'check-email', string> = {
   'check-email': 'Check your email',
   // RC1
   'policy-update': 'Policy update',
+  // AC1: an unrecorded session is recorded by the web server before the page renders; if that fails, it reads as ended.
+  'session-unregistered': 'Session expired',
+  'policy-not-met': 'Security check',
+  'company-closed': 'Company closed',
 };
 
 /** What a page is called on Access denied (prototype `sysPageName`). */

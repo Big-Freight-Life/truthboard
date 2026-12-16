@@ -26,6 +26,7 @@ describeIdentityAdapterContract("stand-in", async () => ({
       webhookSecret: SECRET,
       linkedInProfiles: { "candidate-linkedin": { name: "Pat Example", photoUrl: "https://img.example/pat.png" } },
       ssoConnections: { "acme.example": "sso_acme" },
+      signInMethods: { "recruiter-methods": { twoStep: true, google: true, passkeys: [{ id: "pk_standin_1", name: "Work laptop", addedAt: 1_700_000_000_000 }] } },
     },
   ),
   sign: (body, eventId, at) => sign(SECRET, body, eventId, at),
@@ -33,6 +34,9 @@ describeIdentityAdapterContract("stand-in", async () => ({
   otherSubject: "candidate-email",
   ssoDomain: "acme.example",
   ssoConnectionId: "sso_acme",
+  sessionClaims: (sessionId, startedAtSeconds) => ({ sid: sessionId, sat: startedAtSeconds }),
+  methodsSubject: "recruiter-methods",
+  methodsPasskeyId: "pk_standin_1",
 }));
 
 describe("the stand-in adapter is marked and guarded like the stand-in provider", () => {

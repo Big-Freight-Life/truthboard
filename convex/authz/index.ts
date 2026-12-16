@@ -253,6 +253,8 @@ export const authorize: Authorize = async (ctx, request) => {
   const session = await resolveSession(ctx);
   if (session.state === "anonymous") return deny("not_authenticated");
   if (session.state === "needs-role") return deny("needs_role");
+  // AC1: an employer session Truthboard hasn't recorded is not signed in.
+  if (session.state === "needs-session") return deny("not_authenticated");
   const actor: Actor = { userId: session.userId as Id<"users">, role: session.role, sessionType: session.sessionType };
   // RC1: an employer user accepts the current employer terms before any employer operation, company setup included.
   // Their own rows (`self.*`) stay open, so they can read the update and accept it.

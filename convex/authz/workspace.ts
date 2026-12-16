@@ -54,13 +54,14 @@ export async function workspaceView(ctx: QueryCtx, request: { area: WorkspaceAre
     area: request.area,
     page: request.page,
     maintenance,
-    session: session.state === "anonymous" ? (identity ? "ended" : "none") : "active",
+    session: session.state === "anonymous" ? (identity ? "ended" : "none") : session.state === "needs-session" ? "unregistered" : "active",
     role: session.state === "ready" ? session.role : null,
     teamRole: null,
     companyStatus: null,
     single: companyApprovalRoute(await instanceMode(ctx)) !== "operator_review",
     // RC1: a newer version of the account's policy than it accepted.
     policyDue: session.state === "ready" ? await duePolicy(ctx, session.userId as Doc<"users">["_id"], session.role) : null,
+    securityGaps: false,
   };
   let company: Doc<"companies"> | null = null;
   if (session.state === "ready" && session.role === "recruiter") {

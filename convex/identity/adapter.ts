@@ -49,7 +49,22 @@ export type IdentityEvent =
   | { type: "user.deleted"; eventId: string; subject: string; occurredAt: number }
   | { type: "ignored"; eventId: string; occurredAt: number };
 
-export type IdentityAdapterErrorCode = "invalid_email" | "invalid_role" | "organization_not_found" | "invitation_exists" | "invitation_not_found";
+export type IdentityAdapterErrorCode =
+  | "invalid_email"
+  | "invalid_role"
+  | "organization_not_found"
+  | "invitation_exists"
+  | "invitation_not_found"
+  // AC1
+  | "invalid_session"
+  | "invalid_passkey";
+
+/** (AC1) A sign-in session as a verified token names it: the provider's session id and when the session started. */
+export type SessionClaims = { sessionId: string; startedAtMs: number };
+
+/** (AC1) A person's sign-in methods as the provider reports them. Names are the person's own labels for their devices. */
+export type Passkey = { id: string; name: string; addedAt: number };
+export type SignInMethods = { twoStep: boolean; google: boolean; passkeys: Passkey[] };
 
 export class IdentityAdapterError extends Error {
   readonly code: IdentityAdapterErrorCode;
@@ -81,6 +96,33 @@ export interface IdentityAdapter {
      * checks and invitation acceptance) and never stored as an authority: membership still comes from `memberships`.
      */
     verified(claims: { email?: unknown; emailVerified?: unknown }): string | null;
+  };
+
+  sessions: {
+    /**
+     * (AC1) The session id and start time from a token Convex verified, or null when the token carries no usable
+     * session (no id, a malformed id, no start time, or a start more than five minutes in the future). Truthboard keeps
+     * its own record of each session (`signInSessions`) and refuses any session it doesn't know, has ended, or that is
+     * older than the company's session length.
+     */
+    fromClaims(claims: Record<string, unknown>): SessionClaims | null;
+    /** (AC1) Ends a session at the provider. Idempotent. Throws `invalid_session` for a malformed id. */
+    revoke(input: { subject: string; sessionId: string }): Promise<void>;
+  };
+
+  /**
+   * (AC1) Sign-in methods: read and remove only. Adding a passkey, turning two-step on and connecting Google are the
+   * provider's own screens, which arrive with the real adapter in F1; the adapter has no way to do them.
+   */
+  factors: {
+    /** The person's methods, or null when the provider has nothing for this subject. */
+    read(subject: string): Promise<SignInMethods | null>;
+    /** Idempotent. Throws `invalid_passkey` for a malformed id. */
+    removePasskey(input: { subject: string; passkeyId: string }): Promise<void>;
+    /** Idempotent. */
+    disconnectGoogle(input: { subject: string }): Promise<void>;
+    /** Idempotent. Whether the company's policy allows it is Truthboard's check, made before this is called. */
+    turnOffTwoStep(input: { subject: string }): Promise<void>;
   };
 
   sso: {

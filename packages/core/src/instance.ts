@@ -21,7 +21,7 @@ export const INSTANCE_MODE_COPY: Readonly<Record<InstanceModeName, readonly [str
 export const SUGGESTED_INSTANCE_MODE: InstanceModeName = "single";
 
 /** The statuses a company has (spec 6b, S5). */
-export type CompanyStatusName = "unreviewed" | "approved" | "rejected" | "needs-info" | "suspended";
+export type CompanyStatusName = "unreviewed" | "approved" | "rejected" | "needs-info" | "suspended" | "closed";
 
 /** Why the instance can't be switched to single company now. */
 export type SingleModeBlock = "too_many_companies" | "company_suspended";

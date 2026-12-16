@@ -100,7 +100,7 @@ describe("policy versions", () => {
 describe("the workspace gate and a policy update (prototype sysGate wrapper)", () => {
   const facts = (over: Partial<GateFacts> = {}): GateFacts => ({
     area: "candidate", page: "evidence", maintenance: false, session: "active", role: "candidate", teamRole: null,
-    companyStatus: null, single: false, policyDue: null, ...over,
+    companyStatus: null, single: false, policyDue: null, securityGaps: false, ...over,
   });
 
   it("shows the policy update before any page of the account's own workspace", () => {

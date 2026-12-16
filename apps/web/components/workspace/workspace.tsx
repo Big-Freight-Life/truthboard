@@ -5,7 +5,7 @@ import { SYSTEM_TITLE, type SystemPageKind, type WorkspaceArea } from '../../lib
 import { StandInConvexProvider } from '../session/stand-in-convex-provider';
 import { GpcRecorder } from './gpc-recorder';
 import { WorkspaceAccountProvider } from './workspace-account';
-import { AccessDeniedPage, AccountSuspendedPage, MaintenancePage, PolicyUpdatePage, SessionExpiredPage, SignInPage, UnavailablePage } from './system-pages';
+import { AccessDeniedPage, AccountSuspendedPage, CompanyClosedPage, MaintenancePage, PolicyNotMetPage, PolicyUpdatePage, SessionExpiredPage, SignInPage, UnavailablePage } from './system-pages';
 
 /** The system page the gate chose, or `null` when the page opens. */
 async function systemKind(area: WorkspaceArea, page: string): Promise<SystemPageKind | null> {
@@ -33,7 +33,11 @@ export async function Workspace({ area, page, children }: { area: WorkspaceArea;
     case 'open':
       return <StandInConvexProvider token={token}><GpcRecorder /><WorkspaceAccountProvider area={area} account={view.account}>{children}</WorkspaceAccountProvider></StandInConvexProvider>;
     case 'maintenance': return <MaintenancePage />;
-    case 'session-expired': return <SessionExpiredPage />;
+    case 'session-expired':
+    // AC1: the web server records a new session before this point; one it couldn't record reads as ended.
+    case 'session-unregistered': return <SessionExpiredPage />;
+    case 'policy-not-met': return <PolicyNotMetPage />;
+    case 'company-closed': return <CompanyClosedPage />;
     case 'sign-in': return <SignInPage area={area} />;
     case 'account-suspended': return <AccountSuspendedPage companyName={view.companyName} admin={view.account?.as === 'admin'} />;
     case 'access-denied': return <AccessDeniedPage area={area} page={page} need={decision.need} as={decision.as} back={decision.back} />;

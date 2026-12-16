@@ -9,14 +9,31 @@ import { jobRowFields, starterDraft } from "./employerJobs";
 
 // Test identities come from the stand-in provider (enabled for tests in convex/vitest.config.mts).
 export const ISSUER = STAND_IN_ISSUER;
-export const who = (name: string) => ({ subject: name, issuer: ISSUER });
+/**
+ * A stand-in token's claims for `name`. (AC1) It names a sign-in session, `sess_<name>`, which `insertUser` records for an
+ * employer account, as signing in does: an employer session Truthboard has no record of is refused.
+ */
+export const who = (name: string) => ({ subject: name, issuer: ISSUER, sid: sessionIdOf(name), sat: Math.floor(Date.now() / 1000) - 1 });
+export const sessionIdOf = (name: string) => `sess_${name}`;
 export const tokenOf = (name: string) => `${ISSUER}|${name}`;
 
 /** A user with a stand-in sign-in identity linked to it, as role choice creates them. */
 export async function insertUser(ctx: MutationCtx, name: string, role: "candidate" | "recruiter" | "operator", createdAt = 1): Promise<Id<"users">> {
   const userId = await ctx.db.insert("users", { role, createdAt });
   await ctx.db.insert("identities", { provider: "stand-in", subject: name, tokenIdentifier: tokenOf(name), userId, createdAt });
+  if (role === "recruiter") await recordSession(ctx, name, userId);
   return userId;
+}
+
+/** (AC1) Records the employer session `who(name)` names, started now, as signing in does. */
+export async function recordSession(ctx: MutationCtx, name: string, userId: Id<"users">, startedAt = Date.now()): Promise<Id<"signInSessions">> {
+  return await ctx.db.insert("signInSessions", { provider: "stand-in", sessionId: sessionIdOf(name), userId, startedAt, device: "Chrome on macOS", createdAt: startedAt });
+}
+
+/** (AC1) Restarts every recorded session now: for tests that move the clock past the session length on purpose. */
+export async function restartSessions(ctx: MutationCtx): Promise<void> {
+  const now = Date.now();
+  for (const row of await ctx.db.query("signInSessions").collect()) await ctx.db.patch(row._id, { startedAt: now });
 }
 
 /** The current consent with every point on: what an onboarded candidate has accepted (C4). */

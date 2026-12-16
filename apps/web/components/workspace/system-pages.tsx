@@ -87,3 +87,21 @@ export function CheckEmailPage() {
 export function PolicyUpdatePage({ kind, token }: { kind: PolicyKind; token: string | null }) {
   return <SystemDoc icon="file" kind="policy"><StandInConvexProvider token={token}><PolicyUpdate kind={kind} /></StandInConvexProvider></SystemDoc>;
 }
+
+/** (AC1) The company's security policy isn't met: Your account stays open to fix it. */
+export function PolicyNotMetPage() {
+  return <SystemDoc icon="lock" kind="policy">
+    <h1>Your company’s security policy needs a change</h1>
+    <p className="lead">An Admin at your company turned on a security policy that your account doesn’t meet yet. Open Your account to see what to change.</p>
+    <div className="row sys-actions"><a className="btn primary" href="/recruiter/account">Open Your account</a><a className="btn" href="/support">Help and support</a></div>
+  </SystemDoc>;
+}
+
+/** (AC1) The company account is closed: its records are read-locked. */
+export function CompanyClosedPage() {
+  return <SystemDoc icon="info" kind="closed">
+    <h1>This company account is closed</h1>
+    <p className="lead">An Admin closed it. Its jobs are closed and its hiring records are kept, locked, for as long as the retention policy says.</p>
+    <div className="row sys-actions"><a className="btn" href="/recruiter/account">Your account</a><a className="btn" href="/support">Help and support</a></div>
+  </SystemDoc>;
+}

@@ -8,7 +8,18 @@ export type SessionType = "candidate-web" | "recruiter-web" | "operator-web";
 export type Session =
   | { state: "anonymous" }
   | { state: "needs-role"; provider: IdentityProviderName; subject: string; tokenIdentifier: string }
-  | { state: "ready"; tokenIdentifier: string; userId: string; role: Role; sessionType: SessionType };
+  /** (AC1) An employer account whose sign-in session Truthboard hasn't recorded yet: not signed in until `begin`. */
+  | { state: "needs-session"; provider: IdentityProviderName; subject: string; userId: string; sessionId: string; startedAtMs: number }
+  | {
+      state: "ready";
+      tokenIdentifier: string;
+      userId: string;
+      role: Role;
+      sessionType: SessionType;
+      /** (AC1) For an employer account: Truthboard's record of this sign-in session and when it started. */
+      signInSessionId?: string;
+      sessionStartedAt?: number;
+    };
 
 const SESSION_TYPE: Record<Role, SessionType> = {
   candidate: "candidate-web",

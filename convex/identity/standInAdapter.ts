@@ -6,6 +6,7 @@ import {
   type IdentityEvent,
   type Invitation,
   type LinkedInProfile,
+  type SignInMethods,
   type WebhookDelivery,
 } from "./adapter";
 import { assertStandInAllowed, sameIssuer, STAND_IN_ISSUER } from "./authProviders";
@@ -27,6 +28,8 @@ export type StandInOptions = {
   linkedInProfiles?: Record<string, LinkedInProfile>;
   /** Email domain to SSO connection id, for tests. */
   ssoConnections?: Record<string, string>;
+  /** (AC1) Sign-in methods per subject, for tests. Never enrolment: the stand-in can only report and remove. */
+  signInMethods?: Record<string, SignInMethods>;
 };
 
 type Env = Record<string, string | undefined>;
@@ -66,6 +69,30 @@ export function createStandInAdapter(env: Env, options: StandInOptions = {}): Id
       verified({ email, emailVerified }) {
         if (emailVerified !== true || typeof email !== "string") return null;
         return normalizeEmail(email);
+      },
+    },
+
+    sessions: {
+      fromClaims() {
+        throw new Error("not implemented");
+      },
+      async revoke() {
+        throw new Error("not implemented");
+      },
+    },
+
+    factors: {
+      async read() {
+        throw new Error("not implemented");
+      },
+      async removePasskey() {
+        throw new Error("not implemented");
+      },
+      async disconnectGoogle() {
+        throw new Error("not implemented");
+      },
+      async turnOffTwoStep() {
+        throw new Error("not implemented");
       },
     },
 

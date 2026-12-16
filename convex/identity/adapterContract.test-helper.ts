@@ -4,7 +4,7 @@ import { IdentityAdapterError, type IdentityAdapter, type WebhookDelivery } from
 /**
  * THE IDENTITY ADAPTER CONTRACT. The stand-in passes it now (`standInAdapter.test.ts`); the real provider adapter must
  * pass the same suite in F1, run against the provider's development instance. Only behaviour the rest of Truthboard
- * relies on is asserted here: anything provider-specific (invite emails, session expiry) is tested in F1 itself.
+ * relies on is asserted here: anything provider-specific (invite emails, the provider's own session lifetime) is tested in F1 itself.
  */
 export type ContractFixture = {
   adapter: IdentityAdapter;
@@ -16,6 +16,11 @@ export type ContractFixture = {
   /** An email domain with an SSO connection configured, and that connection's id. */
   ssoDomain: string;
   ssoConnectionId: string;
+  /** (AC1) The claims the provider puts in a token for a sign-in session with this id, started at this time. */
+  sessionClaims(sessionId: string, startedAtSeconds: number): Record<string, unknown>;
+  /** (AC1) A subject the fixture set up with two-step on, Google connected and one passkey, `methodsPasskeyId`. */
+  methodsSubject: string;
+  methodsPasskeyId: string;
 };
 
 const nowSeconds = () => Math.floor(Date.now() / 1000);
@@ -152,6 +157,78 @@ export function describeIdentityAdapterContract(name: string, makeFixture: () =>
         expect((await adapter.organizations.getInvitation(invite.invitationId))?.status).toBe("revoked");
         expect(await codeOf(adapter.organizations.revoke({ invitationId: "inv_missing" }))).toBe("invitation_not_found");
         expect(await adapter.organizations.getInvitation("inv_missing")).toBeNull();
+      });
+    });
+
+    describe("sessions (AC1)", () => {
+      test("reads the session id and start time from a token's claims", async () => {
+        const f = await makeFixture();
+        const at = nowSeconds() - 60;
+        expect(f.adapter.sessions.fromClaims(f.sessionClaims("sess_abc12345", at))).toEqual({ sessionId: "sess_abc12345", startedAtMs: at * 1000 });
+      });
+
+      test("returns null for a token with no usable session: no id, a malformed id, or no usable start time", async () => {
+        const f = await makeFixture();
+        const at = nowSeconds() - 60;
+        const good = f.sessionClaims("sess_abc12345", at);
+        const idKey = Object.keys(good).find((key) => good[key] === "sess_abc12345") as string;
+        const startKey = Object.keys(good).find((key) => key !== idKey) as string;
+        const variants: Record<string, unknown>[] = [
+          {},
+          { [startKey]: good[startKey] },
+          { ...good, [idKey]: 42 },
+          { ...good, [idKey]: "" },
+          { ...good, [idKey]: "x".repeat(200) },
+          { ...good, [idKey]: "sess with spaces" },
+          { [idKey]: good[idKey] },
+          { ...good, [startKey]: "yesterday" },
+          { ...good, [startKey]: -5 },
+          { ...good, [startKey]: Number.NaN },
+          // Started more than five minutes in the future: a clock this far off is not trusted.
+          { ...good, [startKey]: nowSeconds() + 3600 },
+        ];
+        for (const [index, claims] of variants.entries()) expect(f.adapter.sessions.fromClaims(claims), `variant ${index}`).toBeNull();
+      });
+
+      test("ends a session at the provider, idempotently, and refuses a malformed session id", async () => {
+        const f = await makeFixture();
+        await f.adapter.sessions.revoke({ subject: f.otherSubject, sessionId: "sess_abc12345" });
+        await f.adapter.sessions.revoke({ subject: f.otherSubject, sessionId: "sess_abc12345" });
+        expect(await codeOf(f.adapter.sessions.revoke({ subject: f.otherSubject, sessionId: "bad id" }))).toBe("invalid_session");
+      });
+    });
+
+    describe("sign-in methods (AC1)", () => {
+      test("reports a person's two-step, Google and passkeys; null for a subject it knows nothing about", async () => {
+        const f = await makeFixture();
+        const methods = await f.adapter.factors.read(f.methodsSubject);
+        expect(methods?.twoStep).toBe(true);
+        expect(methods?.google).toBe(true);
+        expect(methods?.passkeys.map((p) => p.id)).toEqual([f.methodsPasskeyId]);
+        expect(await f.adapter.factors.read("subject-with-nothing")).toBeNull();
+      });
+
+      test("removes a passkey, disconnects Google and turns two-step off, each idempotently", async () => {
+        const f = await makeFixture();
+        await f.adapter.factors.removePasskey({ subject: f.methodsSubject, passkeyId: f.methodsPasskeyId });
+        await f.adapter.factors.removePasskey({ subject: f.methodsSubject, passkeyId: f.methodsPasskeyId });
+        await f.adapter.factors.disconnectGoogle({ subject: f.methodsSubject });
+        await f.adapter.factors.disconnectGoogle({ subject: f.methodsSubject });
+        await f.adapter.factors.turnOffTwoStep({ subject: f.methodsSubject });
+        await f.adapter.factors.turnOffTwoStep({ subject: f.methodsSubject });
+        expect(await f.adapter.factors.read(f.methodsSubject)).toEqual({ twoStep: false, google: false, passkeys: [] });
+      });
+
+      test("refuses a malformed passkey id", async () => {
+        const f = await makeFixture();
+        expect(await codeOf(f.adapter.factors.removePasskey({ subject: f.methodsSubject, passkeyId: "" }))).toBe("invalid_passkey");
+        expect(await codeOf(f.adapter.factors.removePasskey({ subject: f.methodsSubject, passkeyId: "x".repeat(200) }))).toBe("invalid_passkey");
+      });
+
+      test("offers no way to add a passkey, turn two-step on or connect Google: those are the provider's own screens (F1)", async () => {
+        const f = await makeFixture();
+        expect(Object.keys(f.adapter.factors).sort()).toEqual(["disconnectGoogle", "read", "removePasskey", "turnOffTwoStep"]);
+        expect(Object.keys(f.adapter.sessions).sort()).toEqual(["fromClaims", "revoke"]);
       });
     });
 

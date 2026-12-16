@@ -8,11 +8,14 @@
  * @module
  */
 
+import type * as authz_accountSecurity from "../authz/accountSecurity.js";
+import type * as authz_accountSecurityTypes from "../authz/accountSecurityTypes.js";
 import type * as authz_aiRatings from "../authz/aiRatings.js";
 import type * as authz_candidate from "../authz/candidate.js";
 import type * as authz_candidateAccount from "../authz/candidateAccount.js";
 import type * as authz_companies from "../authz/companies.js";
 import type * as authz_companyAudit from "../authz/companyAudit.js";
+import type * as authz_companySecurity from "../authz/companySecurity.js";
 import type * as authz_companySettings from "../authz/companySettings.js";
 import type * as authz_contract from "../authz/contract.js";
 import type * as authz_e2eSeed from "../authz/e2eSeed.js";
@@ -66,12 +69,16 @@ import type * as candidate_sourceLimits from "../candidate/sourceLimits.js";
 import type * as candidate_sources from "../candidate/sources.js";
 import type * as candidate_validation from "../candidate/validation.js";
 import type * as crons from "../crons.js";
+import type * as employer_account from "../employer/account.js";
 import type * as employer_company from "../employer/company.js";
+import type * as employer_companyData from "../employer/companyData.js";
 import type * as employer_domainCheck from "../employer/domainCheck.js";
 import type * as employer_domainCheckLogic from "../employer/domainCheckLogic.js";
 import type * as employer_invites from "../employer/invites.js";
 import type * as employer_jobs from "../employer/jobs.js";
+import type * as employer_security from "../employer/security.js";
 import type * as employer_settings from "../employer/settings.js";
+import type * as identity_accountMethods from "../identity/accountMethods.js";
 import type * as identity_adapter from "../identity/adapter.js";
 import type * as identity_adapterFor from "../identity/adapterFor.js";
 import type * as identity_authProviders from "../identity/authProviders.js";
@@ -94,11 +101,14 @@ import type {
 } from "convex/server";
 
 declare const fullApi: ApiFromModules<{
+  "authz/accountSecurity": typeof authz_accountSecurity;
+  "authz/accountSecurityTypes": typeof authz_accountSecurityTypes;
   "authz/aiRatings": typeof authz_aiRatings;
   "authz/candidate": typeof authz_candidate;
   "authz/candidateAccount": typeof authz_candidateAccount;
   "authz/companies": typeof authz_companies;
   "authz/companyAudit": typeof authz_companyAudit;
+  "authz/companySecurity": typeof authz_companySecurity;
   "authz/companySettings": typeof authz_companySettings;
   "authz/contract": typeof authz_contract;
   "authz/e2eSeed": typeof authz_e2eSeed;
@@ -152,12 +162,16 @@ declare const fullApi: ApiFromModules<{
   "candidate/sources": typeof candidate_sources;
   "candidate/validation": typeof candidate_validation;
   crons: typeof crons;
+  "employer/account": typeof employer_account;
   "employer/company": typeof employer_company;
+  "employer/companyData": typeof employer_companyData;
   "employer/domainCheck": typeof employer_domainCheck;
   "employer/domainCheckLogic": typeof employer_domainCheckLogic;
   "employer/invites": typeof employer_invites;
   "employer/jobs": typeof employer_jobs;
+  "employer/security": typeof employer_security;
   "employer/settings": typeof employer_settings;
+  "identity/accountMethods": typeof identity_accountMethods;
   "identity/adapter": typeof identity_adapter;
   "identity/adapterFor": typeof identity_adapterFor;
   "identity/authProviders": typeof identity_authProviders;

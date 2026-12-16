@@ -42,6 +42,8 @@ describe("instance mode rules", () => {
     expect(singleModeBlock([{ status: "rejected" }, { status: "unreviewed" }, { status: "approved" }])).toBe("too_many_companies");
     for (const status of ["unreviewed", "needs-info", "approved", "suspended"] as const) expect(countsOnInstance({ status }), status).toBe(true);
     expect(countsOnInstance({ status: "rejected" })).toBe(false);
+    // AC1: a closed company stops counting, so a single-company instance can be set up again.
+    expect(countsOnInstance({ status: "closed" })).toBe(false);
   });
 
   it("approves automatically only on a single-company instance, once the domain is verified, and only a company waiting for approval", () => {

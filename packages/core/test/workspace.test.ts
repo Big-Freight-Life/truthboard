@@ -21,6 +21,7 @@ const facts = (over: Partial<GateFacts> = {}): GateFacts => ({
   companyStatus: "approved",
   single: false,
   policyDue: null,
+  securityGaps: false,
   ...over,
 });
 
@@ -200,5 +201,42 @@ describe("Getting started", () => {
     for (const status of ["unreviewed", "needs-info", "rejected", "suspended"] as const) {
       expect(gettingStartedSteps({ status, domainVerified: false })[0]).toEqual({ id: "company", done: true });
     }
+  });
+});
+
+describe("(AC1) sessions, the security policy and closed companies", () => {
+  it("an employer session Truthboard hasn't recorded yet is registered before any page opens", () => {
+    expect(workspaceGate(facts({ session: "unregistered" }))).toEqual({ kind: "session-unregistered" });
+    expect(workspaceGate(facts({ session: "unregistered", page: "racct" }))).toEqual({ kind: "session-unregistered" });
+    // Maintenance still comes first.
+    expect(workspaceGate(facts({ session: "unregistered", maintenance: true }))).toEqual({ kind: "maintenance" });
+  });
+
+  it("a member who doesn't meet the company's security policy sees only Your account", () => {
+    for (const teamRole of ["admin", "recruiter", "hiring_manager"] as const) {
+      const area = teamRole === "hiring_manager" ? "manager" : "recruiter";
+      expect(workspaceGate(facts({ teamRole, area, page: area === "manager" ? "minbox" : "jobs", securityGaps: true }))).toEqual({ kind: "policy-not-met" });
+      expect(workspaceGate(facts({ teamRole, area: "recruiter", page: "racct", securityGaps: true }))).toEqual({ kind: "open" });
+    }
+    expect(workspaceGate(facts({ page: "rsettings", securityGaps: true }))).toEqual({ kind: "policy-not-met" });
+  });
+
+  it("a closed company's members see that it is closed, on every page but Your account", () => {
+    for (const page of ["jobs", "company", "rsettings", "review"]) {
+      expect(workspaceGate(facts({ page, companyStatus: "closed" })), page).toEqual({ kind: "company-closed" });
+    }
+    expect(workspaceGate(facts({ area: "manager", teamRole: "hiring_manager", page: "minbox", companyStatus: "closed" }))).toEqual({ kind: "company-closed" });
+    expect(workspaceGate(facts({ page: "racct", companyStatus: "closed" }))).toEqual({ kind: "open" });
+    // Closed wins over the policy: there is nothing left to fix.
+    expect(workspaceGate(facts({ page: "jobs", companyStatus: "closed", securityGaps: true }))).toEqual({ kind: "company-closed" });
+  });
+
+  it("the policy and closure never open a page the role can't see", () => {
+    expect(workspaceGate(facts({ area: "operator", page: "home", securityGaps: true }))).toMatchObject({ kind: "access-denied" });
+    expect(workspaceGate(facts({ area: "candidate", page: "home", companyStatus: "closed" }))).toMatchObject({ kind: "access-denied" });
+  });
+
+  it("an account with no company has no policy and nothing closed", () => {
+    expect(workspaceGate(facts({ teamRole: null, companyStatus: null, page: "company" }))).toEqual({ kind: "open" });
   });
 });

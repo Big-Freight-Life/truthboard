@@ -8,7 +8,29 @@ export const current = query({
   handler: async (ctx) => {
     const session = await resolveSession(ctx);
     if (session.state === "ready") return { state: "ready" as const, role: session.role, sessionType: session.sessionType };
-    return { state: session.state === "needs-role" ? ("needs-role" as const) : ("anonymous" as const) };
+    if (session.state === "needs-role") return { state: "needs-role" as const };
+    if (session.state === "needs-session") return { state: "needs-session" as const };
+    return { state: "anonymous" as const };
+  },
+});
+
+/**
+ * (AC1) Records this employer sign-in session, the first time Truthboard sees it: the web server calls it when the
+ * workspace gate says the session is unrecorded. `device` is shown in Your account; only a label from the known list is
+ * kept. Idempotent for a session already recorded; refuses an ended one.
+ */
+export const begin = mutation({
+  args: { device: v.string() },
+  handler: async () => {
+    throw new Error("not implemented");
+  },
+});
+
+/** (AC1) Ends this sign-in session in Truthboard at once, then at the provider. Harmless when signed out already. */
+export const signOut = mutation({
+  args: {},
+  handler: async () => {
+    throw new Error("not implemented");
   },
 });
 
@@ -21,7 +43,7 @@ export const chooseRole = mutation({
   handler: async (ctx, { role }) => {
     const session = await resolveSession(ctx);
     if (session.state === "anonymous") throw new ConvexError("not_authenticated");
-    if (session.state === "ready") throw new ConvexError("role_already_set");
+    if (session.state === "ready" || session.state === "needs-session") throw new ConvexError("role_already_set");
     // needs-role means resolveSession found no link for this provider and subject (any issuer spelling), and this
     // transaction read that index range, so a concurrent choice conflicts and retries into role_already_set.
     const now = Date.now();

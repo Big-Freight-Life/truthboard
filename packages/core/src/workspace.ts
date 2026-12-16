@@ -30,7 +30,7 @@ export type GateFacts = {
   /** The operator turned maintenance on (IN1's settings). The operator workspace and public pages stay reachable. */
   maintenance: boolean;
   /** `none`: no session was sent. `ended`: one was sent but is no longer valid (expired, revoked, deleted account). */
-  session: "none" | "ended" | "active";
+  session: "none" | "ended" | "active" | "unregistered";
   /** The account's role; `null` while it has none (role choice). */
   role: "candidate" | "recruiter" | "operator" | null;
   /** The account's active team role, for a recruiter account in a company. */
@@ -41,12 +41,20 @@ export type GateFacts = {
   single: boolean;
   /** (RC1) The policy this account must accept before continuing: a newer version than it last accepted. */
   policyDue: PolicyKind | null;
+  /** (AC1) The account doesn't meet its company's security policy (two-step off, or a work email off the domain). */
+  securityGaps: boolean;
 };
 
 export type GateDecision =
   | { kind: "open" }
   | { kind: "maintenance" }
   | { kind: "session-expired" }
+  /** (AC1) A sign-in session Truthboard hasn't recorded yet: the web server records it, then asks again. */
+  | { kind: "session-unregistered" }
+  /** (AC1) The company's security policy isn't met: only Your account opens, to fix it. */
+  | { kind: "policy-not-met" }
+  /** (AC1) The company is closed: its records are read-locked. */
+  | { kind: "company-closed" }
   | { kind: "sign-in" }
   | { kind: "access-denied"; need: NeededRole; as: AccountLabel; back: string | null }
   | { kind: "account-suspended" }
