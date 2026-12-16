@@ -1,5 +1,6 @@
 import {
   LINK_KIND_LABEL,
+  SMALL_COUNT_MIN,
   MAX_SOURCE_LINKS,
   SOURCE_KINDS,
   applicantEmails,
@@ -58,8 +59,14 @@ export const INVITE_CODE = /^[0-9a-f]{24}$/;
 export const BROWSER_ID = /^[0-9a-f]{32}$/;
 /** Links read per job: the plain link, up to MAX_SOURCE_LINKS source links and one referral link per member. */
 export const LINKS_READ = 500;
-/** Sharing candidates counted per link and read, each through the candidate gate (a bounded read). */
-export const SHARED_SCAN = 500;
+/**
+ * Candidate-gate checks per read, across every link the read counts (plain, sources and referrals together): each check
+ * is several reads, so the whole read stays bounded however many people share. Past the budget a count is a lower
+ * bound and comes with `sharedMore`, shown as "at least N" (like J2's `REVEAL_COUNT_CAP`).
+ */
+export const SHARED_GATE_CHECKS = 200;
+/** The shortest `INVITE_OPEN_SECRET` that counts opens; anything shorter (or unset) counts nothing. */
+export const INVITE_OPEN_SECRET_MIN = 32;
 /** A candidate's own invites shown, newest first. */
 export const OWN_INVITES_SHOWN = 50;
 /** A candidate's receipts read to count approved samples (at most 12 can be approved). */
@@ -105,6 +112,13 @@ async function jobState(ctx: QueryCtx, job: Doc<"jobs">): Promise<JobState> {
   return { job, company, live, content: version?.content ?? job.draft };
 }
 
+/** The job's published title, or null when no published version exists (the draft is never used). */
+async function publishedTitle(ctx: QueryCtx, job: Doc<"jobs">): Promise<string | null> {
+  if (job.publishedVersion === undefined) return null;
+  const version = await ctx.db.query("jobVersions").withIndex("by_job", (q) => q.eq("jobId", job._id).eq("version", job.publishedVersion!)).first();
+  return version?.content.title ?? null;
+}
+
 async function jobStateOf(ctx: QueryCtx, jobId: Id<"jobs">): Promise<JobState> {
   const job = await ctx.db.get(jobId);
   if (!job) return fail("forbidden");
@@ -123,12 +137,21 @@ async function jobLinks(ctx: QueryCtx, jobId: Id<"jobs">, companyId: Id<"compani
   return rows.filter((row) => row.companyId === companyId);
 }
 
-/** Candidates currently sharing through a link, each through the candidate gate. Counts only. */
-async function sharedThrough(ctx: QueryCtx, link: Doc<"inviteLinks">): Promise<number> {
-  const rows = await ctx.db.query("candidateInvites").withIndex("by_link_shared", (q) => q.eq("linkId", link._id).eq("shared", true)).take(SHARED_SCAN);
-  let n = 0;
-  for (const row of rows) if ((await candidateGate(ctx, { companyId: row.companyId, jobId: row.jobId, candidateId: row.candidateId })) === null) n++;
-  return n;
+/** What is left of a read's `SHARED_GATE_CHECKS`. */
+type GateBudget = { left: number };
+const gateBudget = (): GateBudget => ({ left: SHARED_GATE_CHECKS });
+
+/**
+ * Candidates currently sharing through a link, each through the candidate gate, spending the read's budget. Counts
+ * only. `more`: sharers were left unchecked, so `shared` is a lower bound.
+ */
+async function sharedThrough(ctx: QueryCtx, link: Doc<"inviteLinks">, budget: GateBudget): Promise<{ shared: number; more: boolean }> {
+  const rows = await ctx.db.query("candidateInvites").withIndex("by_link_shared", (q) => q.eq("linkId", link._id).eq("shared", true)).take(budget.left + 1);
+  const checked = rows.slice(0, budget.left);
+  budget.left -= checked.length;
+  let shared = 0;
+  for (const row of checked) if ((await candidateGate(ctx, { companyId: row.companyId, jobId: row.jobId, candidateId: row.candidateId })) === null) shared++;
+  return { shared, more: rows.length > checked.length };
 }
 
 async function memberActive(ctx: QueryCtx, companyId: Id<"companies">, userId: Id<"users"> | undefined): Promise<boolean> {
@@ -165,6 +188,8 @@ export type InviteLinkRow = {
   started: number;
   /** Null where it is hidden: fewer than 3 people started (spec 6c). */
   shared: number | null;
+  /** `shared` is a lower bound ("at least"): the read's gate-check budget ran out. Always false for a hidden count. */
+  sharedMore: boolean;
   removable: boolean;
 };
 
@@ -173,8 +198,12 @@ export type InviteView = {
   jobTitle: string;
   links: InviteLinkRow[];
   /** Every referral link of the job pooled into one row (no referrer is named), or null when there is none. */
-  referrals: { links: number; opened: number; started: number; shared: number | null } | null;
-  totals: { opened: number; started: number; shared: number };
+  referrals: { links: number; opened: number; started: number; shared: number | null; sharedMore: boolean } | null;
+  /**
+   * The job's totals. `shared` is null whenever any row's shared count is hidden or fewer than 3 started in all, since
+   * the total would give a hidden count away (spec 6c).
+   */
+  totals: { opened: number; started: number; shared: number | null; sharedMore: boolean };
   emailed: number;
   /** The invite message for the ATS auto-reply or applicant email, with its locked lines; null while the invite is closed. */
   message: { subject: string; body: string } | null;
@@ -192,17 +221,23 @@ export async function readInvite(ctx: QueryCtx, capability: Tallies, rawOrigin: 
   const sources = all.filter((l) => SOURCE_KIND_SET.has(l.kind)).sort((a, b) => a.createdAt - b.createdAt);
   const refs = all.filter((l) => l.kind === "referral");
   const listed = [...(plain ? [plain] : []), ...sources];
-  const tallies: { opened: number; started: number; shared: number }[] = [];
-  for (const link of listed) tallies.push({ opened: link.opened, started: link.started, shared: await sharedThrough(ctx, link) });
-  const pooled = { opened: 0, started: 0, shared: 0 };
+  const budget = gateBudget();
+  const tallies: { opened: number; started: number; shared: number; more: boolean }[] = [];
+  for (const link of listed) tallies.push({ opened: link.opened, started: link.started, ...(await sharedThrough(ctx, link, budget)) });
+  const pooled = { opened: 0, started: 0, shared: 0, more: false };
   for (const link of refs) {
+    const counted = await sharedThrough(ctx, link, budget);
     pooled.opened += link.opened;
     pooled.started += link.started;
-    pooled.shared += await sharedThrough(ctx, link);
+    pooled.shared += counted.shared;
+    pooled.more ||= counted.more;
   }
   const rows = refs.length ? [...tallies, pooled] : tallies;
   const hide = hiddenShared(rows);
-  const totals = rows.reduce((a, r) => ({ opened: a.opened + r.opened, started: a.started + r.started, shared: a.shared + r.shared }), { opened: 0, started: 0, shared: 0 });
+  const sum = rows.reduce((a, r) => ({ opened: a.opened + r.opened, started: a.started + r.started, shared: a.shared + r.shared, more: a.more || r.more }), { opened: 0, started: 0, shared: 0, more: false });
+  const totalHidden = hide.some(Boolean) || sum.started < SMALL_COUNT_MIN;
+  const totals = { opened: sum.opened, started: sum.started, shared: totalHidden ? null : sum.shared, sharedMore: !totalHidden && sum.more };
+  const last = rows.length - 1;
   const message = state.live && plain ? await composed(ctx, "invite", state, inviteUrl(origin, plain.code)) : null;
   return {
     open: state.live,
@@ -216,9 +251,10 @@ export async function readInvite(ctx: QueryCtx, capability: Tallies, rawOrigin: 
       opened: tallies[i]!.opened,
       started: tallies[i]!.started,
       shared: hide[i] ? null : tallies[i]!.shared,
+      sharedMore: !hide[i] && tallies[i]!.more,
       removable: link.kind !== "ats" && link.opened === 0 && link.started === 0,
     })),
-    referrals: refs.length ? { links: refs.length, opened: pooled.opened, started: pooled.started, shared: hide[rows.length - 1] ? null : pooled.shared } : null,
+    referrals: refs.length ? { links: refs.length, opened: pooled.opened, started: pooled.started, shared: hide[last] ? null : pooled.shared, sharedMore: !hide[last] && pooled.more } : null,
     totals,
     emailed: plain?.emailed ?? 0,
     message: message ? { subject: message.subject, body: message.body } : null,
@@ -286,7 +322,8 @@ export async function emailApplicants(ctx: MutationCtx, capability: Tallies, raw
   const { actorId, companyId, jobId } = jobScope(capability);
   const origin = siteOrigin(rawOrigin);
   const parsed = applicantEmails(rawEmails);
-  if ("problem" in parsed) throw new ConvexError({ code: parsed.problem, bad: parsed.bad });
+  // Positions and a count only: never the pasted text, which could land in function logs.
+  if ("problem" in parsed) throw new ConvexError({ code: parsed.problem, positions: parsed.positions, badCount: parsed.badCount });
   const state = await jobStateOf(ctx, jobId);
   const plain = await plainLink(ctx, state);
   const count = parsed.emails.length;
@@ -306,7 +343,8 @@ export async function emailApplicants(ctx: MutationCtx, capability: Tallies, raw
 export type OwnReferral = {
   open: boolean;
   jobTitle: string;
-  link: { url: string; named: boolean; name: string | null; counts: ReferrerView } | null;
+  /** `sharedMore`: the shared count is a lower bound ("at least"); false while it is hidden. */
+  link: { url: string; named: boolean; name: string | null; counts: ReferrerView; sharedMore: boolean } | null;
   /** The referral message for the referrer to send themselves, with its locked lines; null without a link or while closed. */
   message: { subject: string; body: string } | null;
 };
@@ -325,10 +363,12 @@ export async function readOwnReferral(ctx: QueryCtx, capability: Tallies, rawOri
   if (!link) return { open: state.live, jobTitle: state.content.title, link: null, message: null };
   const url = inviteUrl(origin, link.code);
   const message = state.live ? await composed(ctx, "referral", state, url) : null;
+  const { shared, more } = await sharedThrough(ctx, link, gateBudget());
+  const counts = referrerView({ opened: link.opened, started: link.started, shared });
   return {
     open: state.live,
     jobTitle: state.content.title,
-    link: { url, named: !!link.referrerName, name: link.referrerName ?? null, counts: referrerView({ opened: link.opened, started: link.started, shared: await sharedThrough(ctx, link) }) },
+    link: { url, named: !!link.referrerName, name: link.referrerName ?? null, counts, sharedMore: counts.ready && counts.shared !== null && more },
     message: message ? { subject: message.subject, body: message.body } : null,
   };
 }
@@ -427,26 +467,44 @@ export async function readInviteReferrer(ctx: QueryCtx, code: string): Promise<{
 }
 
 /**
+ * Whether `given` is the server's `INVITE_OPEN_SECRET`, compared in constant time (both are hashed first, so neither
+ * the length nor any prefix shows in the timing). Unset, or shorter than `INVITE_OPEN_SECRET_MIN`: never (fail closed).
+ * TODO(F1): the owner sets the same random value in Vercel (the web server's env) and Convex; until then nothing counts.
+ */
+async function openSecretMatches(given: unknown): Promise<boolean> {
+  const expected = process.env.INVITE_OPEN_SECRET ?? "";
+  if (expected.length < INVITE_OPEN_SECRET_MIN || typeof given !== "string") return false;
+  const [a, b] = await Promise.all([sha256Hex(expected), sha256Hex(given)]);
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return diff === 0;
+}
+
+/**
  * Counts a visit to the invite page as "opened": once per link per browser (a hash of the link and the browser id, so
  * one browser can't be followed across links), never for a member of the job's company previewing it, and within the
- * `invite.open` rate limit per link. Best effort: anything else counts nothing and is not an error.
+ * `invite.open` rate limit per link. Only the web server's invite action can count: it passes the server-only
+ * `INVITE_OPEN_SECRET`, so a direct call with made-up browser ids counts nothing and spends no tokens. Returns nothing,
+ * whatever happened, so no caller learns whether a visit counted.
+ * TODO(invite-opens.prune): `inviteOpens` only grows; a later sweep slice deletes rows for closed jobs (or older than
+ * a set age) in pages, as JOB1's sweeps do.
  */
-export async function countInviteOpen(ctx: MutationCtx, code: string, browser: string): Promise<{ counted: boolean }> {
+export async function countInviteOpen(ctx: MutationCtx, code: string, browser: string, secret: string): Promise<void> {
   await requirePublic(ctx);
-  if (typeof browser !== "string" || !BROWSER_ID.test(browser)) return { counted: false };
+  if (!(await openSecretMatches(secret))) return;
+  if (typeof browser !== "string" || !BROWSER_ID.test(browser)) return;
   const found = await liveLink(ctx, code);
-  if (!found) return { counted: false };
+  if (!found) return;
   const { link } = found;
   // The employer's own preview: anyone who may see this job's referral counts is on the job's team.
-  if ((await authorize(ctx, { op: "employer.inviteTallies", jobId: link.jobId, view: "ownReferral" })).allowed) return { counted: false };
+  if ((await authorize(ctx, { op: "employer.inviteTallies", jobId: link.jobId, view: "ownReferral" })).allowed) return;
   const key = await sha256Hex(`${link._id}\u0000${browser}`);
-  if (await ctx.db.query("inviteOpens").withIndex("by_key", (q) => q.eq("key", key)).first()) return { counted: false };
+  if (await ctx.db.query("inviteOpens").withIndex("by_key", (q) => q.eq("key", key)).first()) return;
   const rule = RATE_LIMITS["invite.open"];
   const decision = await takeTokens(ctx, { use: "invite.open", subject: link.code, limit: { capacity: rule.capacity, refillEveryMs: rule.refillEveryMs } });
-  if (!decision.ok) return { counted: false };
+  if (!decision.ok) return;
   await ctx.db.insert("inviteOpens", { key, at: Date.now() });
   await ctx.db.patch(link._id, { opened: link.opened + 1 });
-  return { counted: true };
 }
 
 // ---- Candidate: their own invites (`candidate.self`) ----
@@ -496,13 +554,13 @@ export type OwnInvite = {
   referral: { canShow: boolean; name: string | null } | null;
 };
 
-/** The candidate's own invites (prototype `inviteBanner`), newest first. */
+/** The candidate's own invites (prototype `inviteBanner`): the newest `OWN_INVITES_SHOWN`, newest first (by start). */
 export async function readOwnInvites(ctx: QueryCtx, capability: Self): Promise<OwnInvite[]> {
   const candidateId = candidateOf(capability);
-  const rows = await ctx.db.query("candidateInvites").withIndex("by_candidate_job", (q) => q.eq("candidateId", candidateId)).take(OWN_INVITES_SHOWN);
+  const rows = await ctx.db.query("candidateInvites").withIndex("by_candidate_started", (q) => q.eq("candidateId", candidateId)).order("desc").take(OWN_INVITES_SHOWN);
   const problem = shareProblem({ approvedSamples: await approvedSamples(ctx, candidateId), readyForEmployers: await readyOf(ctx, candidateId) });
   const out: OwnInvite[] = [];
-  for (const row of rows.sort((a, b) => b.startedAt - a.startedAt)) {
+  for (const row of rows) {
     const job = await ctx.db.get(row.jobId);
     if (!job) continue;
     const state = await jobState(ctx, job);
@@ -567,7 +625,8 @@ export async function exportOwnInvites(ctx: QueryCtx, candidateId: Id<"users">) 
     const link = await ctx.db.get(row.linkId);
     out.push({
       jobId: row.jobId,
-      jobTitle: job?.draft.title ?? null,
+      // The title candidates were shown (the published version), never an unpublished draft.
+      jobTitle: job ? await publishedTitle(ctx, job) : null,
       company: company?.name ?? null,
       via: link?.kind === "referral" ? "referral" : link?.kind === "ats" ? "invite link" : "source link",
       startedAt: row.startedAt,

@@ -5,7 +5,8 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { childEnv, dotenvValue, localDeploymentOrRefusal, OVERRIDING_VARIABLES } from '../e2e-prepare.mjs';
+import { readFileSync } from 'node:fs';
+import { childEnv, dotenvValue, E2E_INVITE_OPEN_SECRET, localDeploymentOrRefusal, OVERRIDING_VARIABLES } from '../e2e-prepare.mjs';
 
 const script = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../e2e-prepare.mjs');
 const none = { envLocal: undefined, env: undefined };
@@ -71,5 +72,14 @@ describe('e2e-prepare target check', () => {
       assert.match(run.stderr, /e2e-prepare refused/);
       assert.doesNotMatch(`${run.stdout}${run.stderr}`, /Successfully set|prepared for e2e/);
     }
+  });
+});
+
+describe('the test-only invite open secret', () => {
+  it('is visibly a test value, long enough to count, and the same one the e2e web server passes', () => {
+    assert.match(E2E_INVITE_OPEN_SECRET, /^test-only-/);
+    assert.ok(E2E_INVITE_OPEN_SECRET.length >= 32);
+    const config = readFileSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../apps/web/playwright.config.ts'), 'utf8');
+    assert.ok(config.includes(`INVITE_OPEN_SECRET: '${E2E_INVITE_OPEN_SECRET}'`));
   });
 });

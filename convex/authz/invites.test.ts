@@ -1,8 +1,9 @@
 import { TEMPLATES, composeEmail } from "@truthboard/core";
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "../_generated/api";
 import type { Id } from "../_generated/dataModel";
 import { jobRowFields, starterDraft } from "./employerJobs";
+import { INVITE_OPEN_SECRET_MIN, OWN_INVITES_SHOWN, SHARED_GATE_CHECKS } from "./invites";
 import { buildRolesWorld, insertUser, setMembership, who, type RolesWorld } from "./world.test-helper";
 
 /**
@@ -12,6 +13,11 @@ import { buildRolesWorld, insertUser, setMembership, who, type RolesWorld } from
  */
 const ORIGIN = "https://truthboard.example";
 const BROWSER = (n: number) => n.toString(16).padStart(32, "0");
+/** A test-only shared secret for counting opens (never a real one); the server action passes the same value. */
+const OPEN_SECRET = "test-only-invite-open-secret-not-real";
+
+beforeEach(() => vi.stubEnv("INVITE_OPEN_SECRET", OPEN_SECRET));
+afterEach(() => vi.unstubAllEnvs());
 
 async function world() {
   const w = await buildRolesWorld();
@@ -43,8 +49,9 @@ const plainCode = async (w: World) => {
   return codeOf((await home(w)).links.find((l) => l.kind === "ats")!.url);
 };
 const page = (w: World, code: string) => anon(w).query(api.invite.page.page, { code });
-const open = (w: World, code: string, browser = BROWSER(1), name?: string) =>
-  (name ? as(w, name) : anon(w)).mutation(api.invite.page.countOpen, { code, browser });
+const open = (w: World, code: string, browser = BROWSER(1), name?: string, secret = OPEN_SECRET) =>
+  (name ? as(w, name) : anon(w)).mutation(api.invite.page.countOpen, { code, browser, secret });
+const opened = async (w: World, kind = "ats") => (await home(w)).links.find((l) => l.kind === kind)!.opened;
 const start = (w: World, code: string, name = "candidate") => as(w, name).mutation(api.candidate.invites.start, { code });
 const invites = (w: World, name = "candidate") => as(w, name).query(api.candidate.invites.list, {});
 const share = (w: World, inviteId: string, on = true, name = "candidate") => as(w, name).mutation(api.candidate.invites.share, { inviteId, share: on });
@@ -135,7 +142,8 @@ describe("an invite link works only for a published, open job at an approved com
       const label = JSON.stringify(change);
       expect(await page(w, code), label).toEqual({ state: "inactive" });
       expect(await outcome(start(w, code)), label).toBe("invite_inactive");
-      expect(await open(w, code), label).toEqual({ counted: false });
+      await open(w, code);
+      expect(await w.t.run((ctx) => ctx.db.query("inviteOpens").collect()), label).toEqual([]);
       if ("company" in change || change.job!.status === "draft") {
         expect(await outcome(addSource(w, "board")), label).toMatch(/invite_inactive|forbidden/);
       }
@@ -180,14 +188,15 @@ describe("counting: opened once per link per browser, started once per candidate
     const code = await plainCode(w);
     await addSource(w, "event", "Meetup");
     const event = codeOf((await home(w)).links.find((l) => l.kind === "event")!.url);
-    expect(await open(w, code, BROWSER(1))).toEqual({ counted: true });
-    expect(await open(w, code, BROWSER(1))).toEqual({ counted: false });
-    expect(await open(w, code, BROWSER(2))).toEqual({ counted: true });
-    expect(await open(w, event, BROWSER(1))).toEqual({ counted: true });
+    // It returns nothing, so a caller can't learn whether a visit counted.
+    expect(await open(w, code, BROWSER(1))).toBeNull();
+    await open(w, code, BROWSER(1));
+    await open(w, code, BROWSER(2));
+    await open(w, event, BROWSER(1));
     // A member of the job's team previewing it: never counted.
-    for (const name of ["admin", "recruiter", "manager"]) expect(await open(w, code, BROWSER(9), name), name).toEqual({ counted: false });
+    for (const name of ["admin", "recruiter", "manager"]) await open(w, code, BROWSER(9), name);
     // A malformed browser id counts nothing.
-    expect(await open(w, code, "nope")).toEqual({ counted: false });
+    await open(w, code, "nope");
     const view = await home(w);
     expect(view.links.find((l) => l.kind === "ats")!.opened).toBe(2);
     expect(view.links.find((l) => l.kind === "event")!.opened).toBe(1);
@@ -196,6 +205,35 @@ describe("counting: opened once per link per browser, started once per candidate
     const opens = await w.t.run((ctx) => ctx.db.query("inviteOpens").collect());
     expect(opens).toHaveLength(3);
     for (const row of opens) expect(JSON.stringify(row)).not.toContain(BROWSER(1));
+  });
+
+  it("counts only with the server's shared secret: a direct call with a wrong or missing secret counts nothing", async () => {
+    const w = await world();
+    const code = await plainCode(w);
+    for (const secret of ["", "wrong", OPEN_SECRET.slice(0, -1), `${OPEN_SECRET}x`, OPEN_SECRET.toUpperCase()]) {
+      expect(await open(w, code, BROWSER(3), undefined, secret), secret).toBeNull();
+    }
+    expect(await opened(w)).toBe(0);
+    // Nothing was kept, and the rate-limit bucket was not touched.
+    expect(await w.t.run((ctx) => ctx.db.query("inviteOpens").collect())).toEqual([]);
+    expect((await w.t.run((ctx) => ctx.db.query("rateBuckets").collect())).filter((b) => b.key.includes("invite.open"))).toEqual([]);
+    await open(w, code, BROWSER(3));
+    expect(await opened(w)).toBe(1);
+  });
+
+  it("fails closed: with the secret unset (or too short to be a real one) on the server, nothing is counted", async () => {
+    const w = await world();
+    const code = await plainCode(w);
+    vi.stubEnv("INVITE_OPEN_SECRET", "");
+    await open(w, code, BROWSER(1), undefined, "");
+    await open(w, code, BROWSER(2));
+    const short = "s".repeat(INVITE_OPEN_SECRET_MIN - 1);
+    vi.stubEnv("INVITE_OPEN_SECRET", short);
+    await open(w, code, BROWSER(3), undefined, short);
+    vi.stubEnv("INVITE_OPEN_SECRET", undefined);
+    await open(w, code, BROWSER(4), undefined, "");
+    expect(await opened(w)).toBe(0);
+    expect(await w.t.run((ctx) => ctx.db.query("inviteOpens").collect())).toEqual([]);
   });
 
   it("starting counts once per candidate and job, from whichever link they started first", async () => {
@@ -218,6 +256,8 @@ describe("counting: opened once per link per browser, started once per candidate
   it("sharing needs confirmed sharing choices and an approved sample; shared counts only current, visible sharers", async () => {
     const w = await world();
     const code = await plainCode(w);
+    // Two others start too, so the link's shared count is not a small count (3 started).
+    for (const name of await candidates(w, 2)) await start(w, code, name);
     const { inviteId } = await start(w, code);
     expect((await invites(w))[0]).toMatchObject({ company: "Acme", jobTitle: "Support Automation Engineer", open: true, shared: false, shareProblem: "no_approved_sample" });
     expect(await outcome(share(w, inviteId))).toBe("no_approved_sample");
@@ -269,7 +309,7 @@ describe("totals only: nothing says who opened, started or shared", () => {
     const inviteIds = await w.t.run(async (ctx) => (await ctx.db.query("candidateInvites").collect()).map((r) => r._id));
     for (const id of inviteIds) expect(text).not.toContain(id);
     expect(text).not.toMatch(/candidate|startedAt|sharedAt/i);
-    expect(view.totals).toEqual({ opened: 0, started: 3, shared: 3 });
+    expect(view.totals).toEqual({ opened: 0, started: 3, shared: 3, sharedMore: false });
   });
 });
 
@@ -295,7 +335,42 @@ describe("small-count suppression (minimum 3) in the employer's rows", () => {
     expect(row("board")).toMatchObject({ started: 1, shared: null });
     // The lone hidden row hides the smallest shown row too (careers, 3 started), so board can't be worked out.
     expect(row("careers")).toMatchObject({ started: 3, shared: null });
-    expect(view.totals).toEqual({ opened: 0, started: 9, shared: 9 });
+    // The total would give the hidden rows away (9 - 5), so it is hidden too.
+    expect(view.totals).toEqual({ opened: 0, started: 9, shared: null, sharedMore: false });
+  });
+
+  it("hides the total shared on a single link with fewer than 3 started (a new job's usual case)", async () => {
+    const w = await world();
+    const plain = await plainCode(w);
+    const people = await candidates(w, 2);
+    for (const name of people) await start(w, plain, name);
+    await share(w, (await invites(w, people[0]))[0]!.id, true, people[0]);
+    const view = await home(w);
+    expect(view.links.find((l) => l.kind === "ats")).toMatchObject({ started: 2, shared: null, sharedMore: false });
+    expect(view.totals).toEqual({ opened: 0, started: 2, shared: null, sharedMore: false });
+    expect(JSON.stringify(view.totals)).not.toMatch(/"shared":1/);
+  });
+
+  it("hides the total when one row is hidden and every other row has no starts (no next-smallest row to hide)", async () => {
+    const w = await world();
+    const plain = await plainCode(w);
+    await addSource(w, "board");
+    await addSource(w, "careers");
+    const people = await candidates(w, 1);
+    const { inviteId } = await start(w, plain, people[0]);
+    await share(w, inviteId, true, people[0]);
+    const view = await home(w);
+    expect(view.links.map((l) => [l.kind, l.started, l.shared])).toEqual([["ats", 1, null], ["board", 0, 0], ["careers", 0, 0]]);
+    expect(view.totals).toEqual({ opened: 0, started: 1, shared: null, sharedMore: false });
+  });
+
+  it("shows the total once at least 3 started and no row is hidden", async () => {
+    const w = await world();
+    const plain = await plainCode(w);
+    const people = await candidates(w, 3);
+    for (const name of people) await start(w, plain, name);
+    await share(w, (await invites(w, people[1]))[0]!.id, true, people[1]);
+    expect((await home(w)).totals).toEqual({ opened: 0, started: 3, shared: 1, sharedMore: false });
   });
 
   it("pools every referral link into one row that names no one", async () => {
@@ -303,14 +378,15 @@ describe("small-count suppression (minimum 3) in the employer's rows", () => {
     await plainCode(w);
     for (const name of ["admin", "manager"]) await as(w, name).mutation(api.employer.invites.getReferral, { jobId: w.ids.job });
     const view = await home(w);
-    expect(view.referrals).toEqual({ links: 2, opened: 0, started: 0, shared: 0 });
+    expect(view.referrals).toEqual({ links: 2, opened: 0, started: 0, shared: 0, sharedMore: false });
     expect(JSON.stringify(view)).not.toContain(w.ids.manager);
     // One person started from a referral and shared: the pooled row's shared count is hidden.
     const refCode = codeOf((await as(w, "admin").query(api.employer.invites.referral, { jobId: w.ids.job, origin: ORIGIN })).link!.url);
     const [person] = await candidates(w, 1);
     const { inviteId } = await start(w, refCode, person);
     await share(w, inviteId, true, person);
-    expect((await home(w)).referrals).toEqual({ links: 2, opened: 0, started: 1, shared: null });
+    expect((await home(w)).referrals).toEqual({ links: 2, opened: 0, started: 1, shared: null, sharedMore: false });
+    expect((await home(w)).totals.shared).toBeNull();
   });
 });
 
@@ -401,6 +477,10 @@ describe("emailing applicants: counts only, the addresses are never kept", () =>
     const send = (emails: string) => as(w, "recruiter").mutation(api.employer.invites.emailInvites, { jobId: w.ids.job, emails, origin: ORIGIN });
     expect(await outcome(send("  "))).toBe("emails_missing");
     expect(await outcome(send("ok@x.com nope"))).toBe("emails_invalid");
+    // The refusal names entries by position and count only, never the pasted text (it could reach function logs).
+    const refusal = await send("ok@x.com private.person@ other@nowhere").then(() => null, (e) => e.data);
+    expect(refusal).toEqual({ code: "emails_invalid", positions: [2, 3], badCount: 2 });
+    expect(JSON.stringify(refusal)).not.toMatch(/private|person|nowhere|@/);
     expect(await send("Ana@Applicant.example, bo@applicant.example; ana@applicant.example")).toEqual({ count: 2 });
     expect((await home(w)).emailed).toBe(2);
     expect(await send("cy@applicant.example")).toEqual({ count: 1 });
@@ -535,5 +615,120 @@ describe("the candidate's export includes their invites", () => {
     ]);
     expect(JSON.stringify(data)).not.toContain(w.ids.otherCandidate);
     expect(JSON.stringify(data)).not.toContain(w.ids.manager);
+  });
+});
+
+/** `n` onboarded, eligible candidates already sharing through `linkId` (inserted directly: hundreds of them). */
+async function sharers(w: World, linkId: Id<"inviteLinks">, n: number, prefix: string) {
+  await w.t.run(async (ctx) => {
+    const { CONSENT_IN_FORCE } = await import("./world.test-helper");
+    for (let i = 0; i < n; i++) {
+      const id = await insertUser(ctx, `${prefix}${i}`, "candidate");
+      await ctx.db.insert("candidateSettings", { userId: id, visible: true, deleted: false, consent: CONSENT_IN_FORCE, rightsAttestedAt: 1 });
+      await ctx.db.insert("eligibilityDecisions", { candidateId: id, jobId: w.ids.job, outcome: "allow", version: "test-1" });
+      await ctx.db.insert("candidateInvites", { candidateId: id, companyId: w.ids.company, jobId: w.ids.job, linkId, startedAt: 1, shared: true, sharedAt: 1 });
+    }
+    const link = (await ctx.db.get(linkId))!;
+    await ctx.db.patch(linkId, { started: link.started + n, opened: link.opened + n });
+  });
+}
+
+describe("shared counts are bounded reads: one budget of candidate-gate checks per read, then 'at least'", () => {
+  it("checks at most SHARED_GATE_CHECKS sharers across every link of the read and flags the counts it stopped short on", async () => {
+    const w = await world();
+    await plainCode(w);
+    await addSource(w, "board");
+    await as(w, "admin").mutation(api.employer.invites.getReferral, { jobId: w.ids.job });
+    const links = await w.t.run((ctx) => ctx.db.query("inviteLinks").collect());
+    const byKind = (kind: string) => links.find((l) => l.kind === kind)!._id;
+    await sharers(w, byKind("ats"), SHARED_GATE_CHECKS - 2, "a");
+    await sharers(w, byKind("board"), 5, "b");
+    await sharers(w, byKind("referral"), 4, "r");
+    const view = await home(w);
+    const row = (kind: string) => view.links.find((l) => l.kind === kind)!;
+    // The plain link is read in full; the board link gets the last 2 checks of the budget; the referrals get none.
+    expect(row("ats")).toMatchObject({ shared: SHARED_GATE_CHECKS - 2, sharedMore: false });
+    expect(row("board")).toMatchObject({ shared: 2, sharedMore: true });
+    expect(view.referrals).toMatchObject({ shared: 0, sharedMore: true });
+    expect(view.totals).toEqual({ opened: SHARED_GATE_CHECKS + 7, started: SHARED_GATE_CHECKS + 7, shared: SHARED_GATE_CHECKS, sharedMore: true });
+  });
+
+  it("a referrer's own count is bounded the same way", async () => {
+    const w = await world();
+    await as(w, "admin").mutation(api.employer.invites.getReferral, { jobId: w.ids.job });
+    const link = (await w.t.run((ctx) => ctx.db.query("inviteLinks").collect())).find((l) => l.kind === "referral")!;
+    await sharers(w, link._id, SHARED_GATE_CHECKS + 1, "r");
+    const mine = await as(w, "admin").query(api.employer.invites.referral, { jobId: w.ids.job, origin: ORIGIN });
+    expect(mine.link).toMatchObject({ counts: { ready: true, shared: SHARED_GATE_CHECKS }, sharedMore: true });
+  });
+
+  it("no 'more' flag on a hidden row or a hidden total, even when the budget ran out on it", async () => {
+    const w = await world();
+    await plainCode(w);
+    await addSource(w, "board");
+    await as(w, "admin").mutation(api.employer.invites.getReferral, { jobId: w.ids.job });
+    const links = await w.t.run((ctx) => ctx.db.query("inviteLinks").collect());
+    const byKind = (kind: string) => links.find((l) => l.kind === kind)!._id;
+    // The plain link uses up the whole budget; the board link and the referrals each have one start (hidden).
+    await sharers(w, byKind("ats"), SHARED_GATE_CHECKS + 1, "a");
+    await sharers(w, byKind("board"), 1, "b");
+    await sharers(w, byKind("referral"), 1, "r");
+    const view = await home(w);
+    expect(view.links.find((l) => l.kind === "ats")).toMatchObject({ shared: SHARED_GATE_CHECKS, sharedMore: true });
+    expect(view.links.find((l) => l.kind === "board")).toMatchObject({ shared: null, sharedMore: false });
+    expect(view.referrals).toMatchObject({ shared: null, sharedMore: false });
+    expect(view.totals).toMatchObject({ shared: null, sharedMore: false });
+  });
+
+  it("a referrer whose counts are not ready yet gets no 'more' flag", async () => {
+    const w = await world();
+    await as(w, "admin").mutation(api.employer.invites.getReferral, { jobId: w.ids.job });
+    const link = (await w.t.run((ctx) => ctx.db.query("inviteLinks").collect())).find((l) => l.kind === "referral")!;
+    await sharers(w, link._id, SHARED_GATE_CHECKS + 1, "r");
+    await w.t.run((ctx) => ctx.db.patch(link._id, { opened: 2 }));
+    const mine = await as(w, "admin").query(api.employer.invites.referral, { jobId: w.ids.job, origin: ORIGIN });
+    expect(mine.link).toMatchObject({ counts: { ready: false }, sharedMore: false });
+  });
+
+  it("no 'more' flag on a hidden count", async () => {
+    const w = await world();
+    await plainCode(w);
+    const link = (await w.t.run((ctx) => ctx.db.query("inviteLinks").collect()))[0]!;
+    await sharers(w, link._id, 2, "h");
+    const view = await home(w);
+    expect(view.links[0]).toMatchObject({ shared: null, sharedMore: false });
+    expect(view.totals).toMatchObject({ shared: null, sharedMore: false });
+  });
+});
+
+describe("the candidate's own invites", () => {
+  it("are the newest ones, newest first, even past the number shown", async () => {
+    const w = await world();
+    const linkId = await w.t.run(async (ctx) => {
+      const linkId = await ctx.db.insert("inviteLinks", { companyId: w.ids.company, jobId: w.ids.job, code: "a".repeat(24), kind: "ats", label: "", opened: 0, started: 0, createdAt: 1 });
+      // More invites than are shown, inserted oldest-started last so insertion order can't stand in for the index.
+      for (let i = 0; i < OWN_INVITES_SHOWN + 5; i++) {
+        const jobId = await ctx.db.insert("jobs", { companyId: w.ids.company, status: "published", publishedVersion: 1, ...jobRowFields(starterDraft(`Job ${i}`), 1) });
+        await ctx.db.insert("candidateInvites", { candidateId: w.ids.candidate, companyId: w.ids.company, jobId, linkId, startedAt: 10_000 - i, shared: false });
+      }
+      return linkId;
+    });
+    void linkId;
+    const list = await invites(w);
+    expect(list).toHaveLength(OWN_INVITES_SHOWN);
+    expect(list[0]!.jobTitle).toBe("Job 0");
+    expect(list.at(-1)!.jobTitle).toBe(`Job ${OWN_INVITES_SHOWN - 1}`);
+  });
+
+  it("the export names the job by its published title, never an unpublished draft", async () => {
+    const w = await world();
+    await start(w, await plainCode(w));
+    await w.t.run(async (ctx) => {
+      const job = (await ctx.db.get(w.ids.job))!;
+      await ctx.db.patch(w.ids.job, { draft: { ...job.draft, title: "Unpublished working title" }, dirty: true });
+    });
+    const data = await as(w, "candidate").query(api.candidate.exportData.exportData, {});
+    expect(data.invites[0]).toMatchObject({ jobTitle: "Support Automation Engineer" });
+    expect(JSON.stringify(data)).not.toContain("Unpublished working title");
   });
 });

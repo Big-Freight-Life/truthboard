@@ -28,7 +28,8 @@ export default defineConfig({
     { name: 'ai-ratings', testMatch: '**/ai-ratings.spec.ts', dependencies: ['policies'], fullyParallel: false, use: { ...devices['Desktop Chrome'] } },
   ],
   webServer: {
-    env: { TRUTHBOARD_LOCAL_ONLY: '1', E2E_TEST_MODE: '1' },
+    // INVITE_OPEN_SECRET: the test-only value scripts/e2e-prepare.mjs sets on the local Convex deployment (never a real one).
+    env: { TRUTHBOARD_LOCAL_ONLY: '1', E2E_TEST_MODE: '1', INVITE_OPEN_SECRET: 'test-only-invite-open-secret-for-local-e2e' },
     command: `npm run dev -- --hostname 127.0.0.1 --port ${port}`,
     url: baseURL,
     reuseExistingServer: !process.env.CI,

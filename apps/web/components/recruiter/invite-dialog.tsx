@@ -4,7 +4,7 @@ import { useMutation, useQuery } from 'convex/react';
 import type { FunctionReturnType } from 'convex/server';
 import { useEffect, useState, type FormEvent } from 'react';
 import { api } from '../../../../convex/_generated/api';
-import { HIDDEN_NOTE, SOURCE_KIND_OPTIONS, inviteErrorMessage, linkCounts, plural, referrerCounts } from '../../lib/invite/invite-copy';
+import { HIDDEN_NOTE, SOURCE_KIND_OPTIONS, inviteErrorMessage, linkCounts, plural, referrerCounts, sharedFigure } from '../../lib/invite/invite-copy';
 import { Dialog } from './frame';
 
 type InviteView = FunctionReturnType<typeof api.employer.invites.home>;
@@ -24,17 +24,18 @@ function copyText(text: string, done: string, say: (s: string) => void) {
 
 /**
  * I1: the job editor's invite card (prototype `inviteRail`): the job's totals and the dialog. Totals only: no one who
- * responded is ever listed, and a small shared count for one link is hidden.
+ * responded is ever listed, and a small shared count (or a total that would give one away) is hidden.
  */
 export function InviteRail({ jobId }: { jobId: string }) {
   const origin = useOrigin();
   const view = useQuery(api.employer.invites.home, origin ? { jobId, origin } : 'skip');
   const [open, setOpen] = useState(false);
   if (!view) return null;
+  const shared = sharedFigure(view.totals.shared, view.totals.sharedMore);
   return <div className="rc-rail-card rc-invite-mini">
     <h3>Invite your applicants</h3>
     <p className="rc-fine">Send one link to everyone who applied. They choose what to share.</p>
-    <p className="rc-invite-funnel"><span><b>{view.totals.opened}</b> opened</span><span><b>{view.totals.started}</b> started</span><span><b>{view.totals.shared}</b> shared</span></p>
+    <p className="rc-invite-funnel"><span><b>{view.totals.opened}</b> opened</span><span><b>{view.totals.started}</b> started</span>{shared === null ? <span title={HIDDEN_NOTE}>Shared hidden</span> : <span><b>{shared}</b> shared</span>}</p>
     <button type="button" className="rc-btn wide" onClick={() => setOpen(true)}>{view.open ? 'Invite applicants' : 'Invite totals'}</button>
     {open && origin && <InviteDialog jobId={jobId} origin={origin} view={view} onClose={() => setOpen(false)} />}
   </div>;
@@ -45,12 +46,14 @@ function InviteDialog({ jobId, origin, view, onClose }: { jobId: string; origin:
   const [note, setNote] = useState('');
   const plain = view.links.find((l) => l.kind === 'ats') ?? null;
   useEffect(() => { if (view.open && !plain) void ensure({ jobId }).catch(() => undefined); }, [view.open, plain, ensure, jobId]);
+  const shared = sharedFigure(view.totals.shared, view.totals.sharedMore);
   return <Dialog title="Invite your applicants" id="invite-heading" onClose={onClose} className="rc-invite-dialog">
     <p className="rc-sr" role="status" aria-live="polite">{note}</p>
     {!view.open && <p className="rc-callout"><span>This invite isn’t active: the job isn’t published, or the company isn’t approved. Its links open nothing until it is.</span></p>}
     <div className="rc-invite-cols"><div className="rc-invite-col">
       <p>Send one link to everyone who applied for <strong>{view.jobTitle}</strong>. They choose what work to share. You read it before you see who they are.</p>
-      <div className="rc-invite-stats"><div><b>{view.totals.opened}</b><span>Opened the link</span></div><div><b>{view.totals.started}</b><span>Started</span></div><div><b>{view.totals.shared}</b><span>Shared work</span></div></div>
+      <div className="rc-invite-stats"><div><b>{view.totals.opened}</b><span>Opened the link</span></div><div><b>{view.totals.started}</b><span>Started</span></div><div title={shared === null ? HIDDEN_NOTE : undefined}><b>{shared ?? 'Hidden'}</b><span>Shared work</span></div></div>
+      {shared === null && view.totals.started > 0 && <p className="rc-fine">{HIDDEN_NOTE}</p>}
       {plain && view.open && <div className="rc-field"><label htmlFor="invite-link">Invite link</label><span className="rc-copy-row"><input className="rc-input" id="invite-link" readOnly value={plain.url} /><button type="button" className="rc-btn small" onClick={() => copyText(plain.url, 'Invite link copied.', setNote)}>Copy link</button></span></div>}
       <SourceLinks jobId={jobId} view={view} say={setNote} />
       {view.open && <EmailInvites jobId={jobId} origin={origin} emailed={view.emailed} />}
@@ -177,7 +180,7 @@ function Referral({ jobId, origin, say }: { jobId: string; origin: string; say: 
         <button type="submit" className="rc-btn small">Save name</button>
       </form>}
       <span className="rc-copy-row"><input className="rc-input" readOnly aria-label="Your referral link" value={link.url} /><button type="button" className="rc-btn small" onClick={() => copyText(link.url, 'Referral link copied.', say)}>Copy link</button></span>
-      <p className="rc-fine rc-ref-counts">{referrerCounts(link.counts)}</p>
+      <p className="rc-fine rc-ref-counts">{referrerCounts(link.counts, link.sharedMore)}</p>
     </> : own.open
       ? <button type="button" className="rc-btn small" onClick={() => void act(() => get({ jobId }), 'Referral link ready. Send it yourself.')}>Get my referral link</button>
       : <p className="rc-fine">Referral links open once the invite is active.</p>}

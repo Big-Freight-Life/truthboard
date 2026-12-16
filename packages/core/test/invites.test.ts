@@ -80,13 +80,20 @@ describe("I1 applicant emails", () => {
   it("splits, lowercases and de-duplicates pasted addresses", () => {
     expect(applicantEmails("A@x.com, b@y.org;\na@X.com  c@z.io")).toEqual({ emails: ["a@x.com", "b@y.org", "c@z.io"] });
   });
-  it("refuses an empty list, bad addresses (naming up to three) and too many", () => {
-    expect(applicantEmails("  ")).toEqual({ problem: "emails_missing", bad: [] });
-    expect(applicantEmails(undefined)).toEqual({ problem: "emails_missing", bad: [] });
-    expect(applicantEmails("a@x.com nope b@ c@d e f")).toEqual({ problem: "emails_invalid", bad: ["nope", "b@", "c@d"] });
+  it("refuses an empty list, bad entries (by position and count, never their text) and too many", () => {
+    expect(applicantEmails("  ")).toEqual({ problem: "emails_missing", positions: [], badCount: 0 });
+    expect(applicantEmails(undefined)).toEqual({ problem: "emails_missing", positions: [], badCount: 0 });
+    // Positions count entries as pasted (1-based, before duplicates are dropped); at most three are listed.
+    expect(applicantEmails("a@x.com nope b@ a@x.com c@d e f")).toEqual({ problem: "emails_invalid", positions: [2, 3, 5], badCount: 5 });
+    expect(applicantEmails("nope")).toEqual({ problem: "emails_invalid", positions: [1], badCount: 1 });
     const many = Array.from({ length: MAX_INVITE_EMAILS + 1 }, (_, i) => `p${i}@x.com`).join(" ");
-    expect(applicantEmails(many)).toEqual({ problem: "emails_too_many", bad: [] });
+    expect(applicantEmails(many)).toEqual({ problem: "emails_too_many", positions: [], badCount: 0 });
     expect(applicantEmails(Array.from({ length: MAX_INVITE_EMAILS }, (_, i) => `p${i}@x.com`).join(" "))).toHaveProperty("emails");
+  });
+  it("never returns any of the pasted text in a refusal", () => {
+    const refusal = applicantEmails("secret-person@ other.person@nowhere x@y.com");
+    expect(refusal).toMatchObject({ problem: "emails_invalid", badCount: 2 });
+    expect(JSON.stringify(refusal)).not.toMatch(/secret|person|nowhere|@/);
   });
 });
 

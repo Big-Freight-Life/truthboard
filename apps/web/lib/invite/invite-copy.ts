@@ -40,33 +40,50 @@ export function inviteErrorCode(cause: unknown): string | null {
   return null;
 }
 
+const listed = (ns: readonly number[]) => (ns.length < 2 ? `${ns[0]}` : `${ns.slice(0, -1).join(', ')} and ${ns[ns.length - 1]}`);
+
+/** The server names bad entries only by position and count (never the pasted text), so the message does too. */
+function emailsInvalidMessage(data: { positions?: unknown; badCount?: unknown } | undefined): string {
+  const positions = Array.isArray(data?.positions) ? data.positions.filter((n): n is number => Number.isInteger(n) && n > 0).slice(0, 3) : [];
+  const count = Number.isInteger(data?.badCount) ? (data!.badCount as number) : 0;
+  if (!positions.length || count < positions.length) return 'Check the email addresses.';
+  if (count === 1) return `Entry ${positions[0]} in your list doesn’t look like an email address.`;
+  if (count === positions.length) return `Entries ${listed(positions)} in your list don’t look like email addresses.`;
+  return `${count} entries in your list don’t look like email addresses, starting with entries ${listed(positions)}.`;
+}
+
 /** A plain message for a refusal; never a raw code or server detail. */
 export function inviteErrorMessage(cause: unknown): string {
   const code = inviteErrorCode(cause);
-  const data = (cause as { data?: unknown } | null)?.data as { bad?: unknown; message?: unknown } | undefined;
-  if (code === 'emails_invalid') {
-    const bad = Array.isArray(data?.bad) ? data.bad.filter((x): x is string => typeof x === 'string').slice(0, 3) : [];
-    return bad.length ? `Check ${bad.length === 1 ? 'this address' : 'these addresses'}: ${bad.join(', ')}` : 'Check the email addresses.';
-  }
+  const data = (cause as { data?: unknown } | null)?.data as { positions?: unknown; badCount?: unknown; message?: unknown } | undefined;
+  if (code === 'emails_invalid') return emailsInvalidMessage(data);
   if (code === 'rate_limited') return typeof data?.message === 'string' ? data.message : 'Too many attempts. Try again later.';
   return (code && MESSAGES[code]) || 'Something went wrong. Try again.';
 }
 
 export const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
+/** A shared count as shown: null while hidden; "at least N" once the server stopped counting (`sharedMore`). */
+export function sharedFigure(shared: number | null, more: boolean | undefined): string | null {
+  if (shared === null) return null;
+  return more ? `at least ${shared}` : `${shared}`;
+}
+
 /** A link's counts line in the dialog (prototype `srcLinksBlock`); `shared: null` is a hidden small count. */
-export function linkCounts(row: { opened: number; started: number; shared: number | null }): string {
-  return `${row.opened} opened · ${row.started} started · ${row.shared === null ? 'shared hidden' : `${row.shared} shared`}`;
+export function linkCounts(row: { opened: number; started: number; shared: number | null; sharedMore?: boolean }): string {
+  const shared = sharedFigure(row.shared, row.sharedMore);
+  return `${row.opened} opened · ${row.started} started · ${shared === null ? 'shared hidden' : `${shared} shared`}`;
 }
 
 /** The referrer's own counts (prototype `refBlock`), from the server's `referrerView`. */
-export function referrerCounts(view: { ready: false } | { ready: true; opened: number; started: number; shared: number | null }): string {
+export function referrerCounts(view: { ready: false } | { ready: true; opened: number; started: number; shared: number | null }, more = false): string {
   if (!view.ready) return `Counts appear once ${SMALL_COUNT_MIN} or more people open your link, so no one’s choice can be singled out.`;
-  const shared = view.shared === null ? `Shared shows at ${SMALL_COUNT_MIN} starts` : `${view.shared} shared`;
+  const figure = sharedFigure(view.shared, more);
+  const shared = figure === null ? `Shared shows at ${SMALL_COUNT_MIN} starts` : `${figure} shared`;
   return `${view.opened} opened · ${view.started} started · ${shared}`;
 }
 
-export const HIDDEN_NOTE = `Shared is hidden where fewer than ${SMALL_COUNT_MIN} people started, so a number can’t point to one person.`;
+export const HIDDEN_NOTE = `Shared is hidden where fewer than ${SMALL_COUNT_MIN} people started, so a number can’t point to one person. The total shows once ${SMALL_COUNT_MIN} have started and no link’s shared count is hidden.`;
 
 /** The pay line on the invite page (prototype `invitePayLine` and `payText`). */
 export function payText(pay: { min: number | null; max: number | null; period: 'year' | 'hour' }): string | null {

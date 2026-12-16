@@ -299,6 +299,8 @@ export const authzTables = {
     showReferrer: v.optional(v.boolean()),
   })
     .index("by_candidate_job", ["candidateId", "jobId"])
+    // The candidate's own list, newest first (`readOwnInvites`).
+    .index("by_candidate_started", ["candidateId", "startedAt"])
     .index("by_link_shared", ["linkId", "shared"])
     .index("by_job_shared", ["jobId", "shared"]),
 

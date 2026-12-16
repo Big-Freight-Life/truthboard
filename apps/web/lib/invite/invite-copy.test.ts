@@ -1,11 +1,15 @@
 import { describe, expect, it } from 'vitest';
-import { bannerCopy, inviteErrorMessage, linkCounts, payText, referrerCounts } from './invite-copy';
+import { bannerCopy, inviteErrorMessage, linkCounts, payText, referrerCounts, sharedFigure } from './invite-copy';
 
 describe('invite copy', () => {
   it('maps refusals to plain messages, including the email list and rate limit shapes', () => {
     expect(inviteErrorMessage({ data: 'link_used' })).toBe('This link has been used, so it can’t be removed.');
-    expect(inviteErrorMessage({ data: { code: 'emails_invalid', bad: ['nope', 'x@'] } })).toBe('Check these addresses: nope, x@');
-    expect(inviteErrorMessage({ data: { code: 'emails_invalid', bad: ['nope'] } })).toBe('Check this address: nope');
+    expect(inviteErrorMessage({ data: { code: 'emails_invalid', positions: [2], badCount: 1 } })).toBe('Entry 2 in your list doesn’t look like an email address.');
+    expect(inviteErrorMessage({ data: { code: 'emails_invalid', positions: [2, 5], badCount: 2 } })).toBe('Entries 2 and 5 in your list don’t look like email addresses.');
+    expect(inviteErrorMessage({ data: { code: 'emails_invalid', positions: [1, 4, 9], badCount: 3 } })).toBe('Entries 1, 4 and 9 in your list don’t look like email addresses.');
+    expect(inviteErrorMessage({ data: { code: 'emails_invalid', positions: [1, 4, 9], badCount: 7 } })).toBe('7 entries in your list don’t look like email addresses, starting with entries 1, 4 and 9.');
+    // Anything else in the payload (an old server's addresses, say) is never shown.
+    expect(inviteErrorMessage({ data: { code: 'emails_invalid', bad: ['nope@'], positions: 'x' } })).toBe('Check the email addresses.');
     expect(inviteErrorMessage({ data: { code: 'rate_limited', message: 'Too many attempts. Try again in about 2 minutes.' } })).toMatch(/2 minutes/);
     expect(inviteErrorMessage({ data: 'something_internal' })).toBe('Something went wrong. Try again.');
     expect(inviteErrorMessage(new Error('Server Error: stack details'))).toBe('Something went wrong. Try again.');
@@ -14,12 +18,22 @@ describe('invite copy', () => {
   it('shows a hidden small shared count as hidden, never as a number', () => {
     expect(linkCounts({ opened: 5, started: 2, shared: null })).toBe('5 opened · 2 started · shared hidden');
     expect(linkCounts({ opened: 5, started: 3, shared: 1 })).toBe('5 opened · 3 started · 1 shared');
+    expect(linkCounts({ opened: 300, started: 300, shared: 200, sharedMore: true })).toBe('300 opened · 300 started · at least 200 shared');
+    expect(linkCounts({ opened: 5, started: 2, shared: null, sharedMore: true })).toBe('5 opened · 2 started · shared hidden');
+  });
+
+  it('writes a total shared figure: hidden as null, "at least" past the count budget', () => {
+    expect(sharedFigure(null, false)).toBeNull();
+    expect(sharedFigure(null, true)).toBeNull();
+    expect(sharedFigure(4, false)).toBe('4');
+    expect(sharedFigure(200, true)).toBe('at least 200');
   });
 
   it('gives a referrer nothing below 3 opened, and shared only from 3 started (prototype refBlock)', () => {
     expect(referrerCounts({ ready: false })).toMatch(/Counts appear once 3 or more people open your link/);
     expect(referrerCounts({ ready: true, opened: 4, started: 2, shared: null })).toBe('4 opened · 2 started · Shared shows at 3 starts');
     expect(referrerCounts({ ready: true, opened: 5, started: 3, shared: 1 })).toBe('5 opened · 3 started · 1 shared');
+    expect(referrerCounts({ ready: true, opened: 300, started: 300, shared: 200 }, true)).toBe('300 opened · 300 started · at least 200 shared');
   });
 
   it('writes the pay range as the prototype does, and nothing when it is missing', () => {

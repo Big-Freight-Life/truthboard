@@ -16,7 +16,7 @@ async function openJob(page: Page, subject: string, domain: string) {
   await page.goto('/recruiter/jobs');
   await page.locator('.rc-job-row').filter({ has: page.getByRole('heading', { name: JOB }) }).getByRole('link').first().click();
   await expect(page.getByLabel('Job title')).toHaveValue(JOB);
-  await expect(funnel(page)).toHaveText('0 opened0 started0 shared');
+  await expect(funnel(page)).toHaveText('0 opened0 startedShared hidden');
 }
 
 /** Opens the invite dialog and returns the job's invite link. */
@@ -62,7 +62,9 @@ test.describe('invites, sources and referrals (I1)', () => {
     await dialog.getByText('Or email applicants from Truthboard').click();
     await dialog.getByLabel('Applicant emails').fill('ana@example.com, not-an-address');
     await dialog.getByRole('button', { name: 'Send invites' }).click();
-    await expect(dialog.getByText('Check this address: not-an-address')).toBeVisible();
+    await expect(dialog.getByText('Entry 2 in your list doesn’t look like an email address.')).toBeVisible();
+    // The refusal never repeats the pasted text.
+    await expect(dialog.locator('.rc-error')).not.toContainText('not-an-address');
     await dialog.getByLabel('Applicant emails').fill('ana@example.com\nben@example.com');
     await dialog.getByRole('button', { name: 'Send invites' }).click();
     await expect(dialog.getByText(/Invite recorded for 2 applicants\. .*nothing was sent\./)).toBeVisible();
@@ -82,7 +84,7 @@ test.describe('invites, sources and referrals (I1)', () => {
     await expect(guest.getByText(`Taking part is optional. Your application with ${COMPANY} continues either way.`)).toBeVisible();
     await expect(guest.getByText('Need another way to show your skills?', { exact: false })).toBeVisible();
     await expect(guest.getByText('There’s nothing to memorise.', { exact: false })).toBeVisible();
-    await expect(funnel(page)).toHaveText('1 opened0 started0 shared');
+    await expect(funnel(page)).toHaveText('1 opened0 startedShared hidden');
 
     // The same browser again: no new count.
     await guest.reload();
@@ -94,7 +96,7 @@ test.describe('invites, sources and referrals (I1)', () => {
     // A second visitor counts.
     const other = await visitor(browser);
     await other.goto(url);
-    await expect(funnel(page)).toHaveText('2 opened0 started0 shared');
+    await expect(funnel(page)).toHaveText('2 opened0 startedShared hidden');
 
     // An unknown code opens nothing.
     await guest.goto('/invite/000000000000000000000000');
@@ -119,15 +121,29 @@ test.describe('invites, sources and referrals (I1)', () => {
     const banner = candidate.locator('.candidate-invite');
     await expect(banner.getByText(`${COMPANY} asked to see your work for ${JOB}`)).toBeVisible();
     await expect(banner).toContainText('Optional: your application continues either way.');
-    await expect(funnel(page)).toHaveText('1 opened1 started0 shared');
-
+    // One start: the shared total is hidden (it would be one person's choice), shared or not.
+    await expect(funnel(page)).toHaveText('1 opened1 startedShared hidden');
     await banner.getByRole('button', { name: 'Share with this job' }).click();
     await expect(banner.getByText(`Shared with ${COMPANY} for ${JOB}`)).toBeVisible();
-    await expect(funnel(page)).toHaveText('1 opened1 started1 shared');
+    await expect(funnel(page)).toHaveText('1 opened1 startedShared hidden');
+    await page.getByRole('button', { name: 'Invite applicants' }).click();
+    await expect(dialogOf(page).locator('.rc-invite-stats')).toHaveText('1Opened the link1StartedHiddenShared work');
+    await dialogOf(page).getByRole('button', { name: 'Done' }).click();
+
+    // Two more people start (signed in, straight from the link): with 3 started the total shows.
+    for (const other of ['e2e-invite-share-second', 'e2e-invite-share-third']) {
+      seedCandidate('default', other);
+      runSeed('allowCandidateForJob', { subject: other, domain: 'invite-share.example' });
+      const tab = await (await browser.newContext()).newPage();
+      await signInAsCandidate(tab, other);
+      await tab.goto(url.replace(/^https?:\/\/[^/]+/, '').replace('/invite/', '/candidate/invite/'));
+      await expect(tab).toHaveURL(/\/candidate$/);
+    }
+    await expect(funnel(page)).toHaveText('1 opened3 started1 shared');
     // Starting again changes nothing.
     await candidate.goto(url.replace(/^https?:\/\/[^/]+/, '').replace('/invite/', '/candidate/invite/'));
     await expect(candidate).toHaveURL(/\/candidate$/);
-    await expect(funnel(page)).toHaveText('1 opened1 started1 shared');
+    await expect(funnel(page)).toHaveText('1 opened3 started1 shared');
 
     // The recruiter's dialog lists totals, never who.
     await page.getByRole('button', { name: 'Invite applicants' }).click();
@@ -136,7 +152,7 @@ test.describe('invites, sources and referrals (I1)', () => {
 
     await candidate.locator('.candidate-invite').getByRole('button', { name: 'Stop sharing' }).click();
     await expect(candidate.locator('.candidate-invite').getByRole('button', { name: 'Share with this job' })).toBeVisible();
-    await expect(funnel(page)).toHaveText('1 opened1 started0 shared');
+    await expect(funnel(page)).toHaveText('1 opened3 started0 shared');
   });
 
   test('a referrer gets one personal link, sees no counts below three, and is named only after opting in and being asked', async ({ page, browser }) => {

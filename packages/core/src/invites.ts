@@ -94,15 +94,21 @@ const EMAIL = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 
 /**
  * The applicant addresses pasted into "Email applicants" (prototype `invite-email-form`): split on spaces, commas and
- * semicolons, lowercased and de-duplicated. `bad` lists up to three addresses that don't look like email.
+ * semicolons, lowercased and de-duplicated. A refusal never carries the pasted text (it could reach logs): only
+ * `positions`, the 1-based places of up to three entries that don't look like email (counted as pasted, before
+ * duplicates are dropped), and `badCount`, how many entries don't.
  */
-export function applicantEmails(raw: unknown): { emails: string[] } | { problem: ApplicantEmailsProblem; bad: string[] } {
+export function applicantEmails(raw: unknown): { emails: string[] } | { problem: ApplicantEmailsProblem; positions: number[]; badCount: number } {
   const text = typeof raw === "string" ? raw : "";
-  const emails = [...new Set(text.split(/[\s,;]+/).map((x) => x.trim().toLowerCase()).filter(Boolean))];
-  if (!emails.length) return { problem: "emails_missing", bad: [] };
-  const bad = emails.filter((e) => !EMAIL.test(e));
-  if (bad.length) return { problem: "emails_invalid", bad: bad.slice(0, 3) };
-  if (emails.length > MAX_INVITE_EMAILS) return { problem: "emails_too_many", bad: [] };
+  const entries = text.split(/[\s,;]+/).map((x) => x.trim().toLowerCase()).filter(Boolean);
+  if (!entries.length) return { problem: "emails_missing", positions: [], badCount: 0 };
+  const bad: number[] = [];
+  entries.forEach((e, i) => {
+    if (!EMAIL.test(e)) bad.push(i + 1);
+  });
+  if (bad.length) return { problem: "emails_invalid", positions: bad.slice(0, 3), badCount: bad.length };
+  const emails = [...new Set(entries)];
+  if (emails.length > MAX_INVITE_EMAILS) return { problem: "emails_too_many", positions: [], badCount: 0 };
   return { emails };
 }
 
