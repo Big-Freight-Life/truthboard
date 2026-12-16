@@ -97,7 +97,8 @@ describe("operator grant", () => {
     const ask = () => w.t.withIdentity(who("operator")).run((ctx) => authorize(ctx, request));
     expect((await ask()).allowed).toBe(true);
     await w.t.mutation(internal.authz.operators.revoke, { provider: "stand-in", subject: "operator", reason: "left the team" });
-    expect(await ask()).toEqual({ allowed: false, reason: "wrong_role" });
+    // The account is an employer account now, with no employer session recorded (AC1): refused before any role check.
+    expect(await ask()).toEqual({ allowed: false, reason: "not_authenticated" });
   });
 
   it("refuses, without changing anything, a person their identity provider reported deleted", async () => {

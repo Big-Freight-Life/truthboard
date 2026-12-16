@@ -18,7 +18,7 @@ import {
 } from "./companies";
 import { Refusal } from "./guards";
 import { authorize } from "./index";
-import { CONSENT_IN_FORCE, insertUser, tokenOf } from "./world.test-helper";
+import { CONSENT_IN_FORCE, insertUser, tokenOf, who } from "./world.test-helper";
 import { NAME_BLOCK_PAGE, releaseOtherClaims } from "./companies";
 import { jobRowFields, starterDraft } from "./employerJobs";
 
@@ -47,7 +47,7 @@ type World = Awaited<ReturnType<typeof buildCompanyWorld>>;
 
 const EMAILS: Record<string, string> = { sam: "sam@northwind.example", lee: "lee@northwind.example", pat: "pat@northwind.example", gina: "gina@gmail.com", candidate: "cand@northwind.example", operator: "op@northwind.example" };
 const as = (w: World, name: string, email: string | null = EMAILS[name] ?? null) =>
-  w.t.withIdentity({ subject: name, issuer: ISSUER, ...(email ? { email, emailVerified: true } : {}) });
+  w.t.withIdentity({ ...who(name), ...(email ? { email, emailVerified: true } : {}) });
 const outcome = (promise: Promise<unknown>) => promise.then(() => "ok", (e) => String(e.data ?? e.message));
 const company = (w: World, id: Id<"companies">) => w.t.run(async (ctx) => (await ctx.db.get(id))!);
 
@@ -237,7 +237,7 @@ describe("operator review: submit and reply", () => {
     await w.t.run((ctx) => ctx.db.insert("jobs", { companyId: id, status: "published", ...jobRowFields(starterDraft("Test job"), 1) }));
     await as(w, "sam").mutation(api.employer.company.submitForReview, { companyId: id });
     expect(await outcome(as(w, "sam").mutation(api.employer.company.replyToReviewer, { companyId: id, text: "Here you go." }))).toBe("invalid_transition");
-    await w.t.withIdentity({ subject: "operator", issuer: ISSUER }).mutation(api.authz.operatorCompanies.review, { companyId: id, outcome: "needs-info", reason: "Registry lookup found no match", message: "Please share your business registration." });
+    await w.t.withIdentity({ ...who("operator") }).mutation(api.authz.operatorCompanies.review, { companyId: id, outcome: "needs-info", reason: "Registry lookup found no match", message: "Please share your business registration." });
     expect(await outcome(as(w, "sam").mutation(api.employer.company.replyToReviewer, { companyId: id, text: "  " }))).toBe("reply_required");
     await as(w, "sam").mutation(api.employer.company.replyToReviewer, { companyId: id, text: "Registration number 12-345." });
     expect((await company(w, id)).status).toBe("unreviewed");
@@ -258,7 +258,7 @@ describe("the operator's internal reason never reaches the company (review fix 2
     await verify(w, id);
     await w.t.run((ctx) => ctx.db.insert("jobs", { companyId: id, status: "published", ...jobRowFields(starterDraft("Test job"), 1) }));
     await as(w, "sam").mutation(api.employer.company.submitForReview, { companyId: id });
-    const operator = w.t.withIdentity({ subject: "operator", issuer: ISSUER });
+    const operator = w.t.withIdentity({ ...who("operator") });
     const secrets = ["INTERNAL-needs-info-7f3", "INTERNAL-approve-2c9", "INTERNAL-suspend-a11", "INTERNAL-reinstate-e05"];
     await operator.mutation(api.authz.operatorCompanies.review, { companyId: id, outcome: "needs-info", reason: secrets[0]!, message: "Which state are you registered in?" });
     await as(w, "sam").mutation(api.employer.company.replyToReviewer, { companyId: id, text: "Texas." });
@@ -693,7 +693,7 @@ describe("company and team changes go in the company's own audit log (E1, spec 6
     await ok(as(w, "sam").mutation(api.employer.company.removeMember, { companyId: id, membershipId: lee._id }));
     // Submitting needs a published job; mark it submitted directly, so the operator can review it.
     await w.t.run((ctx) => ctx.db.patch(id, { submittedAt: 1 }));
-    const operator = w.t.withIdentity({ subject: "operator", issuer: ISSUER });
+    const operator = w.t.withIdentity({ ...who("operator") });
     await operator.mutation(api.authz.operatorCompanies.review, { companyId: id, outcome: "needs-info", reason: "Registry lookup found no match", message: "Please share your business registration." });
     await ok(as(w, "sam").mutation(api.employer.company.replyToReviewer, { companyId: id, text: "Attached." }));
     await operator.mutation(api.authz.operatorCompanies.suspend, { companyId: id, reason: "Fraud signal under review" });

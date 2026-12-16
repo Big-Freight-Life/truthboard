@@ -139,6 +139,10 @@ async function removeCompanyFor(ctx: MutationCtx, domain: string) {
     // E1: the company's settings and its own audit log.
     for (const row of await ctx.db.query("companySettings").withIndex("by_company", (q) => q.eq("companyId", company._id)).collect()) await ctx.db.delete(row._id);
     for (const row of await ctx.db.query("companyAudit").withIndex("by_company", (q) => q.eq("companyId", company._id)).collect()) await ctx.db.delete(row._id);
+    // AC1: the company's security policy, exports and closures.
+    for (const row of await ctx.db.query("securityPolicies").withIndex("by_company", (q) => q.eq("companyId", company._id)).collect()) await ctx.db.delete(row._id);
+    for (const row of await ctx.db.query("companyExports").withIndex("by_company", (q) => q.eq("companyId", company._id)).collect()) await ctx.db.delete(row._id);
+    for (const row of await ctx.db.query("companyClosures").withIndex("by_company", (q) => q.eq("companyId", company._id)).collect()) await ctx.db.delete(row._id);
     for (const job of await ctx.db.query("jobs").withIndex("by_company", (q) => q.eq("companyId", company._id)).collect()) {
       for (const row of await ctx.db.query("jobAccess").withIndex("by_job_user", (q) => q.eq("jobId", job._id)).collect()) await ctx.db.delete(row._id);
       for (const row of await ctx.db.query("jobVersions").withIndex("by_job", (q) => q.eq("jobId", job._id)).collect()) await ctx.db.delete(row._id);
@@ -149,6 +153,13 @@ async function removeCompanyFor(ctx: MutationCtx, domain: string) {
     }
     await ctx.db.delete(company._id);
   }
+}
+
+/** (AC1) Clears the user's name, recorded sign-in methods and security log. Their sessions are left alone. */
+async function resetAccountSecurity(ctx: MutationCtx, userId: Id<"users">) {
+  for (const row of await ctx.db.query("accountProfiles").withIndex("by_user", (q) => q.eq("userId", userId)).take(10)) await ctx.db.delete(row._id);
+  for (const row of await ctx.db.query("signInMethods").withIndex("by_user", (q) => q.eq("userId", userId)).take(10)) await ctx.db.delete(row._id);
+  for (const row of await ctx.db.query("securityLog").withIndex("by_user", (q) => q.eq("userId", userId)).take(500)) await ctx.db.delete(row._id);
 }
 
 /** Ends every membership the user holds, so they start as a newcomer. */
@@ -183,6 +194,8 @@ export const seedCompany = internalMutation({
     await leaveCompanies(ctx, userId);
     // (WS1) A fresh start: the Getting started checklist is shown again.
     for (const pref of await ctx.db.query("userPrefs").withIndex("by_user", (q) => q.eq("userId", userId)).take(10)) await ctx.db.delete(pref._id);
+    // (AC1) and Your account starts empty: no name, no sign-in methods, no security log.
+    await resetAccountSecurity(ctx, userId);
     await removeCompanyFor(ctx, domain);
     if (scenario === "newcomer") return { userId };
     const now = Date.now();
@@ -370,5 +383,30 @@ export const pauseRatings = internalMutation({
     assertSeedingAllowed();
     await pauseRatingsForE2e(ctx);
     return { paused: true };
+  },
+});
+
+/**
+ * (AC1) The seeded recruiter's sign-in methods as the identity adapter last reported them (two-step, Google, passkeys),
+ * and, with `otherSession`, one more live session on another device to sign out. Local deployment only.
+ */
+export const seedAccountSecurity = internalMutation({
+  args: {
+    subject: v.string(),
+    twoStep: v.boolean(),
+    google: v.boolean(),
+    passkeys: v.array(v.object({ id: v.string(), name: v.string() })),
+    otherSession: v.boolean(),
+  },
+  handler: async (ctx, { subject, twoStep, google, passkeys, otherSession }) => {
+    assertSeedingAllowed();
+    const userId = await seededUser(ctx, subject, "recruiter");
+    const now = Date.now();
+    for (const row of await ctx.db.query("signInMethods").withIndex("by_user", (q) => q.eq("userId", userId)).take(10)) await ctx.db.delete(row._id);
+    await ctx.db.insert("signInMethods", { userId, twoStep, google, passkeys: passkeys.map((p) => ({ ...p, addedAt: now - 86_400_000 })), updatedAt: now });
+    if (otherSession) {
+      await ctx.db.insert("signInSessions", { provider: "stand-in", sessionId: `e2e-other-${now}`, userId, startedAt: now - 3_600_000, device: "Safari on iPhone", createdAt: now });
+    }
+    return null;
   },
 });

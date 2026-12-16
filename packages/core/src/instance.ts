@@ -27,7 +27,7 @@ export type CompanyStatusName = "unreviewed" | "approved" | "rejected" | "needs-
 export type SingleModeBlock = "too_many_companies" | "company_suspended";
 
 /** A rejected company holds nothing on the instance: it never counts toward single-company setup or the switch. */
-export const countsOnInstance = (company: { status: CompanyStatusName }) => company.status !== "rejected";
+export const countsOnInstance = (company: { status: CompanyStatusName }) => company.status !== "rejected" && company.status !== "closed";
 
 /**
  * Whether the instance can become single company (instance.js `setInstanceMode`): one company or none that counts

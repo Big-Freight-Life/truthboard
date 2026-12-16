@@ -7,7 +7,7 @@ import { modules } from "../test.setup";
 import { defaultModeFor, INSTANCE_DEFAULT_MODE_MIGRATION } from "./instance";
 import { jobRowFields, starterDraft } from "./employerJobs";
 import { MIGRATIONS, resetDryRun, runStep } from "./migrations";
-import { insertUser, tokenOf } from "./world.test-helper";
+import { insertUser, tokenOf, who } from "./world.test-helper";
 
 /**
  * IN1: instance and company mode (build plan IN1; prototype instance.js, company.js, fulfil.js and their tests in
@@ -36,7 +36,7 @@ async function buildInstanceWorld() {
 }
 type World = Awaited<ReturnType<typeof buildInstanceWorld>>;
 
-const as = (w: World, name: string) => w.t.withIdentity({ subject: name, issuer: ISSUER, ...(EMAILS[name] ? { email: EMAILS[name], emailVerified: true } : {}) });
+const as = (w: World, name: string) => w.t.withIdentity({ ...who(name), ...(EMAILS[name] ? { email: EMAILS[name], emailVerified: true } : {}) });
 const outcome = (promise: Promise<unknown>) => promise.then(() => "ok", (e) => String(e.data ?? e.message));
 const company = (w: World, id: Id<"companies">) => w.t.run(async (ctx) => (await ctx.db.get(id))!);
 const audit = (w: World) => w.t.run((ctx) => ctx.db.query("auditLog").withIndex("by_seq").collect());

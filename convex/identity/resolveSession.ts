@@ -1,6 +1,7 @@
 import type { MutationCtx, QueryCtx } from "../_generated/server";
 import type { IdentityProviderName } from "./adapter";
 import { providerForIssuer } from "./authProviders";
+import { sessionClaimsFor } from "./sessionLedger";
 
 export type Role = "candidate" | "recruiter" | "operator";
 export type SessionType = "candidate-web" | "recruiter-web" | "operator-web";
@@ -46,6 +47,9 @@ export async function findLink(ctx: QueryCtx | MutationCtx, provider: IdentityPr
  *
  * Fails closed to anonymous for a token from an issuer this deployment does not trust right now (including the stand-in
  * once it is disabled), for a subject whose provider reported it deleted, and for a link whose user is missing.
+ * (AC1) An employer account also needs a sign-in session Truthboard recorded and hasn't ended (`signInSessions`):
+ * none yet is `needs-session` (recorded by `session.begin`); an ended one, one recorded for another user, or a token
+ * naming no usable session is anonymous.
  * Two links for one provider and subject throw rather than pick one.
  */
 export async function resolveSession(ctx: QueryCtx | MutationCtx): Promise<Session> {
@@ -70,11 +74,25 @@ export async function resolveSession(ctx: QueryCtx | MutationCtx): Promise<Sessi
     .withIndex("by_id", (q) => q.eq("_id", link.userId))
     .unique();
   if (!user) return ANONYMOUS;
-  return {
-    state: "ready",
+  const ready = {
+    state: "ready" as const,
     tokenIdentifier: identity.tokenIdentifier,
     userId: user._id,
     role: user.role,
     sessionType: SESSION_TYPE[user.role],
   };
+  if (user.role !== "recruiter") return ready;
+
+  // (AC1) An employer account's session must be one Truthboard recorded and hasn't ended. A token that names no
+  // usable session is never trusted; a session recorded for another user is never borrowed. Its age against the
+  // company's session length is checked by authz, which reads the company's policy.
+  const claims = sessionClaimsFor(provider, identity as unknown as Record<string, unknown>);
+  if (!claims) return ANONYMOUS;
+  const row = await ctx.db
+    .query("signInSessions")
+    .withIndex("by_provider_session", (q) => q.eq("provider", provider).eq("sessionId", claims.sessionId))
+    .unique();
+  if (!row) return { state: "needs-session", provider, subject: identity.subject, userId: user._id, sessionId: claims.sessionId, startedAtMs: claims.startedAtMs };
+  if (row.userId !== user._id || row.endedAt !== undefined) return ANONYMOUS;
+  return { ...ready, signInSessionId: row._id, sessionStartedAt: row.startedAt };
 }

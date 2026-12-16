@@ -34,6 +34,12 @@ const decide = (w: World, name: string, request: Parameters<typeof authorize>[1]
     const r = await authorize(ctx, request);
     return r.allowed ? "allowed" : r.reason;
   });
+/** The same person on another of their sign-in sessions (one `recordSession` recorded under `session`). */
+const decideOn = (w: World, name: string, session: string, request: Parameters<typeof authorize>[1]) =>
+  w.t.withIdentity({ ...who(name), sid: sessionIdOf(session) }).run(async (ctx) => {
+    const r = await authorize(ctx, request);
+    return r.allowed ? "allowed" : r.reason;
+  });
 const jobsOp = (w: World) => ({ op: "employer.jobs" as const, companyId: w.ids.company, access: "draft" as const });
 const setMethods = (w: World, userId: Id<"users">, methods: { twoStep?: boolean; google?: boolean; passkeys?: { id: string; name: string; addedAt: number }[] }) =>
   w.t.run(async (ctx) => {
@@ -177,8 +183,9 @@ describe("Your account", () => {
   it("signs out one other session; the next request with it is refused", async () => {
     const w = await world();
     const phone = await w.t.run((ctx) => recordSession(ctx, "recruiter-phone", w.ids.recruiter));
+    expect(await decideOn(w, "recruiter", "recruiter-phone", { op: "self.account" })).toBe("allowed");
     await as(w, "recruiter").mutation(api.employer.account.signOutSession, { sessionId: phone });
-    expect(await decide(w, "recruiter-phone", { op: "self.account" })).toBe("not_authenticated");
+    expect(await decideOn(w, "recruiter", "recruiter-phone", { op: "self.account" })).toBe("not_authenticated");
     expect(await decide(w, "recruiter", { op: "self.account" })).toBe("allowed");
     expect((await securityLogOf(w, w.ids.recruiter)).map((e) => e.kind)).toEqual(["session_signed_out"]);
   });
@@ -201,9 +208,10 @@ describe("Your account", () => {
       await recordSession(ctx, "recruiter-phone", w.ids.recruiter);
       await recordSession(ctx, "recruiter-tablet", w.ids.recruiter);
     });
+    expect(await decideOn(w, "recruiter", "recruiter-tablet", { op: "self.account" })).toBe("allowed");
     expect(await as(w, "recruiter").mutation(api.employer.account.signOutOthers, {})).toEqual({ ended: 2 });
-    expect(await decide(w, "recruiter-phone", { op: "self.account" })).toBe("not_authenticated");
-    expect(await decide(w, "recruiter-tablet", { op: "self.account" })).toBe("not_authenticated");
+    expect(await decideOn(w, "recruiter", "recruiter-phone", { op: "self.account" })).toBe("not_authenticated");
+    expect(await decideOn(w, "recruiter", "recruiter-tablet", { op: "self.account" })).toBe("not_authenticated");
     expect(await decide(w, "recruiter", { op: "self.account" })).toBe("allowed");
     // The admin's sessions are untouched.
     expect(await decide(w, "admin", { op: "self.account" })).toBe("allowed");

@@ -37,6 +37,13 @@ type Env = Record<string, string | undefined>;
 const SECRET_PREFIX = "whsec_";
 const MIN_KEY_BYTES = 24;
 const TOLERANCE_SECONDS = 5 * 60;
+/** (AC1) A session start further ahead of this clock than this is not trusted. */
+const FUTURE_TOLERANCE_MS = 5 * 60 * 1000;
+/** (AC1) Provider session and passkey ids: short, URL-safe. */
+const ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
+const validSessionId = (value: unknown): value is string => typeof value === "string" && ID_PATTERN.test(value);
+const validPasskeyId = (value: unknown): value is string => typeof value === "string" && ID_PATTERN.test(value);
+const copyMethods = (m: SignInMethods): SignInMethods => ({ twoStep: m.twoStep, google: m.google, passkeys: m.passkeys.map((p) => ({ id: p.id, name: p.name, addedAt: p.addedAt })) });
 
 export function createStandInAdapter(env: Env, options: StandInOptions = {}): IdentityAdapter {
   assertStandInAllowed(env);
@@ -44,6 +51,8 @@ export function createStandInAdapter(env: Env, options: StandInOptions = {}): Id
   const linkedIn = new Map(Object.entries(options.linkedInProfiles ?? {}));
   const sso = new Map(Object.entries(options.ssoConnections ?? {}).map(([domain, id]) => [domain.toLowerCase(), id]));
   const organizations = new Set<string>();
+  const signInMethods = new Map(Object.entries(options.signInMethods ?? {}).map(([subject, methods]) => [subject, copyMethods(methods)]));
+  const endedSessions = new Set<string>();
   const invitations = new Map<string, Invitation>();
   let counter = 0;
   const nextId = (prefix: string) => `${prefix}_standin_${++counter}`;
@@ -73,26 +82,40 @@ export function createStandInAdapter(env: Env, options: StandInOptions = {}): Id
     },
 
     sessions: {
-      fromClaims() {
-        throw new Error("not implemented");
+      // The stand-in token names its session with `sid` and the session's start, in seconds, with `sat`.
+      fromClaims(claims) {
+        const sessionId = claims.sid;
+        const startedAt = claims.sat;
+        if (!validSessionId(sessionId)) return null;
+        if (typeof startedAt !== "number" || !Number.isFinite(startedAt) || startedAt <= 0) return null;
+        const startedAtMs = Math.floor(startedAt) * 1000;
+        if (startedAtMs > Date.now() + FUTURE_TOLERANCE_MS) return null;
+        return { sessionId, startedAtMs };
       },
-      async revoke() {
-        throw new Error("not implemented");
+      async revoke({ sessionId }) {
+        if (!validSessionId(sessionId)) throw new IdentityAdapterError("invalid_session");
+        // Nothing to call: the stand-in's sessions are its signed cookies, which Truthboard's own record refuses.
+        endedSessions.add(sessionId);
       },
     },
 
     factors: {
-      async read() {
-        throw new Error("not implemented");
+      async read(subject) {
+        const methods = signInMethods.get(subject);
+        return methods ? copyMethods(methods) : null;
       },
-      async removePasskey() {
-        throw new Error("not implemented");
+      async removePasskey({ subject, passkeyId }) {
+        if (!validPasskeyId(passkeyId)) throw new IdentityAdapterError("invalid_passkey");
+        const methods = signInMethods.get(subject);
+        if (methods) methods.passkeys = methods.passkeys.filter((p) => p.id !== passkeyId);
       },
-      async disconnectGoogle() {
-        throw new Error("not implemented");
+      async disconnectGoogle({ subject }) {
+        const methods = signInMethods.get(subject);
+        if (methods) methods.google = false;
       },
-      async turnOffTwoStep() {
-        throw new Error("not implemented");
+      async turnOffTwoStep({ subject }) {
+        const methods = signInMethods.get(subject);
+        if (methods) methods.twoStep = false;
       },
     },
 

@@ -148,7 +148,9 @@ export const authzTables = {
   })
     .index("by_company", ["companyId"])
     // J2 review: the Jobs list reads a bounded page, most recently updated first.
-    .index("by_company_updated", ["companyId", "updatedAt"]),
+    .index("by_company_updated", ["companyId", "updatedAt"])
+    // AC1: a company's closure closes its published jobs a page at a time.
+    .index("by_company_status", ["companyId", "status"]),
 
   // J2: one row per publish or update of a job, insert-only. `findings` are the suggestion ids the recruiter left open
   // when publishing (spec 6a stores findings and resolutions with the job version; must-fix findings never publish).

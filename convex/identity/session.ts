@@ -1,5 +1,10 @@
 import { ConvexError, v } from "convex/values";
-import { mutation, query } from "../_generated/server";
+import { internal } from "../_generated/api";
+import type { Id } from "../_generated/dataModel";
+import { internalAction, mutation, query } from "../_generated/server";
+import { identityProviderValidator } from "./adapter";
+import { identityAdapterFor } from "./adapterFor";
+import { endSignInSession, recordSignInSession, sessionClaimsFor } from "./sessionLedger";
 import { resolveSession } from "./resolveSession";
 
 /** What the browser may know about itself. Never returns the token identifier or user id. */
@@ -21,16 +26,44 @@ export const current = query({
  */
 export const begin = mutation({
   args: { device: v.string() },
-  handler: async () => {
-    throw new Error("not implemented");
+  handler: async (ctx, { device }) => {
+    const session = await resolveSession(ctx);
+    if (session.state === "ready" && session.role === "recruiter") return null;
+    if (session.state === "ready") throw new ConvexError("not_an_employer_session");
+    if (session.state !== "needs-session") throw new ConvexError("not_authenticated");
+    await recordSignInSession(ctx, {
+      provider: session.provider,
+      userId: session.userId as Id<"users">,
+      claims: { sessionId: session.sessionId, startedAtMs: session.startedAtMs },
+      device,
+    });
+    return null;
   },
 });
 
 /** (AC1) Ends this sign-in session in Truthboard at once, then at the provider. Harmless when signed out already. */
 export const signOut = mutation({
   args: {},
-  handler: async () => {
-    throw new Error("not implemented");
+  handler: async (ctx) => {
+    const session = await resolveSession(ctx);
+    if (session.state !== "ready" || !session.signInSessionId) return null;
+    const row = await ctx.db.get(session.signInSessionId as Id<"signInSessions">);
+    const identity = await ctx.auth.getUserIdentity();
+    if (row && identity && (await endSignInSession(ctx, row, "signed_out"))) {
+      await ctx.scheduler.runAfter(0, internal.identity.session.revokeAtProvider, { provider: row.provider, subject: identity.subject, sessionId: row.sessionId });
+    }
+    return null;
+  },
+});
+
+/**
+ * (AC1) Ends a session at the provider, after Truthboard has already ended it in its own record (which is what refuses
+ * the session's requests). Internal: called after a sign-out, never from the browser.
+ */
+export const revokeAtProvider = internalAction({
+  args: { provider: identityProviderValidator, subject: v.string(), sessionId: v.string() },
+  handler: async (_ctx, { provider, subject, sessionId }) => {
+    await identityAdapterFor(provider, process.env).sessions.revoke({ subject, sessionId });
   },
 });
 
@@ -56,6 +89,12 @@ export const chooseRole = mutation({
       userId,
       createdAt: now,
     });
+    // (AC1) An employer account's first session is recorded with the choice, so the account is ready at once.
+    if (role === "recruiter") {
+      const identity = await ctx.auth.getUserIdentity();
+      const claims = identity ? sessionClaimsFor(session.provider, identity as unknown as Record<string, unknown>) : null;
+      if (claims) await recordSignInSession(ctx, { provider: session.provider, userId, claims, device: null });
+    }
     return { role };
   },
 });

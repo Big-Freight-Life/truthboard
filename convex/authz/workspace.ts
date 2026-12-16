@@ -12,6 +12,7 @@ import type { Doc } from "../_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "../_generated/server";
 import { resolveSession } from "../identity/resolveSession";
 import { FORBIDDEN } from "./contract";
+import { employerSessionExpired, memberGaps } from "./securityState";
 import { operatorFields, operatorRead, requireActor } from "./guards";
 import { authorize, MEMBERSHIP_SCAN } from "./index";
 import { companyApprovalRoute, instanceMode, maintenanceOn } from "./instance";
@@ -70,7 +71,11 @@ export async function workspaceView(ctx: QueryCtx, request: { area: WorkspaceAre
       company = await ctx.db.get(membership.companyId);
       facts.teamRole = membership.role;
       facts.companyStatus = company?.status ?? null;
+      // AC1: a member who doesn't meet the company's security policy sees why, and is sent to Your account.
+      facts.securityGaps = company ? (await memberGaps(ctx, membership, company)).length > 0 : false;
     }
+    // AC1: an employer session past the company's session length has ended, as authorize refuses it.
+    if (await employerSessionExpired(ctx, session.userId as Doc<"users">["_id"], session.sessionStartedAt)) facts.session = "ended";
   }
   const decision = workspaceGate(facts);
   const own = session.state === "ready" ? accountWorkspace(facts.role, facts.teamRole) : null;

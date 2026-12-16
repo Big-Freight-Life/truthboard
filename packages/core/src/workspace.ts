@@ -68,6 +68,7 @@ const isAdminPage = (page: string) => (ADMIN_PAGES as readonly string[]).include
 const isEvidencePage = (page: string) => (EVIDENCE_PAGES as readonly string[]).includes(page);
 /** The hiring manager's own page in the recruiter workspace (prototype `racct`, Your account). */
 const OWN_ACCOUNT_PAGE = "racct";
+const ownAccountPage = (area: WorkspaceArea, page: string) => area === "recruiter" && page === OWN_ACCOUNT_PAGE;
 
 /** The workspace an account works in: a hiring manager's is `manager`; an account with no role has none yet. */
 export function accountWorkspace(role: GateFacts["role"], teamRole: TeamRole | null): WorkspaceArea | null {
@@ -111,6 +112,8 @@ export function workspaceGate(facts: GateFacts): GateDecision {
   // The operator workspace stays reachable in maintenance, so an operator can end it.
   if (facts.maintenance && area !== "operator") return { kind: "maintenance" };
   if (facts.session === "ended") return { kind: "session-expired" };
+  // (AC1) A session Truthboard hasn't recorded: the web server records it and asks again before any page opens.
+  if (facts.session === "unregistered") return { kind: "session-unregistered" };
   if (facts.session !== "active") return { kind: "sign-in" };
   if (!(WORKSPACE_AREAS as readonly string[]).includes(area)) return { kind: "access-denied", need: "Recruiter", as: null, back: null };
   // A role or team role this build doesn't know gets no label and no workspace (both helpers return null), so it is
@@ -125,6 +128,13 @@ export function workspaceGate(facts: GateFacts): GateDecision {
   if (own !== area && !ownAccount) return deny();
   // Admin pages need the Admin role; an employer account with no company may open Admin to set one up.
   if (area === "recruiter" && isAdminPage(page) && teamRole !== null && teamRole !== "admin") return deny("Admin");
+  // (AC1) A closed company is read-locked, and a member who doesn't meet its security policy sees only Your account,
+  // where they fix it. Both only after the access rules above, so they never open a page the role can't see.
+  const team = area === "recruiter" || area === "manager";
+  if (team && teamRole !== null && !ownAccountPage(area, page)) {
+    if (facts.companyStatus === "closed") return { kind: "company-closed" };
+    if (facts.securityGaps) return { kind: "policy-not-met" };
+  }
   // A suspended company keeps its account, Admin and records, but can't read evidence. A single-company instance has no
   // approval rules to suspend a company under.
   if ((area === "recruiter" || area === "manager") && facts.companyStatus === "suspended" && !facts.single && isEvidencePage(page)) {

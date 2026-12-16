@@ -147,8 +147,13 @@ describe("e2e seed: J1 company fixtures", () => {
   afterEach(() => vi.unstubAllEnvs());
   const seedCompany = (t: ReturnType<typeof convexTest>, scenario: "newcomer" | "admin" | "needs-info" | "invitee" | "unverified" | "approved" | "member", subject = "e2e-admin") =>
     t.mutation(internal.authz.e2eSeed.seedCompany, { subject, email: `sam@larkspur.example`, domain: "larkspur.example", scenario });
-  const homeOf = (t: ReturnType<typeof convexTest>, subject = "e2e-admin") =>
-    t.withIdentity({ subject, issuer: STAND_IN_ISSUER, email: "sam@larkspur.example", emailVerified: true }).query(api.employer.company.home, {});
+  // (AC1) The web server registers each employer session on first use (`identity.session.begin`); so do these.
+  const signedIn = async (t: ReturnType<typeof convexTest>, subject = "e2e-admin") => {
+    const as = t.withIdentity({ subject, issuer: STAND_IN_ISSUER, email: "sam@larkspur.example", emailVerified: true, sid: `sess_${subject}`, sat: Math.floor(Date.now() / 1000) - 1 });
+    await as.mutation(api.identity.session.begin, { device: "Chrome on macOS" });
+    return as;
+  };
+  const homeOf = async (t: ReturnType<typeof convexTest>, subject = "e2e-admin") => (await signedIn(t, subject)).query(api.employer.company.home, {});
 
   it("seeds an approved, submitted company with no industry, size or state (as a company from before those fields)", async () => {
     const t = convexTest(schema, modules);
@@ -184,7 +189,7 @@ describe("e2e seed: J1 company fixtures", () => {
     const t = convexTest(schema, modules);
     await seedCompany(t, "member");
     expect(await homeOf(t)).toMatchObject({ state: "member", companyName: "Larkspur Labs", role: "recruiter" });
-    const as = t.withIdentity({ subject: "e2e-admin", issuer: STAND_IN_ISSUER });
+    const as = await signedIn(t);
     expect((await as.query(api.workspace.shell.gate, { area: "recruiter", page: "company" })).decision).toEqual({ kind: "access-denied", need: "Admin", as: "recruiter", back: "/recruiter" });
     expect(await t.run((ctx) => ctx.db.query("invitations").collect())).toEqual([]);
   });
@@ -192,12 +197,29 @@ describe("e2e seed: J1 company fixtures", () => {
   it("(WS1) starts the seeded recruiter with Getting started shown again", async () => {
     const t = convexTest(schema, modules);
     await seedCompany(t, "admin");
-    const as = t.withIdentity({ subject: "e2e-admin", issuer: STAND_IN_ISSUER });
+    const as = await signedIn(t);
     await as.mutation(api.workspace.shell.setGettingStarted, { dismissed: true });
     expect(await homeOf(t)).toMatchObject({ gettingStarted: { dismissed: true } });
     await seedCompany(t, "admin");
     expect(await homeOf(t)).toMatchObject({ gettingStarted: { dismissed: false } });
     expect(await t.run((ctx) => ctx.db.query("userPrefs").collect())).toEqual([]);
+  });
+
+  it("(AC1) seeds the recruiter's sign-in methods and another session, and a fresh company seed clears Your account", async () => {
+    const t = convexTest(schema, modules);
+    await seedCompany(t, "admin");
+    const seedSecurity = { subject: "e2e-admin", twoStep: true, google: true, passkeys: [{ id: "pk_e2e", name: "Work laptop" }], otherSession: true };
+    await t.mutation(internal.authz.e2eSeed.seedAccountSecurity, seedSecurity);
+    const as = await signedIn(t);
+    await as.mutation(api.employer.account.saveName, { name: "Sam Rivera" });
+    const home = await as.query(api.employer.account.home, {});
+    expect(home.methods).toMatchObject({ twoStep: true, google: true, passkeys: [{ id: "pk_e2e", name: "Work laptop" }] });
+    expect(home.sessions.map((s) => s.device).sort()).toEqual(["Chrome on macOS", "Safari on iPhone"]);
+    await seedCompany(t, "admin");
+    const fresh = await (await signedIn(t)).query(api.employer.account.home, {});
+    expect(fresh).toMatchObject({ name: null, methods: { twoStep: false, google: false, passkeys: [] }, log: [] });
+    vi.stubEnv("CONVEX_CLOUD_URL", "https://happy-animal-123.convex.cloud");
+    expect(await outcome(t.mutation(internal.authz.e2eSeed.seedAccountSecurity, seedSecurity))).toMatch(/non-local/);
   });
 
   it("refuses to make a recruiter out of a seeded candidate's identity, and keeps every gate", async () => {
