@@ -10,6 +10,7 @@ import { clearRatingsForE2e, pauseRatingsForE2e } from "./aiRatings";
 import { jobRowFields, starterDraft } from "./employerJobs";
 import { endMaintenanceForE2e, resetToMultipleForE2e } from "./instance";
 import { appendAccess } from "./logs";
+import { isLoopbackUrl } from "./loopback";
 
 /**
  * Test fixtures for the end-to-end suite only: an internal mutation (no browser can call it; only the Convex CLI with
@@ -26,13 +27,7 @@ const TEXTS = [
   "Shipped the feature behind a flag and monitored error rates for a week.",
 ];
 
-export function isLoopbackUrl(value: string | undefined): boolean {
-  if (!value) return false;
-  try {
-    const host = new URL(value).hostname;
-    return host === "127.0.0.1" || host === "localhost" || host === "[::1]";
-  } catch { return false; }
-}
+export { isLoopbackUrl } from "./loopback";
 
 /** The stand-in user for this subject: the one its identity link names, or a new candidate with a new link. */
 async function seededUser(ctx: MutationCtx, subject: string, role: "candidate" | "recruiter" | "operator" = "candidate"): Promise<Id<"users">> {

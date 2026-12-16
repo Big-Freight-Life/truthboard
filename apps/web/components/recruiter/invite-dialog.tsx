@@ -4,7 +4,7 @@ import { useMutation, useQuery } from 'convex/react';
 import type { FunctionReturnType } from 'convex/server';
 import { useEffect, useState, type FormEvent } from 'react';
 import { api } from '../../../../convex/_generated/api';
-import { HIDDEN_NOTE, SOURCE_KIND_OPTIONS, inviteErrorMessage, linkCounts, plural, referrerCounts, sharedFigure } from '../../lib/invite/invite-copy';
+import { HIDDEN_NOTE, OPENED_NOTE, SOURCE_KIND_OPTIONS, inviteErrorMessage, linkCounts, plural, referrerCounts, sharedFigure } from '../../lib/invite/invite-copy';
 import { Dialog } from './frame';
 
 type InviteView = FunctionReturnType<typeof api.employer.invites.home>;
@@ -53,6 +53,7 @@ function InviteDialog({ jobId, origin, view, onClose }: { jobId: string; origin:
     <div className="rc-invite-cols"><div className="rc-invite-col">
       <p>Send one link to everyone who applied for <strong>{view.jobTitle}</strong>. They choose what work to share. You read it before you see who they are.</p>
       <div className="rc-invite-stats"><div><b>{view.totals.opened}</b><span>Opened the link</span></div><div><b>{view.totals.started}</b><span>Started</span></div><div title={shared === null ? HIDDEN_NOTE : undefined}><b>{shared ?? 'Hidden'}</b><span>Shared work</span></div></div>
+      <p className="rc-fine">{OPENED_NOTE}</p>
       {shared === null && view.totals.started > 0 && <p className="rc-fine">{HIDDEN_NOTE}</p>}
       {plain && view.open && <div className="rc-field"><label htmlFor="invite-link">Invite link</label><span className="rc-copy-row"><input className="rc-input" id="invite-link" readOnly value={plain.url} /><button type="button" className="rc-btn small" onClick={() => copyText(plain.url, 'Invite link copied.', setNote)}>Copy link</button></span></div>}
       <SourceLinks jobId={jobId} view={view} say={setNote} />

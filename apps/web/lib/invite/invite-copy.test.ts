@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { bannerCopy, inviteErrorMessage, linkCounts, payText, referrerCounts, sharedFigure } from './invite-copy';
+import { OPENED_NOTE, bannerCopy, inviteErrorMessage, linkCounts, payText, referrerCounts, sharedFigure } from './invite-copy';
 
 describe('invite copy', () => {
   it('maps refusals to plain messages, including the email list and rate limit shapes', () => {
@@ -20,6 +20,11 @@ describe('invite copy', () => {
     expect(linkCounts({ opened: 5, started: 3, shared: 1 })).toBe('5 opened · 3 started · 1 shared');
     expect(linkCounts({ opened: 300, started: 300, shared: 200, sharedMore: true })).toBe('300 opened · 300 started · at least 200 shared');
     expect(linkCounts({ opened: 5, started: 2, shared: null, sharedMore: true })).toBe('5 opened · 2 started · shared hidden');
+  });
+
+  it('says opened is a rough, per-browser measure', () => {
+    expect(OPENED_NOTE).toMatch(/browsers, not people/);
+    expect(OPENED_NOTE).toMatch(/rough/);
   });
 
   it('writes a total shared figure: hidden as null, "at least" past the count budget', () => {

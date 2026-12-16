@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "../_generated/api";
 import type { Id } from "../_generated/dataModel";
 import { jobRowFields, starterDraft } from "./employerJobs";
-import { INVITE_OPEN_SECRET_MIN, OWN_INVITES_SHOWN, SHARED_GATE_CHECKS } from "./invites";
+import { INVITE_OPEN_SECRET_MIN, OWN_INVITES_SHOWN, PUBLIC_TEST_OPEN_SECRET, SHARED_GATE_CHECKS } from "./invites";
 import { buildRolesWorld, insertUser, setMembership, who, type RolesWorld } from "./world.test-helper";
 
 /**
@@ -214,11 +214,33 @@ describe("counting: opened once per link per browser, started once per candidate
       expect(await open(w, code, BROWSER(3), undefined, secret), secret).toBeNull();
     }
     expect(await opened(w)).toBe(0);
-    // Nothing was kept, and the rate-limit bucket was not touched.
+    // Nothing was kept, and no rate-limit bucket was made or spent (bucket keys are hashes, so compare the whole table).
     expect(await w.t.run((ctx) => ctx.db.query("inviteOpens").collect())).toEqual([]);
-    expect((await w.t.run((ctx) => ctx.db.query("rateBuckets").collect())).filter((b) => b.key.includes("invite.open"))).toEqual([]);
+    expect(await w.t.run((ctx) => ctx.db.query("rateBuckets").collect())).toEqual([]);
     await open(w, code, BROWSER(3));
     expect(await opened(w)).toBe(1);
+    // The right secret does spend a token: the check above would have seen it.
+    expect(await w.t.run((ctx) => ctx.db.query("rateBuckets").collect())).toHaveLength(1);
+  });
+
+  it("refuses the public e2e test value except on a local (loopback) deployment", async () => {
+    expect(PUBLIC_TEST_OPEN_SECRET).toBe("test-only-invite-open-secret-for-local-e2e");
+    const w = await world();
+    const code = await plainCode(w);
+    vi.stubEnv("INVITE_OPEN_SECRET", PUBLIC_TEST_OPEN_SECRET);
+    for (const url of [undefined, "", "https://happy-otter-123.convex.cloud", "https://127.0.0.1.example.com", "not a url"]) {
+      vi.stubEnv("CONVEX_CLOUD_URL", url);
+      await open(w, code, BROWSER(1), undefined, PUBLIC_TEST_OPEN_SECRET);
+      expect(await opened(w), String(url)).toBe(0);
+    }
+    vi.stubEnv("CONVEX_CLOUD_URL", "http://127.0.0.1:3210");
+    await open(w, code, BROWSER(1), undefined, PUBLIC_TEST_OPEN_SECRET);
+    expect(await opened(w)).toBe(1);
+    // Any other value of the right length works wherever the deployment is.
+    vi.stubEnv("CONVEX_CLOUD_URL", "https://happy-otter-123.convex.cloud");
+    vi.stubEnv("INVITE_OPEN_SECRET", OPEN_SECRET);
+    await open(w, code, BROWSER(2));
+    expect(await opened(w)).toBe(2);
   });
 
   it("fails closed: with the secret unset (or too short to be a real one) on the server, nothing is counted", async () => {

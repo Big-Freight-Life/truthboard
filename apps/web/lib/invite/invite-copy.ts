@@ -83,6 +83,9 @@ export function referrerCounts(view: { ready: false } | { ready: true; opened: n
   return `${view.opened} opened · ${view.started} started · ${shared}`;
 }
 
+/** Under the totals: opened is counted per browser, so it is a rough measure (it can run high). */
+export const OPENED_NOTE = 'Opened counts browsers, not people, so treat it as a rough number. Started and shared count people.';
+
 export const HIDDEN_NOTE = `Shared is hidden where fewer than ${SMALL_COUNT_MIN} people started, so a number can’t point to one person. The total shows once ${SMALL_COUNT_MIN} have started and no link’s shared count is hidden.`;
 
 /** The pay line on the invite page (prototype `invitePayLine` and `payText`). */

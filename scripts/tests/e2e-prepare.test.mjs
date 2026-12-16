@@ -81,5 +81,8 @@ describe('the test-only invite open secret', () => {
     assert.ok(E2E_INVITE_OPEN_SECRET.length >= 32);
     const config = readFileSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../apps/web/playwright.config.ts'), 'utf8');
     assert.ok(config.includes(`INVITE_OPEN_SECRET: '${E2E_INVITE_OPEN_SECRET}'`));
+    // The backend knows the value too, and counts with it only on a loopback deployment.
+    const invites = readFileSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../convex/authz/invites.ts'), 'utf8');
+    assert.ok(invites.includes(`PUBLIC_TEST_OPEN_SECRET = "${E2E_INVITE_OPEN_SECRET}"`));
   });
 });

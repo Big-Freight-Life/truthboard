@@ -26,6 +26,7 @@ import type { Capability } from "./contract";
 import { requireActor, requireCapability } from "./guards";
 import { authorize, candidateGate } from "./index";
 import { appendAudit } from "./logs";
+import { isLoopbackUrl } from "./loopback";
 import { RATE_LIMITS, rateLimitedAttempt, takeTokens } from "./rateLimit";
 
 /**
@@ -67,6 +68,11 @@ export const LINKS_READ = 500;
 export const SHARED_GATE_CHECKS = 200;
 /** The shortest `INVITE_OPEN_SECRET` that counts opens; anything shorter (or unset) counts nothing. */
 export const INVITE_OPEN_SECRET_MIN = 32;
+/**
+ * The fixed value local e2e uses (`scripts/e2e-prepare.mjs`). It is public, so it counts nothing unless the deployment
+ * is local (loopback `CONVEX_CLOUD_URL`), as the e2e seeding guard checks: copying it to a real deployment does no harm.
+ */
+export const PUBLIC_TEST_OPEN_SECRET = "test-only-invite-open-secret-for-local-e2e";
 /** A candidate's own invites shown, newest first. */
 export const OWN_INVITES_SHOWN = 50;
 /** A candidate's receipts read to count approved samples (at most 12 can be approved). */
@@ -469,11 +475,13 @@ export async function readInviteReferrer(ctx: QueryCtx, code: string): Promise<{
 /**
  * Whether `given` is the server's `INVITE_OPEN_SECRET`, compared in constant time (both are hashed first, so neither
  * the length nor any prefix shows in the timing). Unset, or shorter than `INVITE_OPEN_SECRET_MIN`: never (fail closed).
+ * The public e2e value (`PUBLIC_TEST_OPEN_SECRET`) only on a loopback deployment.
  * TODO(F1): the owner sets the same random value in Vercel (the web server's env) and Convex; until then nothing counts.
  */
 async function openSecretMatches(given: unknown): Promise<boolean> {
   const expected = process.env.INVITE_OPEN_SECRET ?? "";
   if (expected.length < INVITE_OPEN_SECRET_MIN || typeof given !== "string") return false;
+  if (expected === PUBLIC_TEST_OPEN_SECRET && !isLoopbackUrl(process.env.CONVEX_CLOUD_URL)) return false;
   const [a, b] = await Promise.all([sha256Hex(expected), sha256Hex(given)]);
   let diff = 0;
   for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
