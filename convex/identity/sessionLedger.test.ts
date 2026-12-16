@@ -7,6 +7,7 @@ import { insertUser, recordSession, who } from "../authz/world.test-helper";
 import schema from "../schema";
 import { modules } from "../test.setup";
 import { STAND_IN_ISSUER } from "./authProviders";
+import { endSignInSession } from "../authz/signInSessions";
 
 /**
  * AC1: Truthboard's own record of employer sign-in sessions (`signInSessions`). It fails closed: an employer session it
@@ -151,5 +152,19 @@ describe("signing out", () => {
   it("is harmless when signed out already", async () => {
     const t = make();
     expect(await outcome(t.mutation(api.identity.session.signOut, {}))).toBe("ok");
+  });
+});
+
+describe("ending a session", () => {
+  it("leaves one that has already ended as it was, and says nothing changed", async () => {
+    const t = make();
+    await t.run((ctx) => insertUser(ctx, "sam", "recruiter"));
+    const fresh = token("sam", "sess_twice");
+    await t.withIdentity(fresh).mutation(api.identity.session.begin, { device: "Firefox on Linux" });
+    const first = await t.run(async (ctx) => endSignInSession(ctx, (await ctx.db.query("signInSessions").first())!, "signed_out"));
+    const ended = (await sessions(t))[0]!;
+    const second = await t.run(async (ctx) => endSignInSession(ctx, (await ctx.db.query("signInSessions").first())!, "signed_out_others"));
+    expect([first, second]).toEqual([true, false]);
+    expect((await sessions(t))[0]).toMatchObject({ endedAt: ended.endedAt, endedReason: "signed_out" });
   });
 });

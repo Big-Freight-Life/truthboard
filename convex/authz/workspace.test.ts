@@ -88,6 +88,12 @@ describe("the workspace gate, on the server", () => {
     expect((await gate(w, "recruiter", "recruiter", "company")).decision).toEqual({ kind: "open" });
   });
 
+  it("(AC1) asks the web server to record an employer session Truthboard hasn't seen, before any page opens", async () => {
+    const w = await buildShellWorld();
+    const unrecorded = { ...who("recruiter"), sid: "sess_not_recorded_yet" };
+    expect((await w.t.withIdentity(unrecorded).query(api.workspace.shell.gate, { area: "recruiter", page: "jobs" })).decision).toEqual({ kind: "session-unregistered" });
+  });
+
   it("asks a visitor to sign in, and shows Session expired for a session whose account is gone", async () => {
     const w = await buildShellWorld();
     expect(await gate(w, null, "recruiter", "jobs")).toEqual({ decision: { kind: "sign-in" }, account: null, companyName: null });

@@ -4,6 +4,7 @@ import type { Id } from "../_generated/dataModel";
 import { jobRowFields, starterDraft } from "./employerJobs";
 import { JOBS } from "./jobs";
 import { authorize } from "./index";
+import { employerSessionExpired } from "./securityState";
 import { buildRolesWorld, grant, insertUser, recordSession, sessionIdOf, setMembership, who, type RolesWorld } from "./world.test-helper";
 
 /**
@@ -243,6 +244,22 @@ describe("Your account", () => {
     expect(await outcome(as(w, "recruiter").action(api.employer.account.removePasskey, { passkeyId: "pk_1" }))).toBe("passkey_not_found");
   });
 
+  it("records nothing when the change leaves the methods as they were", async () => {
+    const w = await world();
+    await setMethods(w, w.ids.recruiter, { google: false, passkeys: [{ id: "pk_1", name: "Work laptop", addedAt: 5 }] });
+    expect(await outcome(as(w, "recruiter").action(api.employer.account.disconnectGoogle, {}))).toBe("ok");
+    expect(await securityLogOf(w, w.ids.recruiter)).toEqual([]);
+  });
+
+  it("keeps what the provider reports after the change, not what Truthboard guessed", async () => {
+    const w = await world();
+    await setMethods(w, w.ids.recruiter, { google: true });
+    // The provider says two-step is on too (turned on in its own screens): that is what's kept.
+    const after = { twoStep: true, google: false, passkeys: [] };
+    await as(w, "recruiter").mutation(internal.employer.account.recordFactor, { change: { kind: "disconnectGoogle" }, after });
+    expect((await as(w, "recruiter").query(api.employer.account.home, {})).methods).toEqual(after);
+  });
+
   it("turns two-step off, unless the company requires it of this person", async () => {
     const w = await world();
     await setMethods(w, w.ids.recruiter, { twoStep: true });
@@ -251,7 +268,7 @@ describe("Your account", () => {
     expect(await outcome(as(w, "recruiter").action(api.employer.account.turnOffTwoStep, {}))).toBe("two_step_required");
     expect((await as(w, "recruiter").query(api.employer.account.home, {})).methods.twoStep).toBe(true);
     // A hiring manager can't reveal, so it isn't required of them.
-    await as(w, "manager").action(api.employer.account.turnOffTwoStep, {});
+    expect(await outcome(as(w, "manager").action(api.employer.account.turnOffTwoStep, {}))).toBe("ok");
     expect((await as(w, "manager").query(api.employer.account.home, {})).methods.twoStep).toBe(false);
     expect((await securityLogOf(w, w.ids.manager)).map((e) => e.kind)).toEqual(["two_step_off"]);
   });
@@ -267,6 +284,8 @@ describe("Your account", () => {
     const signedIn = { ...who("recruiter"), email: "riley@acme.example", emailVerified: true };
     await w.t.withIdentity(signedIn).mutation(api.employer.account.useSignInEmail, {});
     expect(await decide(w, "recruiter", jobsOp(w))).toBe("allowed");
+    // Already the email on record: nothing changes, and nothing more is logged.
+    await w.t.withIdentity(signedIn).mutation(api.employer.account.useSignInEmail, {});
     expect((await securityLogOf(w, w.ids.recruiter)).map((e) => e.kind)).toEqual(["email_updated"]);
     expect(await outcome(as(w, "recruiter").mutation(api.employer.account.useSignInEmail, {}))).toBe("email_not_verified");
   });
@@ -274,6 +293,11 @@ describe("Your account", () => {
   it("won't let the last Admin who meets the policy switch to an email off the domain", async () => {
     const w = await world();
     await setPolicy(w, { domainOnly: true });
+    // An Admin who has left the company doesn't count, even with an email on the domain.
+    await w.t.run(async (ctx) => {
+      const gone = await insertUser(ctx, "gone-admin", "recruiter");
+      await ctx.db.insert("memberships", { companyId: w.ids.company, userId: gone, role: "admin", status: "removed", email: "gone@acme.example" });
+    });
     const offDomain = { ...who("admin"), email: "admin@gmail.com", emailVerified: true };
     expect(await outcome(w.t.withIdentity(offDomain).mutation(api.employer.account.useSignInEmail, {}))).toBe("last_admin");
     expect(await decide(w, "admin", jobsOp(w))).toBe("allowed");
@@ -332,6 +356,9 @@ describe("Settings → Security (Admins only)", () => {
     await w.t.run(async (ctx) => {
       const m = (await ctx.db.query("memberships").collect()).find((r) => r.userId === w.ids.manager && r.companyId === w.ids.company)!;
       await ctx.db.patch(m._id, { email: "hm@gmail.com" });
+      // Someone who has left, with an email off the domain: not listed.
+      const gone = (await ctx.db.query("memberships").collect()).find((r) => r.userId === w.ids.unassigned && r.companyId === w.ids.company)!;
+      await ctx.db.patch(gone._id, { email: "un@gmail.com" });
     });
     await setMembership(w, w.ids.unassigned, { status: "removed" });
     const view = await as(w, "admin").query(api.employer.security.policy, { companyId: w.ids.company });
@@ -365,6 +392,17 @@ describe("Settings → Data: the company export", () => {
     expect(revealed.flat()).toEqual(["Revealed Person"]);
     expect(data.jobs.find((j) => j.revealedCandidates.length === 1)?.id).toBe(w.ids.job);
     expect(data.jobs.find((j) => j.id === second)?.revealedCandidates).toEqual([]);
+  });
+
+  it("lists a revealed candidate once, and never from a reveal recorded for another company", async () => {
+    const { w } = await exportWorld();
+    await grant(w, w.ids.admin);
+    await w.t.run((ctx) =>
+      ctx.db.insert("revealGrants", { recruiterId: w.ids.recruiter, companyId: w.ids.otherCompany, jobId: w.ids.job, candidateId: w.ids.otherCandidate, status: "active", createdAt: 1 }),
+    );
+    const data = await as(w, "admin").mutation(api.employer.companyData.exportCompany, { companyId: w.ids.company });
+    expect(data.jobs.flatMap((j) => j.revealedCandidates.map((c) => c.name))).toEqual(["Revealed Person"]);
+    expect(JSON.stringify(data)).not.toContain("Hidden Person");
   });
 
   it("leaves out a reveal that has ended", async () => {
@@ -513,6 +551,20 @@ describe("Settings → Data: closing the company", () => {
     expect((await counts(w)).company).toBe(auditBefore.company);
   });
 
+  it("counts every job it closed, across more than one step", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const w = await world();
+    await w.t.run(async (ctx) => {
+      for (let i = 0; i < 11; i += 1) await ctx.db.insert("jobs", { companyId: w.ids.company, status: "published", ...jobRowFields(starterDraft(`Job ${i}`), 1) });
+    });
+    await exportNow(w);
+    await schedule(w, "Acme");
+    vi.setSystemTime(Date.now() + 14 * DAY + HOUR);
+    await tick(w);
+    const closure = await w.t.run((ctx) => ctx.db.query("companyClosures").first());
+    expect(closure).toMatchObject({ status: "closed", jobsClosed: 12 });
+  });
+
   it("a cancelled closure never runs", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     const w = await world();
@@ -522,5 +574,35 @@ describe("Settings → Data: closing the company", () => {
     vi.setSystemTime(Date.now() + 15 * DAY);
     await tick(w);
     expect((await w.t.run((ctx) => ctx.db.get(w.ids.company)))?.status).toBe("approved");
+  });
+});
+
+describe("the security state authorize reads (securityState.ts)", () => {
+  it("a session with no recorded start has ended", async () => {
+    const w = await world();
+    expect(await w.t.run((ctx) => employerSessionExpired(ctx, w.ids.recruiter, undefined))).toBe(true);
+  });
+
+  it("times a session by the company the person is active in, not one they left", async () => {
+    const w = await world();
+    const userId = await w.t.run(async (ctx) => {
+      const userId = await insertUser(ctx, "mover", "recruiter");
+      const left = await ctx.db.insert("companies", { name: "Old", nameKey: "old", website: "https://old.example", domainVerified: true, status: "approved", revealQuota: 5, submittedAt: 1 });
+      await ctx.db.insert("securityPolicies", { companyId: left, requireTwoStep: false, sessionHours: 8, domainOnly: false, updatedAt: 1 });
+      await ctx.db.insert("memberships", { companyId: left, userId, role: "recruiter", status: "removed" });
+      await ctx.db.insert("memberships", { companyId: w.ids.company, userId, role: "recruiter", status: "active" });
+      return userId;
+    });
+    // Acme keeps the default week; the company they left signed people out after 8 hours.
+    expect(await w.t.run((ctx) => employerSessionExpired(ctx, userId, Date.now() - 10 * HOUR))).toBe(false);
+  });
+
+  it("two-step is on only when the record says so: a record with other methods but two-step off is a gap", async () => {
+    const w = await world();
+    await setPolicy(w, { requireTwoStep: true });
+    await setMethods(w, w.ids.admin, { twoStep: true });
+    await setMethods(w, w.ids.recruiter, { twoStep: false, google: true });
+    expect(await decide(w, "recruiter", jobsOp(w))).toBe("policy_not_met");
+    expect(await decide(w, "admin", jobsOp(w))).toBe("allowed");
   });
 });

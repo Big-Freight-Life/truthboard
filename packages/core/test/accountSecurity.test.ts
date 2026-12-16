@@ -43,6 +43,8 @@ describe("session length (AC1)", () => {
     const now = 10 * DAY;
     expect(sessionExpired(Number.NaN, 168, now)).toBe(true);
     expect(sessionExpired(-1, 168, now)).toBe(true);
+    // Before the epoch, even when the clock is early enough that the age alone wouldn't end it.
+    expect(sessionExpired(-1, 8, 0)).toBe(true);
     expect(sessionExpired(now + 6 * 60_000, 168, now)).toBe(true);
     expect(sessionExpired(now - HOUR, 13, now)).toBe(true);
     expect(sessionExpired(now - HOUR, Number.NaN, now)).toBe(true);
@@ -79,6 +81,8 @@ describe("the security policy (AC1)", () => {
     const gaps = (email: string | null) => policyGaps(policy, { role: "hiring_manager", twoStep: false, email }, "acme.com");
     expect(gaps("sam@acme.com")).toEqual([]);
     expect(gaps("SAM@ACME.COM")).toEqual([]);
+    // The domain is after the last @: a quoted local part may hold one of its own.
+    expect(gaps('"sam@home"@acme.com')).toEqual([]);
     for (const email of ["sam@mail.acme.com", "sam@acme.com.evil.com", "sam@notacme.com", "sam@gmail.com", "acme.com", "", null]) {
       expect(gaps(email), String(email)).toEqual(["email_off_domain"]);
     }

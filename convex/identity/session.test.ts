@@ -107,7 +107,9 @@ describe("identity links (ID1)", () => {
     const t = make();
     const stranger = { subject: "user_alice", issuer: "https://issuer.test" };
     await t.run(async (ctx) => {
-      const userId = await ctx.db.insert("users", { role: "recruiter", createdAt: 1 });
+      // A candidate: an employer account would also be refused for having no recorded sign-in session (AC1), which
+      // would hide whether the issuer itself was refused.
+      const userId = await ctx.db.insert("users", { role: "candidate", createdAt: 1 });
       await ctx.db.insert("identities", { provider: "stand-in", subject: "user_alice", tokenIdentifier: "https://issuer.test|user_alice", userId, createdAt: 1 });
     });
     expect(await t.withIdentity(stranger).query(api.identity.session.current, {})).toEqual({ state: "anonymous" });
@@ -120,7 +122,8 @@ describe("identity links (ID1)", () => {
     vi.stubEnv("TRUTHBOARD_STAND_IN_JWKS", "");
     expect(await t.withIdentity(alice).query(api.identity.session.current, {})).toEqual({ state: "anonymous" });
     expect(await t.withIdentity(alice).run((ctx) => authorize(ctx, { op: "candidate.self" }))).toEqual({ allowed: false, reason: "not_authenticated" });
-    await expect(t.withIdentity(bob).mutation(api.identity.session.chooseRole, { role: "candidate" })).rejects.toThrow(/not_authenticated/);
+    const bobChooses = await t.withIdentity(bob).mutation(api.identity.session.chooseRole, { role: "candidate" }).then(() => "ok", (e) => String(e.data ?? e.message));
+    expect(bobChooses).toMatch(/not_authenticated/);
   });
 
   it("treats a stand-in token as anonymous beside a production Clerk issuer", async () => {

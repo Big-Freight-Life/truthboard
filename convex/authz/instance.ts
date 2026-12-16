@@ -113,10 +113,10 @@ async function settingsRow(ctx: QueryCtx): Promise<Doc<"instanceSettings"> | nul
 }
 
 /**
- * Up to `limit` companies that count on this instance (every status but rejected), through the status index. Each
+ * Up to `limit` companies that count on this instance (every status but rejected and closed), through the status index. Each
  * status is its own index range, and a writer that adds a company inserts into one of them, so two transactions that
  * both read these ranges and both add a company conflict: Convex's OCC retries one, which then sees the other's row.
- * TODO(AC1): a closed company will stop counting once AC1 adds closing (prototype `instCompanies`).
+ * A closed company (AC1) doesn't count (prototype `instCompanies`).
  */
 export async function countedCompanies(db: DatabaseReader, limit: number): Promise<Doc<"companies">[]> {
   const out: Doc<"companies">[] = [];

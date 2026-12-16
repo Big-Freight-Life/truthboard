@@ -30,7 +30,8 @@ separate reviewer agent and Ray's sign-off.
 - `session.ts`: `current` (what the browser may know about itself) and `chooseRole` (writes the user and its link);
   (AC1) `begin` (records an employer session the first time it is used), `signOut` (ends this session) and the internal
   `revokeAtProvider` (ends it at the provider too, after Truthboard's record already refuses it).
-- `sessionLedger.ts` (AC1): Truthboard's record of each employer sign-in session (`signInSessions`). The adapter's
+- `sessionLedger.ts` (AC1): Truthboard's record of each employer sign-in session (`signInSessions`). It records
+  sessions; ending one is a write by id, so it lives in `convex/authz/signInSessions.ts`. The adapter's
   `sessions.fromClaims` reads the provider's session id and start from the verified token. For an employer account
   (role `recruiter`) `resolveSession` fails closed: a token with no session claims, or a session whose record has ended
   or belongs to someone else, is anonymous; a session with no record yet is `needs-session` until the web server calls

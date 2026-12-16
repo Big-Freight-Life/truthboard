@@ -42,6 +42,7 @@ import type * as authz_rateLimitSmoke from "../authz/rateLimitSmoke.js";
 import type * as authz_revealLimit from "../authz/revealLimit.js";
 import type * as authz_rights from "../authz/rights.js";
 import type * as authz_securityState from "../authz/securityState.js";
+import type * as authz_signInSessions from "../authz/signInSessions.js";
 import type * as authz_storageSweep from "../authz/storageSweep.js";
 import type * as authz_workspace from "../authz/workspace.js";
 import type * as candidate_account from "../candidate/account.js";
@@ -138,6 +139,7 @@ declare const fullApi: ApiFromModules<{
   "authz/revealLimit": typeof authz_revealLimit;
   "authz/rights": typeof authz_rights;
   "authz/securityState": typeof authz_securityState;
+  "authz/signInSessions": typeof authz_signInSessions;
   "authz/storageSweep": typeof authz_storageSweep;
   "authz/workspace": typeof authz_workspace;
   "candidate/account": typeof candidate_account;

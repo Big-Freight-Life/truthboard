@@ -4,7 +4,8 @@ import type { Id } from "../_generated/dataModel";
 import { internalAction, mutation, query } from "../_generated/server";
 import { identityProviderValidator } from "./adapter";
 import { identityAdapterFor } from "./adapterFor";
-import { endSignInSession, recordSignInSession, sessionClaimsFor } from "./sessionLedger";
+import { endSignInSession, signInSessionRow } from "../authz/signInSessions";
+import { recordSignInSession, sessionClaimsFor } from "./sessionLedger";
 import { resolveSession } from "./resolveSession";
 
 /** What the browser may know about itself. Never returns the token identifier or user id. */
@@ -47,7 +48,7 @@ export const signOut = mutation({
   handler: async (ctx) => {
     const session = await resolveSession(ctx);
     if (session.state !== "ready" || !session.signInSessionId) return null;
-    const row = await ctx.db.get(session.signInSessionId as Id<"signInSessions">);
+    const row = await signInSessionRow(ctx, session.signInSessionId);
     const identity = await ctx.auth.getUserIdentity();
     if (row && identity && (await endSignInSession(ctx, row, "signed_out"))) {
       await ctx.scheduler.runAfter(0, internal.identity.session.revokeAtProvider, { provider: row.provider, subject: identity.subject, sessionId: row.sessionId });

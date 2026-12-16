@@ -1,11 +1,12 @@
 import { cleanDeviceLabel } from "@truthboard/core";
-import type { Doc, Id } from "../_generated/dataModel";
+import type { Id } from "../_generated/dataModel";
 import type { MutationCtx } from "../_generated/server";
 import type { IdentityProviderName, SessionClaims } from "./adapter";
 import { identityAdapterFor } from "./adapterFor";
 
 /**
- * (AC1) Truthboard's record of employer sign-in sessions (`signInSessions`). Only this module and convex/authz write it.
+ * (AC1) Truthboard's record of employer sign-in sessions (`signInSessions`). This module records sessions; convex/authz ends them
+ * (convex/authz/signInSessions.ts).
  * The session id and start come from a token Convex verified, through the provider's adapter; never from input.
  */
 export function sessionClaimsFor(provider: IdentityProviderName, claims: Record<string, unknown>): SessionClaims | null {
@@ -31,13 +32,4 @@ export async function recordSignInSession(
     device: cleanDeviceLabel(input.device),
     createdAt: now,
   });
-}
-
-export type SessionEndReason = NonNullable<Doc<"signInSessions">["endedReason"]>;
-
-/** Ends a recorded session at once. Already ended: unchanged. */
-export async function endSignInSession(ctx: MutationCtx, row: Doc<"signInSessions">, reason: SessionEndReason): Promise<boolean> {
-  if (row.endedAt !== undefined) return false;
-  await ctx.db.patch(row._id, { endedAt: Date.now(), endedReason: reason });
-  return true;
 }

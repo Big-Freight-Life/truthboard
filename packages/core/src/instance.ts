@@ -32,7 +32,7 @@ export const countsOnInstance = (company: { status: CompanyStatusName }) => comp
 /**
  * Whether the instance can become single company (instance.js `setInstanceMode`): one company or none that counts
  * (rejected ones never do), and that one not suspended, because switching approves it by the same rule as setup.
- * Switching never removes a company. TODO(AC1): a closed company will stop counting once AC1 adds closing.
+ * Switching never removes a company. A closed company (AC1) doesn't count either.
  */
 export function singleModeBlock(companies: readonly { status: CompanyStatusName }[]): SingleModeBlock | null {
   const counted = companies.filter(countsOnInstance);

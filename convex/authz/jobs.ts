@@ -77,7 +77,6 @@ const HOUR = 3_600_000;
  *    must be unavailable even when this job has not run (T4 rule): the reader checks the age, not this job.
  *  - TODO(DR1): the 45-day data-request clock, with one extension.
  *  - TODO(JM1): the AI-change notice fan-out.
- *  - TODO(AC1): the 14-day company closure.
  */
 export const JOBS: Readonly<Record<string, Job>> = Object.freeze({
   "rate-limit.sweep": {

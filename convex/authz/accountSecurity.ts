@@ -4,7 +4,7 @@ import { internal } from "../_generated/api";
 import type { Doc, Id } from "../_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "../_generated/server";
 import { resolveSession } from "../identity/resolveSession";
-import { endSignInSession } from "../identity/sessionLedger";
+import { endSignInSession } from "./signInSessions";
 import { verifiedEmail } from "../identity/verifiedEmail";
 import type { PolicyGap, SignInMethodsView } from "./accountSecurityTypes";
 import { appendCompanyAudit, type CompanyAuditChange } from "./companyAudit";

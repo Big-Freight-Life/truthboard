@@ -10,7 +10,7 @@ type World = Awaited<ReturnType<typeof buildWorld>>;
 const as = (w: World, name: string) => w.t.withIdentity(who(name));
 const fail = (promise: Promise<unknown>) => promise.then(() => "ok", (e) => String(e.data ?? e.message));
 const auditRows = (w: World) => w.t.run((ctx) => ctx.db.query("auditLog").withIndex("by_seq").collect());
-const newCompany = (w: World, status: "unreviewed" | "approved" | "needs-info" | "rejected" | "suspended" = "unreviewed", submitted = true) =>
+const newCompany = (w: World, status: "unreviewed" | "approved" | "needs-info" | "rejected" | "suspended" | "closed" = "unreviewed", submitted = true) =>
   w.t.run((ctx) => ctx.db.insert("companies", { name: "Fresh", nameKey: "fresh", website: "https://fresh.example", domainVerified: true, status, revealQuota: 3, ...(submitted ? { submittedAt: 1 } : {}) }));
 const notes = (w: World, id: Id<"companies">) =>
   w.t.run(async (ctx) => (await ctx.db.query("companyReviewNotes").withIndex("by_company", (q) => q.eq("companyId", id)).collect()).map((n) => ({ from: n.from, action: n.action, text: n.text ?? null })));
@@ -268,6 +268,14 @@ describe("suspension and reinstatement", () => {
     const w = await buildWorld();
     const id = await newCompany(w, "suspended");
     expect(await fail(as(w, "operator").mutation(api.authz.operatorCompanies.suspend, { companyId: id, reason: "x" }))).toBe("invalid_transition");
+    expect(await auditRows(w)).toEqual([]);
+  });
+
+  it("refuses to suspend a closed company (AC1: closing is final)", async () => {
+    const w = await buildWorld();
+    const id = await newCompany(w, "closed");
+    expect(await fail(as(w, "operator").mutation(api.authz.operatorCompanies.suspend, { companyId: id, reason: "x" }))).toBe("invalid_transition");
+    expect((await company(w, id))!.status).toBe("closed");
     expect(await auditRows(w)).toEqual([]);
   });
 

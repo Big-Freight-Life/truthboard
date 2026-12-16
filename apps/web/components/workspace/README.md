@@ -11,7 +11,8 @@ pages).
   backend couldn't be asked) and Check your email. Plain public pages: no session data, no client code. (RC1) Policy
   update is the exception: `policy-update.tsx` reads the person's own policy status and accepts the version it shows
   with their session, so the gate hands it the token. It shows "Download my data" for candidates (account deletion
-  waits for S6) and Sign out for employer users (`TODO(AC1)`: closing the company account).
+  waits for S6) and Sign out for employer users. It doesn't offer closing the company (AC1's Settings → Data): that page is behind the
+  same policy gate.
 - `gpc-recorder.tsx` (RC1): when the browser sends a Global Privacy Control signal, records it once on the signed-in
   account. Rendered on every open workspace page and on Policy update.
   `TODO(F1)`: Sign in, Sign in again and Sign out work once sign-in opens. `TODO(F1, NT1)`: Check your email gets its
