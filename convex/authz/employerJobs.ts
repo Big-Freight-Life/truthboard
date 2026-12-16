@@ -25,6 +25,7 @@ import { jobRatingsOn, ratingsSwitch } from "./aiRatings";
 import { FORBIDDEN, type Capability, type JobDraftCapability, type JobPublishCapability } from "./contract";
 import { requireActor, requireCapability } from "./guards";
 import { authorize } from "./index";
+import { endInviteShares } from "./invites";
 import { appendAudit } from "./logs";
 
 /**
@@ -182,21 +183,24 @@ const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
  * Ends up to one page of the reveals and shares made for a closed job, as of the close: only rows created up to the
  * close. Returns what it ended and whether more remain.
  */
-async function endAccessPage(ctx: MutationCtx, jobId: Id<"jobs">, closedAt: number): Promise<{ grants: number; shares: number; more: boolean }> {
+async function endAccessPage(ctx: MutationCtx, jobId: Id<"jobs">, closedAt: number): Promise<{ grants: number; shares: number; invites: number; more: boolean }> {
   const grants = (await ctx.db.query("revealGrants").withIndex("by_job", (q) => q.eq("jobId", jobId).eq("status", "active")).take(CLOSE_PAGE + 1)).filter((g) => g.createdAt <= closedAt);
   const shares = (await ctx.db.query("shares").withIndex("by_job", (q) => q.eq("jobId", jobId).eq("status", "active")).take(CLOSE_PAGE + 1)).filter((s) => s.createdAt <= closedAt);
   const grantPage = grants.slice(0, CLOSE_PAGE);
   const sharePage = shares.slice(0, CLOSE_PAGE);
   for (const grant of grantPage) await ctx.db.patch(grant._id, { status: "revoked" });
   for (const share of sharePage) await ctx.db.patch(share._id, { status: "ended" });
-  return { grants: grantPage.length, shares: sharePage.length, more: grants.length > CLOSE_PAGE || shares.length > CLOSE_PAGE };
+  // I1: candidates sharing their work with the job through its invite stop sharing.
+  const invites = await endInviteShares(ctx, jobId, closedAt, CLOSE_PAGE);
+  return { grants: grantPage.length, shares: sharePage.length, invites: invites.ended, more: grants.length > CLOSE_PAGE || shares.length > CLOSE_PAGE || invites.more };
 }
 
 /**
  * Close (spec 6g): only a published job, with a reason. Candidates stop being shown at once (authz's job gate reads the
  * status), and every reveal and share made for the job ends: the first page here, the rest in scheduled steps.
- * TODO(NT1, I1): tell everyone who shared work with the job ("The role was filled" or "This role was closed"), once,
- * and show revealed candidates Access ended (R2). Neither the notices nor job sharing exist yet.
+ * (I1) Candidates sharing with the job through its invite stop sharing too.
+ * TODO(NT1): tell everyone who shared work with the job ("The role was filled" or "This role was closed"), once, and
+ * show revealed candidates Access ended (R2). The notices don't exist yet.
  */
 export async function closeJob(ctx: MutationCtx, capability: JobDraftCapability, jobId: Id<"jobs">, reason: CloseReason): Promise<void> {
   const { actorId, companyId } = draftCapability(capability);
@@ -206,10 +210,10 @@ export async function closeJob(ctx: MutationCtx, capability: JobDraftCapability,
   const now = Date.now();
   await ctx.db.patch(jobId, { status: "closed", dirty: false, closedAt: now, closeReason: reason, updatedAt: now });
   const page = await endAccessPage(ctx, jobId, now);
-  if (page.more) await ctx.scheduler.runAfter(0, internal.authz.employerJobs.endJobAccess, { jobId, closedAt: now, grants: page.grants, shares: page.shares, steps: 0 });
+  if (page.more) await ctx.scheduler.runAfter(0, internal.authz.employerJobs.endJobAccess, { jobId, closedAt: now, grants: page.grants, shares: page.shares, invites: page.invites, steps: 0 });
   await appendAudit(ctx, {
     actorId, action: "job.close", targetKind: "job", targetId: jobId,
-    reason: `${reason}; ${plural(page.grants, "reveal")} and ${plural(page.shares, "share")} ended${page.more ? ", more in steps" : ""}`,
+    reason: `${reason}; ${plural(page.grants, "reveal")}, ${plural(page.shares, "share")} and ${plural(page.invites, "invite share")} ended${page.more ? ", more in steps" : ""}`,
   });
 }
 
@@ -219,17 +223,17 @@ export async function closeJob(ctx: MutationCtx, capability: JobDraftCapability,
  * step audits the totals.
  */
 export const endJobAccess = internalMutation({
-  args: { jobId: v.id("jobs"), closedAt: v.number(), grants: v.number(), shares: v.number(), steps: v.number() },
-  handler: async (ctx, { jobId, closedAt, grants, shares, steps }) => {
+  args: { jobId: v.id("jobs"), closedAt: v.number(), grants: v.number(), shares: v.number(), invites: v.optional(v.number()), steps: v.number() },
+  handler: async (ctx, { jobId, closedAt, grants, shares, invites, steps }) => {
     const page = await endAccessPage(ctx, jobId, closedAt);
-    const totals = { grants: grants + page.grants, shares: shares + page.shares, steps: steps + 1 };
+    const totals = { grants: grants + page.grants, shares: shares + page.shares, invites: (invites ?? 0) + page.invites, steps: steps + 1 };
     if (page.more) {
       await ctx.scheduler.runAfter(0, internal.authz.employerJobs.endJobAccess, { jobId, closedAt, ...totals });
       return;
     }
     await appendAudit(ctx, {
       actorId: "system", action: "job.close.finished", targetKind: "job", targetId: jobId,
-      reason: `${plural(totals.grants, "reveal")} and ${plural(totals.shares, "share")} ended in all, ${plural(totals.steps, "scheduled step")}`,
+      reason: `${plural(totals.grants, "reveal")}, ${plural(totals.shares, "share")} and ${plural(totals.invites, "invite share")} ended in all, ${plural(totals.steps, "scheduled step")}`,
     });
   },
 });
@@ -247,7 +251,9 @@ export async function reopenJob(ctx: MutationCtx, capability: JobDraftCapability
   const closedAt = job.closedAt ?? Number.MAX_SAFE_INTEGER;
   const grant = await ctx.db.query("revealGrants").withIndex("by_job", (q) => q.eq("jobId", jobId).eq("status", "active")).filter((q) => q.lte(q.field("createdAt"), closedAt)).first();
   const share = grant ? null : await ctx.db.query("shares").withIndex("by_job", (q) => q.eq("jobId", jobId).eq("status", "active")).filter((q) => q.lte(q.field("createdAt"), closedAt)).first();
-  if (grant || share) fail("close_in_progress");
+  // I1: and while any invite share made before the close is still on.
+  const invite = grant || share ? null : await ctx.db.query("candidateInvites").withIndex("by_job_shared", (q) => q.eq("jobId", jobId).eq("shared", true)).filter((q) => q.lte(q.field("sharedAt"), closedAt)).first();
+  if (grant || share || invite) fail("close_in_progress");
   await ctx.db.patch(jobId, { status: "draft", dirty: false, closedAt: undefined, closeReason: undefined, updatedAt: Date.now() });
   await appendAudit(ctx, { actorId, action: "job.reopen", targetKind: "job", targetId: jobId });
 }

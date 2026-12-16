@@ -252,6 +252,56 @@ export const authzTables = {
     // J2: closing a job ends every share made for it.
     .index("by_job", ["jobId", "status"]),
 
+  // I1 (spec 6c): the links that open a job's invite. One `ats` row per job (the plain link for the ATS auto-reply),
+  // tagged source rows (`board`, `careers`, `event`) and one `referral` row per member per job. `code` is the random,
+  // unguessable part of the invite URL; every code of a job opens the same invite. Counts only: `opened` and `started`
+  // are tallies (the employer's own preview never counts) and `shared` is worked out from `candidateInvites` on each
+  // read, so a candidate who stops sharing or is hidden drops out. No row ever lists who used the link. A used link
+  // (opened above zero) is never removed. `referrerName` is set only while the referrer has opted in to being named.
+  // `emailed` (the `ats` row only) counts invites the team asked Truthboard to email; the addresses are never stored.
+  inviteLinks: defineTable({
+    companyId: v.id("companies"),
+    jobId: v.id("jobs"),
+    code: v.string(),
+    kind: v.union(v.literal("ats"), v.literal("board"), v.literal("careers"), v.literal("event"), v.literal("referral")),
+    label: v.string(),
+    memberId: v.optional(v.id("users")),
+    referrerName: v.optional(v.string()),
+    opened: v.number(),
+    started: v.number(),
+    emailed: v.optional(v.number()),
+    createdAt: v.number(),
+  })
+    .index("by_code", ["code"])
+    .index("by_job", ["jobId"])
+    .index("by_job_member", ["jobId", "memberId"]),
+
+  // I1: "opened" counts once per link per browser. `key` is a SHA-256 of the link and a random browser id the web
+  // server keeps in an httpOnly cookie, so the same browser can't be followed from one link or company to another.
+  inviteOpens: defineTable({
+    key: v.string(),
+    at: v.number(),
+  }).index("by_key", ["key"]),
+
+  // I1: a candidate's invite for one job: which link they started from (only so that link's tally moves; no employer
+  // reader returns it) and whether they currently share their approved work with the job. One row per candidate and
+  // job. Closing the job ends the share (`endedAt`).
+  candidateInvites: defineTable({
+    candidateId: v.id("users"),
+    companyId: v.id("companies"),
+    jobId: v.id("jobs"),
+    linkId: v.id("inviteLinks"),
+    startedAt: v.number(),
+    shared: v.boolean(),
+    sharedAt: v.optional(v.number()),
+    endedAt: v.optional(v.number()),
+    // The candidate chose "Show who referred me" (shown only while the referrer is opted in).
+    showReferrer: v.optional(v.boolean()),
+  })
+    .index("by_candidate_job", ["candidateId", "jobId"])
+    .index("by_link_shared", ["linkId", "shared"])
+    .index("by_job_shared", ["jobId", "shared"]),
+
   // Z1 stub (IV1 extends with name, type and focus requirements): an interview round of a job and who interviews.
   interviewRounds: defineTable({
     companyId: v.id("companies"),

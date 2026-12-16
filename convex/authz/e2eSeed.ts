@@ -60,6 +60,8 @@ async function resetAccount(ctx: MutationCtx, userId: Id<"users">, onboarded: bo
     for (const row of await ctx.db.query(table).withIndex("by_candidate", (q) => q.eq("candidateId", userId)).collect()) await ctx.db.delete(row._id);
   }
   for (const row of await ctx.db.query("nameBlocks").withIndex("by_candidate_key", (q) => q.eq("candidateId", userId)).collect()) await ctx.db.delete(row._id);
+  // I1: the candidate's invites.
+  for (const row of await ctx.db.query("candidateInvites").withIndex("by_candidate_job", (q) => q.eq("candidateId", userId)).collect()) await ctx.db.delete(row._id);
   for (const row of await ctx.db.query("candidateProfiles").withIndex("by_user", (q) => q.eq("userId", userId)).collect()) await ctx.db.delete(row._id);
   const settings = await ctx.db.query("candidateSettings").withIndex("by_user", (q) => q.eq("userId", userId)).first();
   const now = Date.now();
@@ -145,6 +147,9 @@ async function removeCompanyFor(ctx: MutationCtx, domain: string) {
     for (const job of await ctx.db.query("jobs").withIndex("by_company", (q) => q.eq("companyId", company._id)).collect()) {
       for (const row of await ctx.db.query("jobAccess").withIndex("by_job_user", (q) => q.eq("jobId", job._id)).collect()) await ctx.db.delete(row._id);
       for (const row of await ctx.db.query("jobVersions").withIndex("by_job", (q) => q.eq("jobId", job._id)).collect()) await ctx.db.delete(row._id);
+      // I1: the job's invite links and the candidates' invites for it.
+      for (const row of await ctx.db.query("inviteLinks").withIndex("by_job", (q) => q.eq("jobId", job._id)).collect()) await ctx.db.delete(row._id);
+      for (const row of await ctx.db.query("candidateInvites").withIndex("by_job_shared", (q) => q.eq("jobId", job._id)).collect()) await ctx.db.delete(row._id);
       await ctx.db.delete(job._id);
     }
     await ctx.db.delete(company._id);
