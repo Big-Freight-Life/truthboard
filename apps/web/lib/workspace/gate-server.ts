@@ -1,7 +1,8 @@
 import 'server-only';
 import { ConvexHttpClient } from 'convex/browser';
 import type { FunctionReturnType } from 'convex/server';
-import { cookies } from 'next/headers';
+import { deviceLabel } from '@truthboard/core';
+import { cookies, headers } from 'next/headers';
 import { cache } from 'react';
 import { api } from '../../../../convex/_generated/api';
 import { STAND_IN_COOKIE } from '../session/stand-in-gate';
@@ -27,7 +28,16 @@ export const readWorkspaceGate = cache(async (area: WorkspaceArea, page: string)
   const token = (await cookies()).get(STAND_IN_COOKIE)?.value ?? null;
   if (!process.env.NEXT_PUBLIC_CONVEX_URL) return { token, view: null };
   try {
-    return { token, view: await ask(token, area, page) };
+    const view = await ask(token, area, page);
+    // (AC1) A signed-in employer session Truthboard hasn't recorded yet: record it (with a device label from the
+    // browser's user agent, nothing else), then ask again. The backend decides everything; this only starts it.
+    if (token && view.decision.kind === 'session-unregistered') {
+      const client = new ConvexHttpClient(process.env.NEXT_PUBLIC_CONVEX_URL as string);
+      client.setAuth(token);
+      await client.mutation(api.identity.session.begin, { device: deviceLabel((await headers()).get('user-agent')) });
+      return { token, view: await ask(token, area, page) };
+    }
+    return { token, view };
   } catch {
     if (!token) return { token, view: null };
   }

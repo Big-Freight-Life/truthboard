@@ -8,6 +8,14 @@ export function seedCompany(scenario: CompanyScenario, subject: string, email: s
   runSeed('seedCompany', { subject, email, domain, scenario });
 }
 
+/**
+ * (AC1) The recruiter's sign-in methods as the identity adapter last reported them, and optionally one more live session
+ * on another device. Local deployment only.
+ */
+export function seedAccountSecurity(subject: string, methods: { twoStep?: boolean; google?: boolean; passkeys?: { id: string; name: string }[]; otherSession?: boolean }) {
+  runSeed('seedAccountSecurity', { subject, twoStep: methods.twoStep ?? false, google: methods.google ?? false, passkeys: methods.passkeys ?? [], otherSession: methods.otherSession ?? false });
+}
+
 /** Signs in through the stand-in with a provider-verified work email. */
 export async function signInAsRecruiter(page: Page, subject: string, email: string) {
   const response = await page.request.post('/api/test-session', { data: { subject, email } });

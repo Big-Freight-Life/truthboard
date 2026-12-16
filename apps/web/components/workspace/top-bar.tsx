@@ -46,6 +46,7 @@ export function AccountMenu({ extra }: { extra?: ReactNode }) {
     {open && <div className="menu" role="menu">
       <div className="menu-head"><strong>{label} workspace</strong>{as && <span>Signed in as {as === 'admin' ? 'an Admin' : as}</span>}</div>
       {extra}
+      {(ctx?.area === 'recruiter' || ctx?.area === 'manager') && <a role="menuitem" href="/recruiter/account">Your account</a>}
       <a role="menuitem" href="/how-it-works">How assessment works</a>
       <a role="menuitem" href="/support">Help and support</a>
       <hr />

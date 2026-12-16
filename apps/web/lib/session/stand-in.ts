@@ -1,4 +1,4 @@
-import { createPrivateKey, sign } from "node:crypto";
+import { createPrivateKey, randomBytes, sign } from "node:crypto";
 import { STAND_IN_COOKIE, isStandInEnabled } from "./stand-in-gate";
 
 export { STAND_IN_COOKIE, isStandInEnabled };
@@ -39,7 +39,9 @@ function mintToken(subject: string, privateJwk: string, email: string | null = n
   const now = Math.floor(Date.now() / 1000);
   const header = base64url(JSON.stringify({ alg: "ES256", typ: "JWT", kid: jwk.kid }));
   const payload = base64url(
-    JSON.stringify({ iss: STAND_IN_ISSUER, aud: STAND_IN_APPLICATION_ID, sub: subject, iat: now, exp: now + TOKEN_LIFETIME_SECONDS, ...(email ? { email, email_verified: true } : {}) }),
+    // (AC1) `sid` and `sat` name this sign-in session and when it started, as the provider's tokens do; Truthboard records
+    // it on first use, and signing it out ends it.
+    JSON.stringify({ iss: STAND_IN_ISSUER, aud: STAND_IN_APPLICATION_ID, sub: subject, iat: now, exp: now + TOKEN_LIFETIME_SECONDS, sid: `sess_${randomBytes(12).toString("base64url")}`, sat: now, ...(email ? { email, email_verified: true } : {}) }),
   );
   const signature = sign("sha256", Buffer.from(`${header}.${payload}`), {
     key: createPrivateKey({ key: jwk, format: "jwk" }),

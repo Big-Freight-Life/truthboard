@@ -12,8 +12,10 @@ describe('company settings copy (E1)', () => {
     expect(new Set(Object.values(RIGHT_LABEL)).size).toBe(RIGHT_NAMES.length);
   });
 
-  it('has the prototype tabs E1 builds, and nothing else opens', () => {
-    expect(SETTINGS_TABS.map(([id]) => id)).toEqual(['roles', 'approvals', 'templates', 'defaults', 'audit']);
+  it('has the prototype tabs E1 and AC1 build, and nothing else opens', () => {
+    expect(SETTINGS_TABS.map(([id]) => id)).toEqual(['roles', 'approvals', 'security', 'templates', 'defaults', 'audit', 'data']);
+    expect(settingsTabTitle('security')).toBe('Security');
+    expect(settingsTabTitle('data')).toBe('Data');
     expect(settingsTabTitle('templates')).toBe('Notification templates');
     expect(isSettingsTab('audit')).toBe(true);
     expect(isSettingsTab('reminders')).toBe(false);
@@ -65,6 +67,22 @@ describe('company settings copy (E1)', () => {
     expect(auditHeadline({ area: 'company', action: 'company.review.something', changes: [] })).toBe('The company’s review status changed');
     expect(auditHeadline({ area: 'company', action: 'company.suspended', changes: [] })).toBe('The company was suspended');
     expect(auditHeadline({ area: 'company', action: 'mystery', changes: [] })).toBe('Changed a setting');
+  });
+
+  it('(AC1) writes security, account and data changes', () => {
+    const policy = [{ field: 'requireTwoStep', from: 'false', to: 'true' }, { field: 'sessionHours', from: '168', to: '24' }, { field: 'domainOnly', from: 'true', to: 'false' }];
+    expect(auditHeadline({ area: 'security', action: 'security.policy_changed', changes: policy })).toBe('Changed the security policy: two-step verification required for everyone who can reveal; session length from 7 days to 1 day; sign-in no longer limited to the verified domain');
+    expect(auditHeadline({ area: 'account', action: 'account.email_updated', changes: [{ field: 'email', from: 'a@gmail.com', to: 'a@acme.example' }] })).toBe('Changed their work email to a@acme.example');
+    expect(auditHeadline({ area: 'account', action: 'account.two_step_off', changes: [] })).toBe('Turned off two-step verification');
+    expect(auditHeadline({ area: 'account', action: 'account.passkey_removed', changes: [] })).toBe('Removed a passkey');
+    expect(auditHeadline({ area: 'data', action: 'data.company_exported', changes: [] })).toBe('Exported company data');
+    expect(auditHeadline({ area: 'data', action: 'data.closure_scheduled', changes: [] })).toBe('Scheduled the company closure');
+    expect(auditHeadline({ area: 'data', action: 'data.closure_cancelled', changes: [] })).toBe('Cancelled the company closure');
+    expect(auditHeadline({ area: 'data', action: 'data.closure_ran', changes: [{ field: 'jobsClosed', from: '0', to: '3' }] })).toBe('Closed the company: 3 published jobs closed');
+    for (const code of ['session_length_invalid', 'domain_unverified', 'admin_must_meet_policy', 'export_required', 'name_mismatch', 'closure_scheduled', 'closure_not_scheduled']) {
+      expect(settingsErrorCode({ data: code }), code).toBe(code);
+      expect(settingsErrorMessage({ data: code }), code).not.toBe(settingsErrorMessage({ data: 'unknown' }));
+    }
   });
 
   it('names who made a change, and Truthboard for an operator or the system', () => {
