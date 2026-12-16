@@ -9,6 +9,7 @@ import type { MutationCtx, QueryCtx } from "../_generated/server";
 import {
   FORBIDDEN, type Capability, type CompanyRole, type JobDraftCapability, type JobRequestDecideCapability, type JobRequestReadCapability, type JobRequestWriteCapability,
 } from "./contract";
+import { companyMinSamples, insertDraftJob } from "./employerJobs";
 import { requireActor, requireCapability } from "./guards";
 import { authorize } from "./index";
 import { appendAudit } from "./logs";
@@ -99,26 +100,54 @@ export type RequestResult = { ok: true } | { ok: false; message: string };
 
 /** Request a role (prototype `rqNew`): a draft from its title alone, in Texas, one opening, paid by the year. */
 export async function createRequest(ctx: MutationCtx, capability: JobRequestWriteCapability, rawTitle: string): Promise<{ ok: true; requestId: Id<"jobRequests"> } | { ok: false; message: string }> {
-  // Q1 contract: deny-all until the writers and readers land.
-  return fail(FORBIDDEN);
+  const who = held(capability, "write");
+  const checked = checkNewRequestTitle(rawTitle);
+  if ("problem" in checked) return { ok: false, message: newRequestTitleMessage(checked.problem, checked.hit) };
+  const now = Date.now();
+  const requestId = await ctx.db.insert("jobRequests", {
+    companyId: who.companyId, authorId: who.actorId, status: "draft", title: checked.title, reason: "", headcount: 1, start: "", location: "TX", city: "",
+    payMin: null, payMax: null, payPeriod: "year", suggestions: [], createdAt: now, updatedAt: now,
+  });
+  await record(ctx, { _id: requestId, companyId: who.companyId }, who, "started", now);
+  await audit(ctx, who.actorId, "create", requestId);
+  return { ok: true, requestId };
 }
 
 /** Save the author's draft (or a request sent back for changes) as they type. Findings block sending, not saving. */
 export async function saveRequest(ctx: MutationCtx, capability: JobRequestWriteCapability, requestId: Id<"jobRequests">, input: JobRequestFields): Promise<{ findings: RequestFinding[] }> {
-  // Q1 contract: deny-all until the writers and readers land.
-  return fail(FORBIDDEN);
+  const who = held(capability, "write");
+  const row = await authored(ctx, who.companyId, who.actorId, requestId);
+  if (!isEditableRequest(row.status)) fail("request_state");
+  const checked = checkRequestFields(input);
+  if ("problem" in checked) return fail(checked.problem);
+  const fields = (checked as { fields: JobRequestFields }).fields;
+  await ctx.db.patch(requestId, { ...fields, updatedAt: Date.now() });
+  return { findings: requestFindings(fields) };
 }
 
 /** Send for approval, or resubmit after changes (prototype `rqSubmit`): refused while any finding stands. */
 export async function submitRequest(ctx: MutationCtx, capability: JobRequestWriteCapability, requestId: Id<"jobRequests">): Promise<RequestResult> {
-  // Q1 contract: deny-all until the writers and readers land.
-  return fail(FORBIDDEN);
+  const who = held(capability, "write");
+  const row = await authored(ctx, who.companyId, who.actorId, requestId);
+  const to = moved(row, "submit");
+  const findings = requestFindings(fieldsOf(row));
+  if (findings.length) return { ok: false, message: findings[0]!.text };
+  const now = Date.now();
+  await ctx.db.patch(requestId, { status: to, updatedAt: now, sentAt: row.sentAt ?? now });
+  await record(ctx, row, who, row.status === "changes" ? "resubmitted" : "submitted", now);
+  await audit(ctx, who.actorId, "submit", requestId);
+  return { ok: true };
 }
 
 /** Withdraw an open request (prototype `rqWithdraw`): only its author. Nothing is deleted; the history keeps it. */
 export async function withdrawRequest(ctx: MutationCtx, capability: JobRequestWriteCapability, requestId: Id<"jobRequests">): Promise<void> {
-  // Q1 contract: deny-all until the writers and readers land.
-  return fail(FORBIDDEN);
+  const who = held(capability, "write");
+  const row = await authored(ctx, who.companyId, who.actorId, requestId);
+  const to = moved(row, "withdraw");
+  const now = Date.now();
+  await ctx.db.patch(requestId, { status: to, updatedAt: now });
+  await record(ctx, row, who, "withdrawn", now);
+  await audit(ctx, who.actorId, "withdraw", requestId);
 }
 
 /**
@@ -126,8 +155,18 @@ export async function withdrawRequest(ctx: MutationCtx, capability: JobRequestWr
  * original keeps its decision; it is never reopened.
  */
 export async function restartRequest(ctx: MutationCtx, capability: JobRequestWriteCapability, requestId: Id<"jobRequests">): Promise<{ requestId: Id<"jobRequests"> }> {
-  // Q1 contract: deny-all until the writers and readers land.
-  return fail(FORBIDDEN);
+  const who = held(capability, "write");
+  const row = await authored(ctx, who.companyId, who.actorId, requestId);
+  if (!isRestartableRequest(row.status)) fail("request_state");
+  const now = Date.now();
+  const copyId = await ctx.db.insert("jobRequests", {
+    companyId: row.companyId, authorId: row.authorId, status: "draft", ...fieldsOf(row), fromRequestId: row._id, createdAt: now, updatedAt: now,
+  });
+  await ctx.db.patch(requestId, { updatedAt: now });
+  await record(ctx, { _id: copyId, companyId: row.companyId }, who, "restarted_from", now);
+  await record(ctx, row, who, "restarted_as", now);
+  await audit(ctx, who.actorId, "restart", copyId, `from ${requestId}`);
+  return { requestId: copyId };
 }
 
 // ---- Writers: the decider ----
@@ -150,16 +189,36 @@ async function toDecide(ctx: MutationCtx, capability: JobRequestDecideCapability
 export async function approveRequest(
   ctx: MutationCtx, capability: JobRequestDecideCapability, jobs: JobDraftCapability, requestId: Id<"jobRequests">,
 ): Promise<{ ok: true; jobId: Id<"jobs"> } | { ok: false; message: string }> {
-  // Q1 contract: deny-all until the writers and readers land.
-  return fail(FORBIDDEN);
+  const { who, row } = await toDecide(ctx, capability, requestId);
+  const jobsHeld = requireCapability(jobs, "employer.jobs", { access: "draft" });
+  if (jobsHeld.companyId !== who.companyId || requireActor(jobsHeld).userId !== who.actorId) fail(FORBIDDEN);
+  const to = moved(row, "approve");
+  if (row.jobId !== undefined) fail("request_state");
+  const fields = fieldsOf(row);
+  const findings = requestFindings(fields);
+  if (findings.length) return { ok: false, message: findings[0]!.text };
+  const { jobId } = await insertDraftJob(ctx, jobs, jobFromRequest(fields, await companyMinSamples(ctx, who.companyId)), `from job request ${requestId}`);
+  const now = Date.now();
+  await ctx.db.patch(requestId, { status: to, jobId, updatedAt: now });
+  await record(ctx, row, who, "approved", now);
+  await audit(ctx, who.actorId, "approve", requestId, `job ${jobId}`);
+  return { ok: true, jobId };
 }
 
 /** Ask for changes or decline (prototype `rqDecide`): a note is required and held to the person-wording check. Declining creates nothing. */
 export async function decideWithNote(
   ctx: MutationCtx, capability: JobRequestDecideCapability, requestId: Id<"jobRequests">, choice: "changes" | "decline", rawNote: string,
 ): Promise<RequestResult> {
-  // Q1 contract: deny-all until the writers and readers land.
-  return fail(FORBIDDEN);
+  if (choice !== "changes" && choice !== "decline") fail("invalid_request");
+  const { who, row } = await toDecide(ctx, capability, requestId);
+  const to = moved(row, choice);
+  const checked = checkDecisionNote(rawNote);
+  if ("problem" in checked) return { ok: false, message: decisionNoteMessage(choice, checked.problem, checked.hit) };
+  const now = Date.now();
+  await ctx.db.patch(requestId, { status: to, updatedAt: now });
+  await record(ctx, row, who, choice === "changes" ? "changes" : "declined", now, checked.note);
+  await audit(ctx, who.actorId, choice === "changes" ? "changes" : "decline", requestId);
+  return { ok: true };
 }
 
 // ---- Readers ----
@@ -199,8 +258,30 @@ async function teammates(ctx: QueryCtx, companyId: Id<"companies">) {
  * caller gets a state the page explains, never a request.
  */
 export async function requestsHome(ctx: QueryCtx): Promise<RequestsHome> {
-  // Q1 contract: deny-all until the writers and readers land.
-  return fail(FORBIDDEN);
+  const setup = await authorize(ctx, { op: "employer.companySetup" });
+  if (setup.allowed) return { state: "none" };
+  if (setup.reason !== "already_member") return { state: "forbidden" };
+  const self = await authorize(ctx, { op: "self.account" });
+  if (!self.allowed) return { state: "forbidden" };
+  // A recruiter account has at most one active membership (J1); read a bounded page of its memberships.
+  const membership = (await ctx.db.query("memberships").withIndex("by_user", (q) => q.eq("userId", self.capability.actor.userId)).take(100)).find((m) => m.status === "active");
+  if (!membership) return { state: "forbidden" };
+  const read = await authorize(ctx, { op: "employer.jobRequest", companyId: membership.companyId, access: "read" });
+  if (!read.allowed) return { state: "member", role: membership.role };
+  const { actorId, companyId, role } = held(read.capability, "read");
+  const name = await teammates(ctx, companyId);
+  const rows = role === "hiring_manager"
+    ? await ctx.db.query("jobRequests").withIndex("by_company_author_updated", (q) => q.eq("companyId", companyId).eq("authorId", actorId)).order("desc").take(MAX_REQUESTS_LISTED + 1)
+    : await ctx.db.query("jobRequests").withIndex("by_company_sent", (q) => q.eq("companyId", companyId).gt("sentAt", 0)).order("desc").take(MAX_REQUESTS_LISTED + 1);
+  const requests: RequestRow[] = [];
+  for (const row of rows.slice(0, MAX_REQUESTS_LISTED)) {
+    if (!visibleTo(row, actorId, role)) continue;
+    requests.push({ id: row._id, title: row.title, status: row.status, headcount: row.headcount, start: row.start, author: await name(row.authorId), updatedAt: row.updatedAt });
+  }
+  const more = rows.length > MAX_REQUESTS_LISTED;
+  if (role === "hiring_manager") return { state: "author", companyId, requests, more };
+  const decide = await authorize(ctx, { op: "employer.jobRequest", companyId, access: "decide" });
+  return { state: "decider", companyId, canDecide: decide.allowed, requests, more };
 }
 
 export type RequestHistoryEntry = { at: number; actor: string; role: "Admin" | "Hiring manager"; action: HistoryAction; note: string | null };
@@ -237,6 +318,32 @@ const JOB_STATUS = (job: Doc<"jobs">): RequestJobLine["status"] =>
 
 /** One request with its history, for its author or an Admin; anything else is refused like a missing request. */
 export async function readRequest(ctx: QueryCtx, capability: JobRequestReadCapability, requestId: Id<"jobRequests">): Promise<RequestDetail> {
-  // Q1 contract: deny-all until the writers and readers land.
-  return fail(FORBIDDEN);
+  const { actorId, companyId, role } = held(capability, "read");
+  const row = await ownRequest(ctx, companyId, requestId);
+  if (!visibleTo(row, actorId, role)) fail(FORBIDDEN);
+  const name = await teammates(ctx, companyId);
+  const entries = await ctx.db.query("jobRequestHistory").withIndex("by_request", (q) => q.eq("requestId", requestId)).take(MAX_HISTORY);
+  const history: RequestHistoryEntry[] = [];
+  for (const h of entries) {
+    if (h.companyId !== companyId) continue;
+    history.push({ at: h.at, actor: await name(h.actorId), role: h.actorRole === "admin" ? "Admin" : "Hiring manager", action: h.action, note: h.note ?? null });
+  }
+  const jobRow = row.jobId ? await ctx.db.get(row.jobId) : null;
+  const job = jobRow && jobRow.companyId === companyId ? { id: jobRow._id, title: jobRow.draft.title, status: JOB_STATUS(jobRow) } : null;
+  const fromRow = row.fromRequestId ? await ctx.db.get(row.fromRequestId) : null;
+  const from = fromRow && fromRow.companyId === companyId && visibleTo(fromRow, actorId, role) ? { id: fromRow._id, title: fromRow.title } : null;
+  const mine = role === "hiring_manager" && row.authorId === actorId;
+  const edit = mine && isEditableRequest(row.status);
+  let decide = false;
+  if (role === "admin" && row.status === "submitted" && row.authorId !== actorId) {
+    decide = (await authorize(ctx, { op: "employer.jobRequest", companyId, access: "decide" })).allowed;
+  }
+  const fields = fieldsOf(row);
+  return {
+    id: row._id, title: row.title, status: row.status, reason: row.reason, headcount: row.headcount, start: row.start, location: row.location,
+    locationLabel: jobLocationLabel(row.location, row.city), city: row.city, payMin: row.payMin, payMax: row.payMax, payPeriod: row.payPeriod,
+    payLabel: requestPayLabel(row.payMin, row.payMax, row.payPeriod), suggestions: fields.suggestions, author: await name(row.authorId), history, job, from,
+    findings: edit ? requestFindings(fields) : [],
+    can: { edit, withdraw: mine && isOpenRequest(row.status), restart: mine && isRestartableRequest(row.status), decide },
+  };
 }

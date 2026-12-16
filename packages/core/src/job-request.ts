@@ -36,12 +36,14 @@ const TRANSITIONS: Readonly<Record<JobRequestAction, Readonly<Partial<Record<Job
 
 /** The state an action moves a request to, or `null` when the action isn't allowed from that state. */
 export function nextRequestState(state: JobRequestState, action: JobRequestAction): JobRequestState | null {
-  throw new Error("Q1: not built yet");
+  if (!Object.prototype.hasOwnProperty.call(TRANSITIONS, action)) return null;
+  const to = TRANSITIONS[action];
+  return Object.prototype.hasOwnProperty.call(to, state) ? to[state]! : null;
 }
 
-export const isEditableRequest = (state: JobRequestState): boolean => { throw new Error("Q1: not built yet"); };
-export const isOpenRequest = (state: JobRequestState): boolean => { throw new Error("Q1: not built yet"); };
-export const isRestartableRequest = (state: JobRequestState): boolean => { throw new Error("Q1: not built yet"); };
+export const isEditableRequest = (state: JobRequestState): boolean => (EDITABLE_REQUEST_STATES as readonly string[]).includes(state);
+export const isOpenRequest = (state: JobRequestState): boolean => (OPEN_REQUEST_STATES as readonly string[]).includes(state);
+export const isRestartableRequest = (state: JobRequestState): boolean => (RESTARTABLE_REQUEST_STATES as readonly string[]).includes(state);
 
 /** Why the role is needed, at most this many characters (prototype RQ_WHY_MAX). */
 export const REQUEST_REASON_MAX = 600;
@@ -81,7 +83,12 @@ const DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
 
 /** A real calendar date written YYYY-MM-DD, in years 2000 to 2100. */
 export function validStartDate(value: string): boolean {
-  throw new Error("Q1: not built yet");
+  const m = DATE.exec(value);
+  if (!m) return false;
+  const [y, mo, d] = [Number(m[1]), Number(m[2]), Number(m[3])];
+  if (y < 2000 || y > 2100) return false;
+  const t = new Date(Date.UTC(y, mo - 1, d));
+  return t.getUTCFullYear() === y && t.getUTCMonth() === mo - 1 && t.getUTCDate() === d;
 }
 
 /**
@@ -90,7 +97,28 @@ export function validStartDate(value: string): boolean {
  * at all (too long, not a U.S. location, not a date, a number out of range) is refused here.
  */
 export function checkRequestFields(input: JobRequestFields): { fields: JobRequestFields } | { problem: JobRequestFieldsProblem } {
-  throw new Error("Q1: not built yet");
+  const title = visibleText(String(input.title ?? ""));
+  if (length(title) > MAX_JOB_TITLE) return { problem: "title_too_long" };
+  const reason = paragraph(input.reason);
+  if (length(reason) > REQUEST_REASON_MAX) return { problem: "reason_too_long" };
+  if (input.headcount !== null && !isWhole(input.headcount, 0, MAX_OPENINGS)) return { problem: "headcount_invalid" };
+  const start = String(input.start ?? "").trim();
+  if (start !== "" && !validStartDate(start)) return { problem: "start_invalid" };
+  if (typeof input.location !== "string" || !LOCATION_CODES.has(input.location)) return { problem: "location_invalid" };
+  const city = visibleText(String(input.city ?? ""));
+  if (length(city) > MAX_JOB_CITY) return { problem: "city_too_long" };
+  for (const pay of [input.payMin, input.payMax]) if (pay !== null && !isWhole(pay, 0, MAX_PAY)) return { problem: "pay_invalid" };
+  if (!(PAY_PERIODS as readonly string[]).includes(input.payPeriod)) return { problem: "pay_period_invalid" };
+  const raw = Array.isArray(input.suggestions) ? input.suggestions : [];
+  if (raw.length > MAX_OWN_REQUIREMENTS) return { problem: "too_many_suggestions" };
+  const suggestions: RequestSuggestion[] = [];
+  for (const s of raw) {
+    const name = visibleText(String(s?.name ?? ""));
+    const evidence = visibleText(String(s?.evidence ?? ""));
+    if (length(name) > MAX_REQUIREMENT_NAME || length(evidence) > MAX_REQUIREMENT_EVIDENCE) return { problem: "suggestion_too_long" };
+    suggestions.push({ name, evidence });
+  }
+  return { fields: { title, reason, headcount: input.headcount, start, location: input.location, city, payMin: input.payMin, payMax: input.payMax, payPeriod: input.payPeriod, suggestions } };
 }
 
 /** Something that has to be true before a request is sent or approved (prototype `rqFindings`). */
@@ -108,28 +136,65 @@ const nameKey = (s: string) => visibleText(s).toLowerCase().replace(/\s+/g, " ")
  * editor for requirements, and the person-wording check on the title, the reason and every suggestion.
  */
 export function requestFindings(f: JobRequestFields): RequestFinding[] {
-  throw new Error("Q1: not built yet");
+  const out: RequestFinding[] = [];
+  const add = (id: string, text: string) => out.push({ id, text });
+  const title = visibleText(String(f.title ?? ""));
+  const reason = paragraph(f.reason);
+  if (!title) add("title", "Add the role title.");
+  if (!reason) add("why", "Say why the role is needed.");
+  else if (length(reason) > REQUEST_REASON_MAX) add("why-long", `Keep the reason to ${REQUEST_REASON_MAX} characters.`);
+  const hit = personWording(title) ?? personWording(reason);
+  if (hit) add("why-person", `${personText(hit)} Describe the work the role needs.`);
+  if (!isWhole(f.headcount, 1, MAX_OPENINGS)) add("headcount", "Enter a headcount of one or more.");
+  if (!validStartDate(String(f.start ?? ""))) add("start", "Choose a target start date.");
+  if (!LOCATION_CODES.has(f.location)) add("loc", "Choose a U.S. state for the role.");
+  if (!isWhole(f.payMin, 1, MAX_PAY) || !isWhole(f.payMax, 1, MAX_PAY) || f.payMax < f.payMin) add("pay", "Enter a pay range: both amounts, with the maximum at least the minimum.");
+  const rs = Array.isArray(f.suggestions) ? f.suggestions : [];
+  if (rs.length > MAX_OWN_REQUIREMENTS) add("req-max", `Suggest up to ${MAX_OWN_REQUIREMENTS} of your own requirements.`);
+  rs.forEach((q, i) => {
+    const label = `Requirement ${i + 1}`;
+    const name = visibleText(String(q?.name ?? ""));
+    const evidence = visibleText(String(q?.evidence ?? ""));
+    if (!name) add(`req-name-${i}`, `${label} needs a short name.`);
+    else if (!evidence) add(`req-desc-${i}`, `${label} needs a line on what evidence shows it.`);
+    const qHit = personWording(name) ?? personWording(evidence);
+    if (qHit) add(`req-person-${i}`, `${label} uses “${qHit.word}”, which is about ${qHit.what}, not the work.`);
+  });
+  const names = [...CORE_REQUIREMENTS.map((c) => c.name), ...rs.map((q) => String(q?.name ?? ""))].map(nameKey).filter(Boolean);
+  if (new Set(names).size < names.length) add("req-dup", "Make each requirement distinct from the others and from the core four.");
+  return out;
 }
 
 export type NewRequestProblem = "title_required" | "title_too_long" | "title_person_wording";
 
 /** A new request starts from its title alone (prototype `rqNew`): required, within the title limit, about the work. */
 export function checkNewRequestTitle(raw: string): { title: string } | { problem: NewRequestProblem; hit?: PersonHit } {
-  throw new Error("Q1: not built yet");
+  const title = visibleText(String(raw ?? ""));
+  if (!title) return { problem: "title_required" };
+  if (length(title) > MAX_JOB_TITLE) return { problem: "title_too_long" };
+  const hit = personWording(title);
+  if (hit) return { problem: "title_person_wording", hit };
+  return { title };
 }
 
 export type DecisionNoteProblem = "note_required" | "note_too_long" | "note_person_wording";
 
 /** Asking for changes and declining need a note the author reads; it is held to the person-wording check too. */
 export function checkDecisionNote(raw: string): { note: string } | { problem: DecisionNoteProblem; hit?: PersonHit } {
-  throw new Error("Q1: not built yet");
+  const note = paragraph(raw);
+  if (!note) return { problem: "note_required" };
+  if (length(note) > REQUEST_NOTE_MAX) return { problem: "note_too_long" };
+  const hit = personWording(note);
+  if (hit) return { problem: "note_person_wording", hit };
+  return { note };
 }
 
 const money = (n: number) => `$${n.toLocaleString("en-US")}`;
 
 /** "$90,000 to $115,000 a year", or "" while the range is incomplete (prototype `rqPay`). */
 export function requestPayLabel(payMin: number | null, payMax: number | null, payPeriod: PayPeriod): string {
-  throw new Error("Q1: not built yet");
+  if (!payMin || !payMax) return "";
+  return `${money(payMin)} to ${money(payMax)} ${payPeriod === "hour" ? "an hour" : "a year"}`;
 }
 
 /**
@@ -138,20 +203,36 @@ export function requestPayLabel(payMin: number | null, payMax: number | null, pa
  * full-time and hybrid until the recruiter edits it. Only for a request with no findings.
  */
 export function jobFromRequest(f: JobRequestFields, minSamples: number): JobContentInput {
-  throw new Error("Q1: not built yet");
+  const city = visibleText(String(f.city ?? ""));
+  const description = `${paragraph(f.reason)}\n\n${jobLocationLabel(f.location, city)}\nPay range: ${requestPayLabel(f.payMin, f.payMax, f.payPeriod)}.`;
+  const own = f.suggestions.slice(0, MAX_OWN_REQUIREMENTS);
+  const kinds = [...CORE_REQUIREMENTS.map(() => "core" as const), ...own.map(() => "own" as const)];
+  const weights = balancedWeights(kinds);
+  return {
+    title: visibleText(f.title), description, location: f.location, city, employmentType: "Full-time", workMode: "Hybrid",
+    payMin: f.payMin, payMax: f.payMax, payPeriod: f.payPeriod, openings: f.headcount ?? 1, minSamples,
+    requirements: [
+      ...CORE_REQUIREMENTS.map((c, i) => ({ kind: "core" as const, key: c.key, weight: weights[i]! })),
+      ...own.map((s, i) => ({ kind: "own" as const, name: visibleText(s.name), evidence: visibleText(s.evidence), weight: weights[CORE_REQUIREMENTS.length + i]! })),
+    ],
+  };
 }
 
 /** The person-wording message shared by every request check: "“young” is about age, not the work." */
 export function personWordingText(hit: PersonHit): string {
-  throw new Error("Q1: not built yet");
+  return personText(hit);
 }
 
 /** What the page says when a new request's title is refused (prototype `rqNew`). */
 export function newRequestTitleMessage(problem: NewRequestProblem, hit?: PersonHit): string {
-  throw new Error("Q1: not built yet");
+  if (problem === "title_required") return "Enter a role title.";
+  if (problem === "title_too_long") return `Keep the title to ${MAX_JOB_TITLE} characters.`;
+  return hit ? `${personText(hit)} Name the role instead.` : "Name the role instead.";
 }
 
 /** What the page says when a decision note is refused (prototype `rqDecide`). */
 export function decisionNoteMessage(choice: "changes" | "decline", problem: DecisionNoteProblem, hit?: PersonHit): string {
-  throw new Error("Q1: not built yet");
+  if (problem === "note_required") return choice === "changes" ? "Say what should change." : "Add a reason for declining.";
+  if (problem === "note_too_long") return `Keep the note to ${REQUEST_NOTE_MAX} characters.`;
+  return hit ? personText(hit) : "Describe the work, not the person.";
 }
