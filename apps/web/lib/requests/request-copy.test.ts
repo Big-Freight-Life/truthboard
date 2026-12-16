@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { REQUEST_BADGE, historyText, queueTabs, requestErrorMessage, rowLine, startLabel } from './request-copy';
+import { BLOCKER_NOTE, REQUEST_BADGE, historyText, queueTabs, requestErrorMessage, rowLine, startLabel } from './request-copy';
 
 describe('request copy', () => {
   it('labels each status as the prototype', () => {
@@ -39,5 +39,10 @@ describe('request copy', () => {
     expect(requestErrorMessage({ data: 'constructor' })).toBe('Something went wrong. Try again.');
     expect(requestErrorMessage({ data: '__proto__' })).toBe('Something went wrong. Try again.');
     expect(requestErrorMessage(new Error('boom'))).toBe('Something went wrong. Try again.');
+  });
+
+  it('explains a request no one can decide and points to the approvals setting', () => {
+    expect(BLOCKER_NOTE.approver_wrote_it.text).toBe('The named approver wrote this request, so no one can decide it. An Admin can change the approver in Settings.');
+    expect(BLOCKER_NOTE.approver_wrote_it.href).toBe('/recruiter/settings/approvals');
   });
 });

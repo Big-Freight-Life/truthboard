@@ -1736,6 +1736,13 @@ MC = [
     ("convex/authz/jobRequests.ts", "const edit = mine && isEditableRequest(row.status);", "const edit = mine;"),
     ("convex/authz/jobRequests.ts", 'if (role === "admin" && row.status === "submitted" && row.authorId !== actorId) {', 'if (role === "admin" && row.authorId !== actorId) {'),
     ("convex/authz/jobRequests.ts", "can: { edit, withdraw: mine && isOpenRequest(row.status), restart: mine && isRestartableRequest(row.status), decide },", "can: { edit, withdraw: mine, restart: mine, decide },"),
+    # Q1 review: a removed teammate isn't named, and the deciders are told when the named approver wrote the request.
+    # Not listed: `!decide`, `role === "admin"` and the author's active Admin membership in `approverWroteIt`: authorize
+    # ignores a named approver who isn't an active Admin, so in each of those cases someone can decide and nothing is reported.
+    ("convex/authz/jobRequests.ts", 'const name = (m && m.status === "active" ? m.email : undefined) ?? "A former teammate";', 'const name = m?.email ?? "A former teammate";'),
+    ("convex/authz/jobRequests.ts", 'role === "admin" && row.status === "submitted" && !decide && await approverWroteIt(', 'role === "admin" && !decide && await approverWroteIt('),
+    ("convex/authz/jobRequests.ts", "if (!settings.some((row) => row.jobRequestApproverId === authorId)) return false;", ""),
+    ("convex/authz/jobRequests.ts", '&& await approverWroteIt(ctx, companyId, row.authorId) ? "approver_wrote_it" : null;', '? null : null;'),
     ("convex/authz/companySettings.ts", 'const isActiveAdmin = (m: Doc<"memberships">) => m.status === "active" && m.role === "admin";', 'const isActiveAdmin = (m: Doc<"memberships">) => m.role === "admin";'),
     ("convex/authz/companySettings.ts", "  if (problem) fail(problem);\n  const row = await settingsRow(ctx, companyId);\n  const current", "  const row = await settingsRow(ctx, companyId);\n  const current"),
     ("convex/authz/companySettings.ts", "  if (problem) fail(problem);\n  const row = await settingsRow(ctx, companyId);\n  const was", "  const row = await settingsRow(ctx, companyId);\n  const was"),

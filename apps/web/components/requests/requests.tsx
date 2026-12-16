@@ -5,7 +5,7 @@ import type { FunctionReturnType } from 'convex/server';
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { api } from '../../../../convex/_generated/api';
 import {
-  MANAGER_LEAD, QUEUE_LEAD, REQUEST_BADGE, historyText, queueTabs, requestErrorMessage, rowLine, startLabel, whenLabel, type RequestStatus,
+  BLOCKER_NOTE, MANAGER_LEAD, QUEUE_LEAD, REQUEST_BADGE, historyText, queueTabs, requestErrorMessage, rowLine, startLabel, whenLabel, type RequestStatus,
 } from '../../lib/requests/request-copy';
 import { Dialog, RecruiterFrame } from '../recruiter/frame';
 import { WorkspaceTopBar } from '../workspace/top-bar';
@@ -329,11 +329,12 @@ export function RecruiterRequestsPage() {
   if (home.state !== 'decider' || !rows || !all) {
     return <RecruiterFrame title="Requests" lead="" current="company"><section className="rc-sheet"><h2>Requests are decided by Admins</h2><p className="rc-fine">Your company’s Admins approve the roles hiring managers ask for.</p></section></RecruiterFrame>;
   }
-  const bar = detail?.can.decide && <div className="rc-actionbar">
+  const blocker = detail?.blocker ? BLOCKER_NOTE[detail.blocker] : null;
+  const bar = detail?.can.decide ? <div className="rc-actionbar">
     <button type="button" className="rc-btn primary" onClick={() => setDialog('approve')}>✓ Approve</button>
     <button type="button" className="rc-btn" onClick={() => setDialog('changes')}>Ask for changes</button>
     <button type="button" className="rc-btn quiet" onClick={() => setDialog('decline')}>Decline</button>
-  </div>;
+  </div> : blocker ? <p className="rc-callout warn" role="note"><span>{blocker.text} <a href={blocker.href}>{blocker.link}</a></span></p> : undefined;
   return <RecruiterFrame title="Requests" lead={QUEUE_LEAD} current="company" actions={jobsLink}>
     <p className="rc-saved" role="status">{notice?.text}{notice?.jobId && <> <a href={`/recruiter/jobs/${notice.jobId}`}>Open job</a></>}</p>
     {!home.canDecide && <p className="rc-callout">Your company names one approver in Settings. Only they decide requests.</p>}

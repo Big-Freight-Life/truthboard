@@ -443,14 +443,69 @@ describe("who sees requests", () => {
     expect(await as(w, "admin2").query(api.employer.requests.home, {})).toMatchObject({ state: "decider", canDecide: true });
   });
 
-  it("a teammate who left is shown as a former teammate", async () => {
+  it("a teammate who left is shown as a former teammate, though J1 keeps their removed membership row", async () => {
     const w = await buildWorld();
     const id = await sent(w);
+    expect((await get(w, id, "admin")).author).toBe("morgan@northfield.example");
     await w.t.run(async (ctx) => {
       const m = (await ctx.db.query("memberships").withIndex("by_user", (q) => q.eq("userId", w.ids.manager)).collect())[0]!;
-      await ctx.db.delete(m._id);
+      await ctx.db.patch(m._id, { status: "removed" });
     });
-    expect((await get(w, id, "admin")).author).toBe("A former teammate");
+    const detail = await get(w, id, "admin");
+    expect(detail.author).toBe("A former teammate");
+    expect(detail.history.map((h) => h.actor)).toEqual(["A former teammate", "A former teammate"]);
+    expect(JSON.stringify(detail)).not.toContain("morgan@");
+    const home = await as(w, "admin").query(api.employer.requests.home, {});
+    expect(home).toMatchObject({ state: "decider", requests: [{ author: "A former teammate" }] });
+  });
+
+  it("reports a request no one can decide: the named approver wrote it (a hiring manager made Admin)", async () => {
+    const w = await buildWorld();
+    const id = await sent(w);
+    // The author becomes an Admin and is named the approver: they can't decide their own request, and no other Admin may while they're named.
+    await w.t.run(async (ctx) => {
+      const m = (await ctx.db.query("memberships").withIndex("by_user", (q) => q.eq("userId", w.ids.manager)).collect())[0]!;
+      await ctx.db.patch(m._id, { role: "admin" });
+      await ctx.db.insert("companySettings", { companyId: w.ids.company, jobRequestApproverId: w.ids.manager });
+    });
+    for (const name of ["admin", "manager"]) {
+      const detail = await get(w, id, name);
+      expect(detail.can.decide).toBe(false);
+      expect(detail.blocker).toBe("approver_wrote_it");
+    }
+    expect(await outcome(decide(w, id, "decline", "Not this quarter.", "admin"))).toBe("forbidden");
+    expect(await outcome(decide(w, id, "decline", "Not this quarter.", "manager"))).toBe("forbidden");
+    // Only a request waiting for a decision is reported.
+    await w.t.run((ctx) => ctx.db.patch(id, { status: "withdrawn" }));
+    expect((await get(w, id, "admin")).blocker).toBe(null);
+    await w.t.run((ctx) => ctx.db.patch(id, { status: "submitted" }));
+    // The recovery path: an Admin names another approver in Settings; then that Admin decides.
+    await w.t.run(async (ctx) => {
+      const row = (await ctx.db.query("companySettings").withIndex("by_company", (q) => q.eq("companyId", w.ids.company)).collect())[0]!;
+      await ctx.db.patch(row._id, { jobRequestApproverId: w.ids.admin2 });
+    });
+    expect(await get(w, id, "admin")).toMatchObject({ can: { decide: false }, blocker: null });
+    expect(await get(w, id, "admin2")).toMatchObject({ can: { decide: true }, blocker: null });
+    expect((await get(w, id, "manager")).blocker).toBe(null);
+    await ok(decide(w, id, "decline", "Not this quarter.", "admin2"));
+    expect((await row(w, id)).status).toBe("declined");
+  });
+
+  it("no blocker for an ordinary named approver, a decided request, or an approver who is no longer an Admin", async () => {
+    const w = await buildWorld();
+    const id = await sent(w);
+    await w.t.run((ctx) => ctx.db.insert("companySettings", { companyId: w.ids.company, jobRequestApproverId: w.ids.admin2 }));
+    expect(await get(w, id, "admin")).toMatchObject({ can: { decide: false }, blocker: null });
+    expect(await get(w, id, "admin2")).toMatchObject({ can: { decide: true }, blocker: null });
+    // The author is named but still a hiring manager: authorize ignores a named approver who isn't an active Admin.
+    const other = await sent(w);
+    await w.t.run(async (ctx) => {
+      const row = (await ctx.db.query("companySettings").withIndex("by_company", (q) => q.eq("companyId", w.ids.company)).collect())[0]!;
+      await ctx.db.patch(row._id, { jobRequestApproverId: w.ids.manager });
+    });
+    expect(await get(w, other, "admin")).toMatchObject({ can: { decide: true }, blocker: null });
+    await ok(decide(w, other, "decline", "Not this quarter.", "admin"));
+    expect((await get(w, other, "admin")).blocker).toBe(null);
   });
 });
 

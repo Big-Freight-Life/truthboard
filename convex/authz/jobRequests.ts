@@ -240,14 +240,17 @@ export type RequestsHome =
   | { state: "author"; companyId: Id<"companies">; requests: RequestRow[]; more: boolean }
   | { state: "decider"; companyId: Id<"companies">; canDecide: boolean; requests: RequestRow[]; more: boolean };
 
-/** How the page names a teammate: their work email, or "A former teammate" once they have left the company. */
+/**
+ * How the page names a teammate: their work email while they're an active member, or "A former teammate" once they
+ * have left (J1's removal keeps the membership row with status `removed`, so the row alone doesn't mean they're here).
+ */
 async function teammates(ctx: QueryCtx, companyId: Id<"companies">) {
   const names = new Map<string, string>();
   return async (userId: Id<"users">): Promise<string> => {
     const known = names.get(userId);
     if (known !== undefined) return known;
     const m = await ctx.db.query("memberships").withIndex("by_company_user", (q) => q.eq("companyId", companyId).eq("userId", userId)).first();
-    const name = m?.email ?? "A former teammate";
+    const name = (m && m.status === "active" ? m.email : undefined) ?? "A former teammate";
     names.set(userId, name);
     return name;
   };
@@ -287,6 +290,21 @@ export async function requestsHome(ctx: QueryCtx): Promise<RequestsHome> {
 export type RequestHistoryEntry = { at: number; actor: string; role: "Admin" | "Hiring manager"; action: HistoryAction; note: string | null };
 export type RequestJobLine = { id: Id<"jobs">; title: string; status: "Draft" | "Published" | "Closed" | "Filled" };
 
+/**
+ * Why no one can decide a request, for the deciders' note. `approver_wrote_it`: the company names an approver who is
+ * an active Admin and also wrote this request. They can't decide their own request and no other Admin may decide while
+ * they're named, so an Admin changes the approver in Settings (E1); the authorization rule itself doesn't change.
+ */
+export type RequestBlocker = "approver_wrote_it";
+
+/** True when the company's named approver (still an active Admin, so `authorize` holds every decision for them) wrote it. */
+async function approverWroteIt(ctx: QueryCtx, companyId: Id<"companies">, authorId: Id<"users">): Promise<boolean> {
+  const settings = await ctx.db.query("companySettings").withIndex("by_company", (q) => q.eq("companyId", companyId)).take(10);
+  if (!settings.some((row) => row.jobRequestApproverId === authorId)) return false;
+  const m = await ctx.db.query("memberships").withIndex("by_company_user", (q) => q.eq("companyId", companyId).eq("userId", authorId)).first();
+  return !!m && m.status === "active" && m.role === "admin";
+}
+
 export type RequestDetail = {
   id: Id<"jobRequests">;
   title: string;
@@ -311,6 +329,8 @@ export type RequestDetail = {
   /** What blocks sending it, for its author while they can edit it. */
   findings: RequestFinding[];
   can: { edit: boolean; withdraw: boolean; restart: boolean; decide: boolean };
+  /** For an Admin, when a request waiting for a decision can't be decided by anyone (see `RequestBlocker`). */
+  blocker: RequestBlocker | null;
 };
 
 const JOB_STATUS = (job: Doc<"jobs">): RequestJobLine["status"] =>
@@ -338,6 +358,7 @@ export async function readRequest(ctx: QueryCtx, capability: JobRequestReadCapab
   if (role === "admin" && row.status === "submitted" && row.authorId !== actorId) {
     decide = (await authorize(ctx, { op: "employer.jobRequest", companyId, access: "decide" })).allowed;
   }
+  const blocker: RequestBlocker | null = role === "admin" && row.status === "submitted" && !decide && await approverWroteIt(ctx, companyId, row.authorId) ? "approver_wrote_it" : null;
   const fields = fieldsOf(row);
   return {
     id: row._id, title: row.title, status: row.status, reason: row.reason, headcount: row.headcount, start: row.start, location: row.location,
@@ -345,5 +366,6 @@ export async function readRequest(ctx: QueryCtx, capability: JobRequestReadCapab
     payLabel: requestPayLabel(row.payMin, row.payMax, row.payPeriod), suggestions: fields.suggestions, author: await name(row.authorId), history, job, from,
     findings: edit ? requestFindings(fields) : [],
     can: { edit, withdraw: mine && isOpenRequest(row.status), restart: mine && isRestartableRequest(row.status), decide },
+    blocker,
   };
 }

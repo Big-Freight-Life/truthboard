@@ -81,3 +81,12 @@ export function requestErrorMessage(cause: unknown): string {
   const code = typeof data === 'string' ? data : null;
   return (code && Object.hasOwn(MESSAGES, code) && MESSAGES[code]) || 'Something went wrong. Try again.';
 }
+
+/** Why no one can decide a request (server `RequestBlocker`), and where an Admin fixes it. */
+export const BLOCKER_NOTE: Record<'approver_wrote_it', { text: string; link: string; href: string }> = {
+  approver_wrote_it: {
+    text: 'The named approver wrote this request, so no one can decide it. An Admin can change the approver in Settings.',
+    link: 'Change the approver',
+    href: '/recruiter/settings/approvals',
+  },
+};
