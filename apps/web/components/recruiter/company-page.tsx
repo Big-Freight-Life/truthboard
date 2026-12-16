@@ -51,7 +51,8 @@ export function CompanyPage() {
   const stage = companyStage(home.state === 'admin' ? home.company : null);
   const { mode } = home;
   // E1: only an Admin sees the Settings link; the server refuses Settings to anyone else whatever the link says.
-  const settingsLink = home.state === 'admin' ? <a className="rc-btn" href="/recruiter/settings/roles">Settings</a> : undefined;
+  // Q1: so does the Requests link (prototype `rqNavButton`); the request queue is an Admin page on the server gate.
+  const settingsLink = home.state === 'admin' ? <><a className="rc-btn quiet" href="/recruiter/requests">Requests</a><a className="rc-btn" href="/recruiter/settings/roles">Settings</a></> : undefined;
   return <Frame title="Admin & team" lead={stageLead(stage, mode)} actions={settingsLink}>
     <Stepper stage={stage} mode={mode} />
     {home.state === 'none' ? <div className="rc-split"><section className="rc-stack"><Invitations invitations={home.invitations} /><CreateForm canCreate={home.canCreate} blocked={home.blocked} email={home.email} mode={mode} runFor={home.runFor} /></section><aside className="rc-rail">{mode === 'multiple' && <ReviewRail />}</aside></div>

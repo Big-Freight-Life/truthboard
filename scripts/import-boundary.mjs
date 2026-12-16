@@ -46,6 +46,8 @@ export const PROTECTED = new Set([
   'invitations', 'companyReviewNotes',
   // J2: published job versions.
   'jobVersions',
+  // Q1: each job request's history (jobRequests is registered above, with Z1).
+  'jobRequestHistory',
   // I1: the once-per-browser open record and the candidate's invite for a job (inviteLinks is Z1's).
   'inviteOpens', 'candidateInvites',
 ]);

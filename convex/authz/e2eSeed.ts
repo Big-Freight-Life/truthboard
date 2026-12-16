@@ -140,6 +140,11 @@ async function removeCompanyFor(ctx: MutationCtx, domain: string) {
     // E1: the company's settings and its own audit log.
     for (const row of await ctx.db.query("companySettings").withIndex("by_company", (q) => q.eq("companyId", company._id)).collect()) await ctx.db.delete(row._id);
     for (const row of await ctx.db.query("companyAudit").withIndex("by_company", (q) => q.eq("companyId", company._id)).collect()) await ctx.db.delete(row._id);
+    // Q1: the company's job requests and their history.
+    for (const row of await ctx.db.query("jobRequests").withIndex("by_company_author_updated", (q) => q.eq("companyId", company._id)).collect()) {
+      for (const h of await ctx.db.query("jobRequestHistory").withIndex("by_request", (q) => q.eq("requestId", row._id)).collect()) await ctx.db.delete(h._id);
+      await ctx.db.delete(row._id);
+    }
     for (const job of await ctx.db.query("jobs").withIndex("by_company", (q) => q.eq("companyId", company._id)).collect()) {
       for (const row of await ctx.db.query("jobAccess").withIndex("by_job_user", (q) => q.eq("jobId", job._id)).collect()) await ctx.db.delete(row._id);
       for (const row of await ctx.db.query("jobVersions").withIndex("by_job", (q) => q.eq("jobId", job._id)).collect()) await ctx.db.delete(row._id);
@@ -217,6 +222,23 @@ export const seedCompany = internalMutation({
       await ctx.db.insert("companyReviewNotes", { companyId, from: "operator", action: "Needs info", text: "Please link a public page that names your hiring team.", at: now - 3_600_000 });
     }
     return { userId, companyId };
+  },
+});
+
+/**
+ * (Q1) A teammate in the company at `domain` (seed it first with `seedCompany`): the user leaves any other company and
+ * joins this one with `role`, so a test can sign in as a hiring manager, an Admin and a Recruiter of the same company.
+ */
+export const seedTeammate = internalMutation({
+  args: { subject: v.string(), email: v.string(), domain: v.string(), role: v.union(v.literal("admin"), v.literal("recruiter"), v.literal("hiring_manager")) },
+  handler: async (ctx, { subject, email, domain, role }) => {
+    assertSeedingAllowed();
+    const company = await ctx.db.query("companies").withIndex("by_domain", (q) => q.eq("domain", domain)).first();
+    if (!company) throw new ConvexError("seed the company first");
+    const userId = await seededUser(ctx, subject, "recruiter");
+    await leaveCompanies(ctx, userId);
+    await ctx.db.insert("memberships", { companyId: company._id, userId, role, status: "active", email, joinedAt: Date.now() - 86_400_000 });
+    return { userId, companyId: company._id };
   },
 });
 

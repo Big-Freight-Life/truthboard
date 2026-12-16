@@ -19,8 +19,8 @@ export type NeededRole = "Candidate" | "Recruiter" | "Admin" | "Hiring manager" 
 /** How the account is described on the access-denied page ("You’re signed in as a …"); `null`: no role chosen yet. */
 export type AccountLabel = "candidate" | "recruiter" | "admin" | "hiring manager" | "viewer" | "operator" | null;
 
-/** Recruiter-workspace pages that only an Admin opens (prototype `company`, `rsettings`). */
-export const ADMIN_PAGES = Object.freeze(["company", "rsettings"] as const);
+/** Recruiter-workspace pages that only an Admin opens (prototype `company`, `rsettings`; Q1 `reqs`, the request queue). */
+export const ADMIN_PAGES = Object.freeze(["company", "rsettings", "reqs"] as const);
 /** Pages that read candidate evidence: a suspended company can't open them (prototype `SYS_EVIDENCE_PAGES`). */
 export const EVIDENCE_PAGES = Object.freeze(["review", "saved", "compare", "results", "minbox", "mcompare"] as const);
 
@@ -73,8 +73,9 @@ export function accountWorkspace(role: GateFacts["role"], teamRole: TeamRole | n
 
 /** Where an account's workspace starts, or `null` while that workspace has no page yet. */
 export function workspaceHome(area: WorkspaceArea | null): string | null {
-  // TODO(HM1): the hiring manager workspace's first page.
   if (area === "candidate" || area === "recruiter" || area === "operator") return `/${area}`;
+  // Q1 opens the manager workspace with Requests. TODO(HM1): its Home (Shared with you) becomes the start.
+  if (area === "manager") return "/manager/requests";
   return null;
 }
 

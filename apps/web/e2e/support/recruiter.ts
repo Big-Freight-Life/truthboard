@@ -13,3 +13,8 @@ export async function signInAsRecruiter(page: Page, subject: string, email: stri
   const response = await page.request.post('/api/test-session', { data: { subject, email } });
   expect(response.ok()).toBe(true);
 }
+
+/** (Q1) Adds a teammate with this role to the company seeded at `domain` (local deployment only). */
+export function seedTeammate(subject: string, email: string, domain: string, role: 'admin' | 'recruiter' | 'hiring_manager') {
+  runSeed('seedTeammate', { subject, email, domain, role });
+}

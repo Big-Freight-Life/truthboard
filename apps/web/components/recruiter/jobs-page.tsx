@@ -6,6 +6,7 @@ import { useRouter } from 'next/navigation';
 import { useState, type FormEvent } from 'react';
 import { api } from '../../../../convex/_generated/api';
 import { CLOSE_REASON_COPY, STATUS_BADGE, countLabel, dateOf, jobErrorMessage, plural, type JobStatus } from '../../lib/recruiter/job-copy';
+import { useWorkspaceAccount } from '../workspace/workspace-account';
 import { Dialog, RecruiterFrame } from './frame';
 
 type Home = FunctionReturnType<typeof api.employer.jobs.home>;
@@ -22,6 +23,8 @@ export function JobsPage() {
   const home = useQuery(api.employer.jobs.home, {});
   const [creating, setCreating] = useState(false);
   const [closing, setClosing] = useState<JobRow | null>(null);
+  // Q1: the Requests link is for Admins (prototype `rqNavButton`); the server gate refuses the queue to anyone else.
+  const admin = useWorkspaceAccount()?.account?.as === 'admin';
   if (home === undefined) return <RecruiterFrame title="Jobs" lead="" current="jobs"><p className="rc-loading" role="status">Loading…</p></RecruiterFrame>;
   if (home.state !== 'jobs') {
     const [heading, text] = home.state === 'none'
@@ -32,7 +35,7 @@ export function JobsPage() {
     return <RecruiterFrame title="Jobs" lead="" current="jobs"><section className="rc-sheet"><h2>{heading}</h2><p className="rc-fine">{text}</p>{home.state === 'none' && <p><a className="rc-btn small" href="/recruiter/company">Open Admin &amp; team</a></p>}</section></RecruiterFrame>;
   }
   return <RecruiterFrame title="Jobs" lead="Each job has its own candidates, reveals and decisions." current="jobs"
-    actions={<button type="button" className="rc-btn primary" onClick={() => setCreating(true)}>+ New job</button>}>
+    actions={<>{admin && <a className="rc-btn quiet" href="/recruiter/requests">Requests</a>}<button type="button" className="rc-btn primary" onClick={() => setCreating(true)}>+ New job</button></>}>
     <div className="rc-job-list">
       {home.jobs.length === 0 && <div className="rc-empty"><strong>No jobs yet.</strong><span>Create a job to write its brief and choose its requirements.</span></div>}
       {home.jobs.map((job) => <JobRowView key={job.id} job={job} onClose={() => setClosing(job)} />)}
