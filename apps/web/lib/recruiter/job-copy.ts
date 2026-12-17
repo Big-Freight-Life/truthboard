@@ -66,6 +66,7 @@ const MESSAGES: Record<string, string> = {
   justification_too_long: 'Keep a justification to 300 characters.',
   justification_not_quoted: 'A justification must quote the job description word for word.',
   job_not_ready: 'Resolve the required items before publishing.',
+  company_closing: 'Your company is being closed, so jobs can’t be published.',
   job_closed: 'This job is closed. Reopen it as a draft to edit it.',
   close_in_progress: 'This job is still closing: earlier reveals and shares are being ended. Try again in a minute.',
   invalid_transition: 'That isn’t possible for this job right now. Refresh the page.',

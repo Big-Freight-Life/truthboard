@@ -4,6 +4,7 @@ import { useMutation, useQuery } from 'convex/react';
 import { useCallback, useEffect, useState } from 'react';
 import { api } from '../../../../convex/_generated/api';
 import type { Id } from '../../../../convex/_generated/dataModel';
+import { STATUS_FILTERS, STATUS_LABEL, jobsLeftOpenText, type CompanyStatus } from '../../lib/operator/companies-copy';
 import { operatorErrorMessage } from '../../lib/operator/error-code';
 import { notUsedText } from '../../lib/operator/instance-copy';
 import { OperatorHeader } from './operator-header';
@@ -13,27 +14,16 @@ type CompanyRow = {
   name: string;
   website?: string;
   domainVerified: boolean;
-  status: 'unreviewed' | 'approved' | 'rejected' | 'needs-info' | 'suspended';
+  status: CompanyStatus;
   revealQuota: number;
+  /** AC1 follow-up: a closed company's published jobs its closure couldn't close; null for any other company. */
+  jobsLeftOpen?: number | null;
 };
 
 type CompanyView = {
   company: CompanyRow;
   jobs: Array<{ id: Id<'jobs'>; status: string }>;
   memberships: { active: { admin: number; recruiter: number; viewer: number }; removed: number };
-};
-
-const FILTERS = [
-  ['unreviewed', 'Needs review'],
-  ['approved', 'Approved'],
-  ['rejected', 'Rejected'],
-  ['needs-info', 'Needs info'],
-  ['suspended', 'Suspended'],
-] as const;
-
-const STATUS_LABEL: Record<CompanyRow['status'], string> = {
-  unreviewed: 'Needs review', approved: 'Approved', rejected: 'Rejected',
-  'needs-info': 'Needs info', suspended: 'Suspended',
 };
 
 /**
@@ -69,6 +59,7 @@ function CompanyReview() {
   const setQuotaMutation = useMutation(api.authz.operatorCompanies.setQuota);
   const suspend = useMutation(api.authz.operatorCompanies.suspend);
   const reinstate = useMutation(api.authz.operatorCompanies.reinstate);
+  const closeJobLeftOpen = useMutation(api.authz.operatorCompanies.closeJobLeftOpen);
 
   const loadQueue = useCallback(async (status: CompanyRow['status']) => {
     setError('');
@@ -124,6 +115,8 @@ function CompanyReview() {
   // The optional message is the only text the company sees; the internal reason stays in the audit log.
   const companyMessage = toCompany.trim() ? toCompany : undefined;
   const canReview = detail?.company.status === 'unreviewed' || detail?.company.status === 'needs-info';
+  // AC1 follow-up: a closed company whose closure skipped a job: the operator closes it here.
+  const closedWithJobs = detail?.company.status === 'closed' && detail.jobs.some((job) => job.status === 'published');
   const statusClass = (status: CompanyRow['status']) => `operator-status status-${status.replace('-', '')}`;
 
   return <main className="operator-page">
@@ -132,7 +125,7 @@ function CompanyReview() {
       <div className="operator-title-row"><div><p className="operator-eyebrow">COMPANY OPERATIONS</p><h1>Company review</h1><p className="operator-subtitle">Review employer accounts and manage access limits.</p></div><span className="audit-note">Every read and change is audited</span></div>
       <p className="operator-privacy">Operators see company, job and membership-role metadata only. Candidate data is not available here.</p>
       <nav className="operator-filters" aria-label="Company status">
-        {FILTERS.map(([status, label]) => <button key={status} type="button" aria-pressed={filter === status} className={filter === status ? 'selected' : ''} onClick={() => { setFilter(status); setSelected(null); setDetail(null); setNotice(''); }}>
+        {STATUS_FILTERS.map(([status, label]) => <button key={status} type="button" aria-pressed={filter === status} className={filter === status ? 'selected' : ''} onClick={() => { setFilter(status); setSelected(null); setDetail(null); setNotice(''); }}>
           {label}{filter === status && <span>{companies.length}</span>}
         </button>)}
       </nav>
@@ -143,13 +136,17 @@ function CompanyReview() {
             <span className="company-row-top"><strong>{company.name}</strong><span className={statusClass(company.status)}>{STATUS_LABEL[company.status]}</span></span>
             <span className="company-row-meta">{company.website || 'Website not provided'}</span>
             <span className="company-row-meta">{company.domainVerified ? 'Domain verified' : 'Domain not verified'}</span>
+            {jobsLeftOpenText(company.jobsLeftOpen ?? null) && <span className="company-row-flag">{jobsLeftOpenText(company.jobsLeftOpen ?? null)}</span>}
           </button>) : <div className="operator-empty"><strong>{error === 'forbidden' ? 'Operator access required' : 'No companies in this view'}</strong><p>{error === 'forbidden' ? 'Sign in with an operator account to access company operations.' : 'Companies with this status will appear here.'}</p></div>}
         </section>
         <section className="operator-detail" aria-label="Company details">
           {detail ? <>
             <div className="detail-heading"><div><p className="operator-eyebrow">COMPANY</p><h2>{detail.company.name}</h2></div><span className={statusClass(detail.company.status)}>{STATUS_LABEL[detail.company.status]}</span></div>
             <dl className="metadata-grid"><div><dt>Website</dt><dd>{detail.company.website || 'Not provided'}</dd></div><div><dt>Domain</dt><dd>{detail.company.domainVerified ? 'Verified' : 'Not verified'}</dd></div><div><dt>Daily reveal quota</dt><dd>{detail.company.revealQuota}</dd></div><div><dt>Active memberships</dt><dd>Admins {detail.memberships.active.admin} · Recruiters {detail.memberships.active.recruiter} · Viewers {detail.memberships.active.viewer}</dd></div><div><dt>Removed memberships</dt><dd>{detail.memberships.removed}</dd></div></dl>
-            <div className="detail-section"><div className="section-heading"><h3>Jobs</h3><span>{detail.jobs.length}</span></div>{detail.jobs.length ? <ul className="job-list">{detail.jobs.map((job) => <li key={job.id}><span>Job record</span><span className="job-status">{job.status}</span></li>)}</ul> : <p className="muted-copy">No jobs on record.</p>}</div>
+            <div className="detail-section"><div className="section-heading"><h3>Jobs</h3><span>{detail.jobs.length}</span></div>{detail.jobs.length ? <ul className="job-list">{detail.jobs.map((job) => <li key={job.id}><span>Job record</span><span className="job-status">{job.status}</span>
+              {closedWithJobs && job.status === 'published' && <button type="button" className="job-close" disabled={busy || !trimmedReason} onClick={() => void runAction(() => closeJobLeftOpen({ companyId: selected!, jobId: job.id, reason }), 'Job closed.')}>Close job</button>}
+            </li>)}</ul> : <p className="muted-copy">No jobs on record.</p>}
+              {closedWithJobs && <p className="muted-copy">The company’s closure couldn’t close these jobs. Candidates can’t see them, as the company is closed. Close each one with an internal reason below.</p>}</div>
             <div className="detail-section action-section"><h3>Company actions</h3>
               {canReview && <div className="action-block"><p>Choose a review outcome.</p><div className="action-buttons"><button className="action-primary" disabled={busy || !trimmedReason} onClick={() => void runAction(() => review({ companyId: selected!, outcome: 'approved', reason, message: companyMessage }), 'Company approved.')}>Approve</button><button disabled={busy || !trimmedReason} onClick={() => void runAction(() => review({ companyId: selected!, outcome: 'needs-info', reason, message: companyMessage }), 'Information requested.')}>Needs info</button><button className="action-danger" disabled={busy || !trimmedReason} onClick={() => void runAction(() => review({ companyId: selected!, outcome: 'rejected', reason, message: companyMessage }), 'Company rejected.')}>Reject</button></div></div>}
               <div className="action-block quota-block"><label htmlFor="operator-quota">Daily reveal quota</label><div className="quota-entry"><input id="operator-quota" inputMode="numeric" type="number" step="1" value={quota} onChange={(event) => setQuota(event.target.value)} /><button disabled={busy || !selected || !trimmedReason} onClick={() => void runAction(() => setQuotaMutation({ companyId: selected!, quota: Number(quota), reason }), 'Quota updated.')}>Update quota</button></div><p className="muted-copy">The service checks the permitted quota range.</p></div>

@@ -103,6 +103,11 @@ export async function candidateGate(
   ctx: QueryCtx,
   scope: { companyId: Id<"companies">; jobId: Id<"jobs">; candidateId: Id<"users"> },
 ): Promise<DenyReason | null> {
+  // AC1 follow-up: a closed company's jobs show no one, whatever the candidate's own state. A job its closure skipped
+  // stays published until the operator closes it, so every candidate read stops here rather than at the job.
+  const company = await ctx.db.get(scope.companyId);
+  if (!company) return "company_not_found";
+  if (company.status === "closed") return "company_closed";
   const candidate = await ctx.db.get(scope.candidateId);
   if (!candidate || candidate.role !== "candidate") return "candidate_not_found";
   const settings = await ctx.db.query("candidateSettings").withIndex("by_user", (q) => q.eq("userId", scope.candidateId)).unique();
@@ -118,9 +123,8 @@ export async function candidateGate(
     .first();
   if (block) return "candidate_blocks_company";
   // C4: a block by typed name covers whichever company has that name now, including one created after the block.
-  const company = await ctx.db.get(scope.companyId);
-  const nameKey = company ? companyNameKey(company.name) : "";
-  if (!company || nameKey.length === 0) return "company_not_found";
+  const nameKey = companyNameKey(company.name);
+  if (nameKey.length === 0) return "company_not_found";
   const nameBlock = await ctx.db
     .query("nameBlocks")
     .withIndex("by_candidate_key", (q) => q.eq("candidateId", scope.candidateId).eq("nameKey", nameKey))

@@ -81,6 +81,7 @@ describe('company settings copy (E1)', () => {
     expect(auditHeadline({ area: 'data', action: 'data.closure_ran', changes: [{ field: 'jobsClosed', from: '0', to: '3' }] })).toBe('Closed the company: 3 published jobs closed');
     expect(auditHeadline({ area: 'data', action: 'data.closure_started', changes: [] })).toBe('Started closing the company');
     expect(auditHeadline({ area: 'data', action: 'data.closure_job_skipped', changes: [] })).toBe('Skipped a job the closure couldn’t close');
+    expect(auditHeadline({ area: 'data', action: 'data.closure_job_closed', changes: [] })).toBe('Truthboard closed a job the closure left open');
     for (const code of ['session_length_invalid', 'domain_unverified', 'admin_must_meet_policy', 'export_required', 'name_mismatch', 'closure_scheduled', 'closure_not_scheduled', 'closure_started', 'company_suspended']) {
       expect(settingsErrorCode({ data: code }), code).toBe(code);
       expect(settingsErrorMessage({ data: code }), code).not.toBe(settingsErrorMessage({ data: 'unknown' }));

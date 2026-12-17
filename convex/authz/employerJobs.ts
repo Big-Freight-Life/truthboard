@@ -174,7 +174,7 @@ export async function saveJobDraft(
 /**
  * Publish (a draft) or Update job (a published job with edits): refused while any must-fix finding stands, then one new
  * insert-only version with the suggestions left open. The capability is `access: "publish"`, which authz gives only to
- * an approved, domain-verified company.
+ * an approved, domain-verified company. Refused with `company_closing` while the company's closure is running (AC1).
  */
 export async function publishJob(ctx: MutationCtx, capability: JobPublishCapability, jobId: Id<"jobs">): Promise<{ version: number }> {
   const { actorId, companyId } = publishCapability(capability);
@@ -182,6 +182,9 @@ export async function publishJob(ctx: MutationCtx, capability: JobPublishCapabil
   const updating = job.status === "published";
   if (job.status === "closed" || (updating && !job.dirty)) fail("invalid_transition");
   if (publishProblems(job.draft).length > 0) fail("job_not_ready");
+  // AC1 follow-up: once the company's closure is running it closes every published job, so nothing new goes live.
+  const closure = await ctx.db.query("companyClosures").withIndex("by_company", (q) => q.eq("companyId", companyId)).order("desc").first();
+  if (closure?.status === "running") fail("company_closing");
   const version = job.publishedVersion === undefined ? 1 : nextVersion(job.publishedVersion, "job version");
   const now = Date.now();
   const findings = jobFindings(job.draft).filter((f) => !f.required).map((f) => f.id);

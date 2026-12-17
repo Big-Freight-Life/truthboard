@@ -62,5 +62,9 @@ separate reviewer agent and Ray's sign-off.
 - The real provider's session claims, session revocation and sign-in methods (F1): its adapter must pass the AC1
   `sessions` and `factors` contract tests, and its webhooks must keep `signInMethods` (convex/authz) up to date when a
   person changes a method in the provider's own screens. Until F1 a real-provider employer session fails closed.
+- F1 acceptance item (build plan F1 row): two-step is turned off at the provider only after Truthboard's record
+  re-check passes (`checkFactorChange`, then `recordFactorChange`), turned back on at the provider if the record is
+  refused, and the provider's webhook applies the same rule (the company's two-step policy and last-Admin rule) before it
+  updates `signInMethods`.
 - Invitations are kept and accepted in `convex/authz` (J1, `invitations`). Mirroring them to the real provider's
   organizations and invite emails arrives with F1.

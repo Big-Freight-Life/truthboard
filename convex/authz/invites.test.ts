@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "../_generated/api";
 import type { Id } from "../_generated/dataModel";
 import { jobRowFields, starterDraft } from "./employerJobs";
+import { authorize } from "./index";
 import { INVITE_OPEN_SECRET_MIN, OWN_INVITES_SHOWN, PUBLIC_TEST_OPEN_SECRET, SHARED_GATE_CHECKS } from "./invites";
 import { buildRolesWorld, insertUser, setMembership, who, type RolesWorld } from "./world.test-helper";
 
@@ -754,5 +755,58 @@ describe("the candidate's own invites", () => {
     const data = await as(w, "candidate").query(api.candidate.exportData.exportData, {});
     expect(data.invites[0]).toMatchObject({ jobTitle: "Support Automation Engineer" });
     expect(JSON.stringify(data)).not.toContain("Unpublished working title");
+  });
+});
+
+describe("AC1 follow-up: a job left open on a closed company opens nothing", () => {
+  /**
+   * A closure skips a job it can't close (AC1, companyClosure.ts), so a closed company can keep a published job until
+   * the operator closes it. Nothing about that job may reach candidates or the public meanwhile.
+   */
+  async function leftOpen() {
+    const w = await world();
+    const code = await plainCode(w);
+    const { inviteId } = await start(w, code);
+    await approveSample(w, w.ids.candidate);
+    await approveSample(w, w.ids.otherCandidate);
+    await w.t.run((ctx) => ctx.db.patch(w.ids.company, { status: "closed" }));
+    expect((await w.t.run((ctx) => ctx.db.get(w.ids.job)))?.status).toBe("published");
+    return { w, code, inviteId };
+  }
+
+  it("the public invite page shows it as inactive, with no job details", async () => {
+    const { w, code } = await leftOpen();
+    expect(await page(w, code)).toEqual({ state: "inactive" });
+    expect(await anon(w).query(api.invite.page.referrer, { code })).toBeNull();
+  });
+
+  it("no candidate can start an invite or share with it", async () => {
+    const { w, code, inviteId } = await leftOpen();
+    expect(await outcome(start(w, code, "candidate2"))).toBe("invite_inactive");
+    expect(await outcome(share(w, inviteId))).toBe("invite_inactive");
+    const row = await w.t.run((ctx) => ctx.db.get(inviteId as Id<"candidateInvites">));
+    expect(row?.shared).toBe(false);
+    // The candidate's own list shows it closed; stopping a share always works.
+    expect((await invites(w))[0]).toMatchObject({ open: false, shared: false });
+    expect(await outcome(share(w, inviteId, false))).toBe("ok");
+  });
+
+  it("no one at the company can read candidates for it (the company is read-locked)", async () => {
+    const { w } = await leftOpen();
+    for (const op of ["employer.maskedCandidates", "employer.maskedCandidate", "employer.candidateRequest"] as const) {
+      const decision = await as(w, "recruiter").run((ctx) =>
+        authorize(ctx, op === "employer.maskedCandidates" ? { op, jobId: w.ids.job } : { op, jobId: w.ids.job, candidateId: w.ids.candidate }),
+      );
+      expect(decision.allowed, op).toBe(false);
+    }
+  });
+
+  it("the candidate gate refuses it for every candidate, whatever their own state", async () => {
+    const { w } = await leftOpen();
+    const { candidateGate } = await import("./index");
+    for (const candidateId of [w.ids.candidate, w.ids.otherCandidate]) {
+      const reason = await w.t.run((ctx) => candidateGate(ctx, { companyId: w.ids.company, jobId: w.ids.job, candidateId }));
+      expect(reason).toBe("company_closed");
+    }
   });
 });

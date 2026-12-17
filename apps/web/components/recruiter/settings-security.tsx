@@ -4,7 +4,7 @@ import { useMutation, useQuery } from 'convex/react';
 import { useState, type FormEvent } from 'react';
 import { api } from '../../../../convex/_generated/api';
 import type { Id } from '../../../../convex/_generated/dataModel';
-import { ROLE_NAME, SESSION_LENGTHS, gapText, sessionLengthLabel } from '../../lib/recruiter/account-copy';
+import { GAPS_EMAIL_HINT, ROLE_NAME, SESSION_LENGTHS, gapText, sessionLengthLabel } from '../../lib/recruiter/account-copy';
 import { dateOf } from '../../lib/recruiter/company-copy';
 import { settingsErrorMessage } from '../../lib/recruiter/settings-copy';
 
@@ -65,6 +65,7 @@ function SecurityForm({ companyId, view }: { companyId: CompanyId; view: NonNull
         </div>)}</div>
         <p className="rc-fine">Until they fix it in Your account, they can’t open your company’s jobs or candidates.</p>
       </>}
+      <p className="rc-fine" data-testid="gaps-email-hint">{GAPS_EMAIL_HINT}</p>
     </section>
   </>;
 }

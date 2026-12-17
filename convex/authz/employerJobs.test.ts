@@ -591,3 +591,57 @@ describe("reading jobs", () => {
     expect(home.jobs).toEqual([{ id, status: "draft", title: NEW_JOB.title }]);
   });
 });
+
+describe("AC1 follow-up: publishing while the company's closure is running", () => {
+  /** A closure of the company in `status`, as AC1's scheduler and runner leave it. */
+  const closureIn = (w: World, status: "scheduled" | "running" | "cancelled") =>
+    w.t.run((ctx) =>
+      ctx.db.insert("companyClosures", { companyId: w.ids.company, status, requestedAt: 1, requestedBy: w.ids.admin, effectiveAt: 2, ...(status === "running" ? { startedAt: 3 } : {}) }),
+    );
+
+  it("refuses to publish a draft with company_closing once the closure is running, and publishes nothing", async () => {
+    const w = await buildJobsWorld();
+    const id = await create(w);
+    await closureIn(w, "running");
+    const before = await audit(w);
+    expect(await outcome(publish(w, id))).toBe("company_closing");
+    expect(await job(w, id)).toMatchObject({ status: "draft" });
+    expect(await versions(w, id)).toEqual([]);
+    expect(await audit(w)).toEqual(before);
+  });
+
+  it("refuses to update a published job while the closure is running (no new version)", async () => {
+    const w = await buildJobsWorld();
+    const id = await create(w);
+    await ok(publish(w, id));
+    await ok(save(w, id, { ...(await draftOf(w, id)), city: "Dallas" }));
+    await closureIn(w, "running");
+    expect(await outcome(publish(w, id))).toBe("company_closing");
+    expect((await versions(w, id)).map((v) => v.version)).toEqual([1]);
+    expect(await job(w, id)).toMatchObject({ status: "published", dirty: true, publishedVersion: 1 });
+  });
+
+  it("still publishes while a closure is only scheduled (it can be cancelled), or after one was cancelled", async () => {
+    for (const status of ["scheduled", "cancelled"] as const) {
+      const w = await buildJobsWorld();
+      const id = await create(w);
+      await closureIn(w, status);
+      expect(await outcome(publish(w, id)), status).toBe("ok");
+    }
+  });
+
+  it("only the company's own running closure counts", async () => {
+    const w = await buildJobsWorld();
+    const id = await create(w);
+    await w.t.run((ctx) => ctx.db.insert("companyClosures", { companyId: w.ids.other, status: "running", requestedAt: 1, requestedBy: w.ids.rival, effectiveAt: 2, startedAt: 3 }));
+    expect(await outcome(publish(w, id))).toBe("ok");
+  });
+
+  it("goes by the company's latest closure: a running one is refused even after an older cancelled one", async () => {
+    const w = await buildJobsWorld();
+    const id = await create(w);
+    await w.t.run((ctx) => ctx.db.insert("companyClosures", { companyId: w.ids.company, status: "cancelled", requestedAt: 1, requestedBy: w.ids.admin, effectiveAt: 2 }));
+    await w.t.run((ctx) => ctx.db.insert("companyClosures", { companyId: w.ids.company, status: "running", requestedAt: 5, requestedBy: w.ids.admin, effectiveAt: 6, startedAt: 7 }));
+    expect(await outcome(publish(w, id))).toBe("company_closing");
+  });
+});

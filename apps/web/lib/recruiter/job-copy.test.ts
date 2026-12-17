@@ -28,6 +28,7 @@ describe('job copy', () => {
   it('maps server refusals to plain messages and never shows a raw code', () => {
     expect(jobErrorMessage({ data: 'job_not_ready' })).toBe('Resolve the required items before publishing.');
     expect(jobErrorMessage({ data: 'title_required' })).toBe('Enter a job title.');
+    expect(jobErrorMessage({ data: 'company_closing' })).toBe('Your company is being closed, so jobs can’t be published.');
     expect(jobErrorMessage({ data: 'something_new' })).toBe('Something went wrong. Try again.');
     expect(jobErrorMessage(new Error('boom'))).toBe('Something went wrong. Try again.');
   });

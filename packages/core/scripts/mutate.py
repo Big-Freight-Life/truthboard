@@ -1504,7 +1504,7 @@ MC = [
     # C4: consent gate, name blocks, the candidate's own account, access log, blocks and export
     ("convex/authz/index.ts", '  if (!readyForEmployers({ consent: settings?.consent, rightsAttestedAt: settings?.rightsAttestedAt })) return "consent_not_in_force";\n', ""),
     ("convex/authz/index.ts", 'if (nameBlock) return "candidate_blocks_company";', ""),
-    ("convex/authz/index.ts", 'const nameKey = company ? companyNameKey(company.name) : "";', 'const nameKey = company ? company.name : "";'),
+    ("convex/authz/index.ts", 'const nameKey = companyNameKey(company.name);', 'const nameKey = company.name;'),
     ("convex/authz/index.ts", '.eq("candidateId", scope.candidateId).eq("nameKey", nameKey))', '.eq("candidateId", scope.candidateId))'),
     ("convex/authz/candidate.ts", "return { candidateId: decision.capability.actor.userId, capability: decision.capability };", "return { candidateId: decision.capability.actor.userId, capability: { ...decision.capability, candidateId: undefined } as unknown as Capability<\"candidate.self\"> };"),
     ("convex/authz/candidateAccount.ts", "    onboarded: profile !== null && rightsAttestedAt !== null,", "    onboarded: rightsAttestedAt !== null,"),
@@ -1637,9 +1637,9 @@ MC = [
     ("convex/authz/operatorCompanies.ts", "...(message ? { text: message } : {})", "text: message ?? \"\""),
     ("convex/authz/operatorCompanies.ts", '    if (company.submittedAt === undefined) throw new ConvexError("not_submitted");\n', ""),
     ("convex/authz/operatorCompanies.ts", '    if (!company.domainVerified) throw new ConvexError("domain_unverified");\n', ""),
-    ("convex/authz/operatorCompanies.ts", "      .filter((company) => !AWAITING_REVIEW.has(company.status) || company.submittedAt !== undefined || single)\n", ""),
+    ("convex/authz/operatorCompanies.ts", "      if (AWAITING_REVIEW.has(company.status) && company.submittedAt === undefined && !single) continue;\n", ""),
     # (re-review A) only the statuses awaiting review need a submission; approved, rejected and suspended always list
-    ("convex/authz/operatorCompanies.ts", "      .filter((company) => !AWAITING_REVIEW.has(company.status) || company.submittedAt !== undefined || single)", "      .filter((company) => company.submittedAt !== undefined || single)"),
+    ("convex/authz/operatorCompanies.ts", "if (AWAITING_REVIEW.has(company.status) && company.submittedAt === undefined && !single) continue;", "if (company.submittedAt === undefined && !single) continue;"),
     ("convex/authz/operatorCompanies.ts", 'const AWAITING_REVIEW: ReadonlySet<string> = new Set(["unreviewed", "needs-info"]);', 'const AWAITING_REVIEW: ReadonlySet<string> = new Set(["unreviewed"]);'),
     ("convex/authz/operatorCompanies.ts", 'const AWAITING_REVIEW: ReadonlySet<string> = new Set(["unreviewed", "needs-info"]);', 'const AWAITING_REVIEW: ReadonlySet<string> = new Set(["needs-info"]);'),
     # IN1: instance settings (convex/authz/instance.ts)
@@ -1774,7 +1774,7 @@ MC = [
     ("convex/authz/operatorCompanies.ts", '      if (outcome !== "rejected" || company.domainVerified) throw new ConvexError("single_company_instance");', '      if (company.domainVerified) throw new ConvexError("single_company_instance");'),
     ("convex/authz/operatorCompanies.ts", '      if (!toCompany) throw new ConvexError("message_required");\n', ""),
     ("convex/authz/operatorCompanies.ts", '    if (!single) {\n      if (company.submittedAt === undefined)', '    if (true) {\n      if (company.submittedAt === undefined)'),
-    ("convex/authz/operatorCompanies.ts", '|| company.submittedAt !== undefined || single)', '|| company.submittedAt !== undefined)'),
+    ("convex/authz/operatorCompanies.ts", '&& company.submittedAt === undefined && !single) continue;', '&& company.submittedAt === undefined) continue;'),
     ("convex/authz/companies.ts", '    const closed = await singleModeSetupClosed(ctx);', '    const closed = false;'),
     # IN1: the operator e2e seed keeps every gate and adds the fixture companies once; the company page gets the mode
     ("convex/authz/e2eSeed.ts", '    assertSeedingAllowed();\n    const userId = await seededUser(ctx, subject, "operator");', '    const userId = await seededUser(ctx, subject, "operator");'),
@@ -2122,6 +2122,21 @@ MC = [
     ('convex/authz/companyClosure.ts', 'const note = skipped > 0 ?', 'const note = skipped >= 0 ?'),
     # Nit B) Provider passkey names are cleaned and capped.
     ('convex/authz/accountSecurity.ts', 'name: cleanPasskeyName(p.name)', 'name: p.name'),
+    # AC1 follow-up: no publishing while the closure runs; a closed company's left-open jobs reach no candidate; the
+    # operator closes them.
+    ('convex/authz/employerJobs.ts', 'if (closure?.status === "running") fail("company_closing");', ''),
+    ('convex/authz/employerJobs.ts', 'if (closure?.status === "running") fail("company_closing");', 'if (closure?.status === "scheduled") fail("company_closing");'),
+    ('convex/authz/employerJobs.ts', 'q.eq("companyId", companyId)).order("desc").first();\n  if (closure?.status === "running")', 'q.eq("companyId", companyId)).first();\n  if (closure?.status === "running")'),
+    ('convex/authz/index.ts', '  if (company.status === "closed") return "company_closed";\n', ''),
+    ('convex/authz/operatorCompanies.ts', 'jobsLeftOpen: company.status === "closed" ? await jobsLeftOpen(ctx, company._id) : null,', 'jobsLeftOpen: await jobsLeftOpen(ctx, company._id),'),
+    ('convex/authz/operatorCompanies.ts', 'q.eq("companyId", companyId).eq("status", "published")).take(JOBS_LEFT_OPEN_CAP);', 'q.eq("companyId", companyId)).take(JOBS_LEFT_OPEN_CAP);'),
+    ('convex/authz/operatorCompanies.ts', 'if (company.status !== "closed" || !job ||', 'if (!job ||'),
+    ('convex/authz/operatorCompanies.ts', '|| job.companyId !== companyId ||', '||'),
+    ('convex/authz/operatorCompanies.ts', '|| job.status !== "published") throw new ConvexError("invalid_transition");', ') throw new ConvexError("invalid_transition");'),
+    ('convex/authz/operatorCompanies.ts', '    const why = requireReason(reason);\n    const company = (await ctx.db.get(companyId))!;\n    const job', '    const why = reason;\n    const company = (await ctx.db.get(companyId))!;\n    const job'),
+    ('convex/authz/operatorCompanies.ts', '    await closePublishedJob(ctx, actor.userId, jobId, "other");\n', ''),
+    ('convex/authz/operatorCompanies.ts', 'action: "company.closure.job_closed", targetKind: "job", targetId: jobId, reason: why', 'action: "company.closure.job_closed", targetKind: "job", targetId: jobId'),
+    ('convex/authz/operatorCompanies.ts', 'action: "data.closure_job_closed", changes:', 'action: "data.closure_job_skipped", changes:'),
 ]
 
 # Egress package mutations (J1 review): the DNS TXT lookup's name rules and limits. Run from packages/egress.
