@@ -7,6 +7,7 @@ import { inputsHashFor, viewHashFor } from "../candidate/hashes";
 import { assertStandInAllowed, realIssuerConfigured, STAND_IN_ISSUER } from "../identity/authProviders";
 import { findLink } from "../identity/resolveSession";
 import { clearRatingsForE2e, pauseRatingsForE2e } from "./aiRatings";
+import { clearJudgmentForE2e } from "./judgment";
 import { jobRowFields, starterDraft } from "./employerJobs";
 import { endMaintenanceForE2e, resetToMultipleForE2e } from "./instance";
 import { appendAccess } from "./logs";
@@ -430,5 +431,17 @@ export const seedAccountSecurity = internalMutation({
       await ctx.db.insert("signInSessions", { provider: "stand-in", sessionId: `e2e-other-${now}`, userId, startedAt: now - 3_600_000, device: "Safari on iPhone", createdAt: now });
     }
     return null;
+  },
+});
+
+/**
+ * (JM1) The Judgment model e2e's setup and cleanup: the code defaults, question set v1 live, no draft and no examples,
+ * as on a new instance (local deployment only). The spec also clears the pause its changes set (`clearRatings`).
+ */
+export const clearJudgment = internalMutation({
+  args: {},
+  handler: async (ctx) => {
+    assertSeedingAllowed();
+    return { removed: await clearJudgmentForE2e(ctx) };
   },
 });

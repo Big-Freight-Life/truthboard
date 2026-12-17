@@ -1,6 +1,21 @@
 import { defineTable } from "convex/server";
 import { v } from "convex/values";
 
+// JM1: one wording per typed question of the question set (core QUESTION_KEYS; judgment.test.ts keeps them equal).
+const questionWordingValidator = v.object({
+  excerptSupportsClaim: v.string(),
+  ageWording: v.string(),
+  contradiction: v.string(),
+  vagueRequirement: v.string(),
+  missingPayRange: v.string(),
+  evidencePresent: v.string(),
+  rubricRating: v.string(),
+  recommendsAction: v.string(),
+  judgesPerson: v.string(),
+  ranksPerson: v.string(),
+  namesProtectedCharacteristic: v.string(),
+});
+
 /** E1: a saved template text (subject up to 120 code points, intro up to 600), checked by core `templateProblem`. */
 const savedTemplate = v.object({ subject: v.string(), intro: v.string() });
 
@@ -533,6 +548,50 @@ export const authzTables = {
     auditedOn: v.optional(v.number()),
     auditRecordedBy: v.optional(v.id("users")),
     auditRecordedAt: v.optional(v.number()),
+    updatedAt: v.number(),
+  }),
+
+  // JM1: the Judgment model settings. One row at most (two or more: the oldest is used and the rest are removed on the
+  // next write); no row means the code defaults. No key field: a provider's key is read from the server environment by
+  // packages/judgment only. Written only by convex/authz/judgment.ts.
+  judgmentConfig: defineTable({
+    provider: v.string(),
+    model: v.string(),
+    yes: v.number(),
+    no: v.number(),
+    dailyCap: v.number(),
+    monthlyBudget: v.number(),
+    updatedBy: v.union(v.id("users"), v.literal("system")),
+    updatedAt: v.number(),
+  }),
+
+  // JM1: question set versions after v1 (v1 is in code). One draft at most; publishing makes it the live version and
+  // archives the one before. Questions are typed (fixed keys); only their wording and the five generic anchors are
+  // operator-written. Each published version keeps its change note and its evaluation result. Written only by
+  // convex/authz/judgment.ts.
+  questionSets: defineTable({
+    status: v.union(v.literal("draft"), v.literal("live"), v.literal("archived")),
+    version: v.number(),
+    questions: questionWordingValidator,
+    anchors: v.array(v.string()),
+    changeNote: v.optional(v.string()),
+    evaluation: v.optional(v.object({ passed: v.number(), total: v.number() })),
+    createdBy: v.id("users"),
+    createdAt: v.number(),
+    updatedAt: v.number(),
+    publishedBy: v.optional(v.id("users")),
+    publishedAt: v.optional(v.number()),
+  }).index("by_status_version", ["status", "version"]),
+
+  // JM1: the operator's synthetic evaluation examples, beside the starter set in code. Synthetic only: every row is
+  // marked `synthetic: true` and never holds candidate data. Written only by convex/authz/judgment.ts.
+  evaluationCases: defineTable({
+    question: v.string(),
+    input: v.string(),
+    expect: v.string(),
+    synthetic: v.literal(true),
+    createdBy: v.id("users"),
+    createdAt: v.number(),
     updatedAt: v.number(),
   }),
 
