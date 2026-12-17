@@ -34,8 +34,11 @@ export function accountErrorMessage(value: unknown): string {
   return MESSAGES.unknown!;
 }
 
-/** (AC1 follow-up) Under the gaps list: which email it checks. */
-export const GAPS_EMAIL_HINT = '';
+/**
+ * (AC1 follow-up) Under the gaps list: it reads each teammate's work email on record, but domain-only is a sign-in
+ * rule, so access is decided by the email each session signed in with.
+ */
+export const GAPS_EMAIL_HINT = 'This list checks each teammate’s work email on record. Access checks the email each session signed in with, so the two can differ.';
 
 /** Why a teammate doesn't meet the security policy, as the prototype's gap list words it (from their email on record). */
 export function gapText(gap: 'two_step_off' | 'email_off_domain', domain: string | null): string {

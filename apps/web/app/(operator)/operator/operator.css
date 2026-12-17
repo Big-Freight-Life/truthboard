@@ -74,3 +74,9 @@
 .jm-table td.jm-input{white-space:normal;min-width:260px}
 .jm-check{display:flex;gap:8px;align-items:flex-start;font-size:13px;margin:8px 0}
 .jm-paused{border-left:4px solid #b54708}
+
+/* AC1 follow-up: a closed company that still has published jobs, and the operator's Close job button. */
+.company-row-flag{display:block;margin-top:6px;font-size:12px;font-weight:650;color:#9f372d}
+.job-list li{align-items:center}
+.job-close{margin-left:8px;min-height:30px;padding:0 10px;border:1px solid #d8dde3;border-radius:9px;background:#fff;color:#a1352b;font-size:12px;font-weight:650}
+.job-close:disabled{opacity:.55;cursor:not-allowed}

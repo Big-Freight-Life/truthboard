@@ -189,6 +189,7 @@ export function auditHeadline(entry: AuditEntryText): string {
     case 'data.closure_cancelled': return 'Cancelled the company closure';
     case 'data.closure_started': return 'Started closing the company';
     case 'data.closure_job_skipped': return 'Skipped a job the closure couldn’t close';
+    case 'data.closure_job_closed': return 'Truthboard closed a job the closure left open';
     case 'data.closure_ran': return `Closed the company: ${change(changes, 'jobsClosed')?.to ?? '0'} published jobs closed`;
     default:
       if (action.startsWith('company.review.')) return STATUS_HEADLINE[action.slice('company.review.'.length)] ?? 'The company’s review status changed';

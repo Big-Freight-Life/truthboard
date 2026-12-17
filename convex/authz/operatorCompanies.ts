@@ -5,6 +5,7 @@ import { mutation, type MutationCtx } from "../_generated/server";
 import { FORBIDDEN, type RequestFor } from "./contract";
 import { authorize } from "./index";
 import { appendCompanyAudit } from "./companyAudit";
+import { closePublishedJob } from "./employerJobs";
 import { appendAudit } from "./logs";
 import { companyApprovalRoute, instanceMode } from "./instance";
 
@@ -13,6 +14,12 @@ import { companyApprovalRoute, instanceMode } from "./instance";
  * writes its audit entry in one transaction; a refusal changes and logs nothing. Operator READS are mutations
  * only because each read must leave an audit entry. Nothing here touches candidate data.
  */
+
+/**
+ * (AC1 follow-up) How many published jobs left on a closed company the queue counts, per company: a bounded read.
+ * A closure skips a job only after failing to close it three times, so a real count is tiny.
+ */
+export const JOBS_LEFT_OPEN_CAP = 100;
 
 /** PROVISIONAL bounds for a company's daily reveal quota. Ray to confirm. */
 export const REVEAL_QUOTA_BOUNDS = { min: 0, max: 50 } as const;
@@ -50,6 +57,11 @@ function requireReason(reason: string): string {
   return trimmed;
 }
 
+async function jobsLeftOpen(ctx: MutationCtx, companyId: Id<"companies">): Promise<number> {
+  const published = await ctx.db.query("jobs").withIndex("by_company_status", (q) => q.eq("companyId", companyId).eq("status", "published")).take(JOBS_LEFT_OPEN_CAP);
+  return published.length;
+}
+
 export const queue = mutation({
   args: { status: v.optional(status) },
   handler: async (ctx, { status: wanted }) => {
@@ -65,18 +77,22 @@ export const queue = mutation({
     // (J1) A company waiting for review (unreviewed, needs-info) is listed once its Admin submitted it (verified domain,
     // a published job). Approved, rejected and suspended companies are always listed, submitted or not (e.g. approved
     // automatically on a single-company instance), so the operator can always reach Suspend and Reinstate.
-    return companies
-      .filter((company) => !AWAITING_REVIEW.has(company.status) || company.submittedAt !== undefined || single)
-      .map((company) => ({
+    const rows = [];
+    for (const company of companies) {
+      if (AWAITING_REVIEW.has(company.status) && company.submittedAt === undefined && !single) continue;
+      rows.push({
         id: company._id,
         name: company.name,
         website: company.website,
         domainVerified: company.domainVerified,
         status: company.status,
         revealQuota: company.revealQuota,
-        // (AC1 follow-up) A closed company's published jobs its closure couldn't close; null for any other company.
-        jobsLeftOpen: null as number | null,
-      }));
+        // (AC1 follow-up) A closed company's published jobs its closure couldn't close, for the operator to close;
+        // null for any other company (its published jobs are simply open).
+        jobsLeftOpen: company.status === "closed" ? await jobsLeftOpen(ctx, company._id) : null,
+      });
+    }
+    return rows;
   },
 });
 
@@ -196,12 +212,21 @@ export const reinstate = mutation({
 
 /**
  * (AC1 follow-up) Closes a published job that a company's self-serve closure skipped (it failed to close it three
- * times), through the usual close path. Only for a closed company's own published job; the reason is required.
+ * times), through the usual close path: its reveals, shares and invite shares end, as for any close. Only for a closed
+ * company's own published job; anything else is `invalid_transition`. The internal reason goes to the audit log only;
+ * the company's own log says Truthboard closed the job. Candidates never saw the job meanwhile: authz refuses every
+ * candidate read for a closed company (`candidateGate`, `jobOpenForCandidates`, I1's `inviteLive`).
  */
 export const closeJobLeftOpen = mutation({
   args: { companyId: v.id("companies"), jobId: v.id("jobs"), reason: v.string() },
-  handler: async (ctx, { companyId }) => {
-    await operatorOnly(ctx, { op: "operator.manageCompany", companyId });
-    throw new ConvexError("not_implemented");
+  handler: async (ctx, { companyId, jobId, reason }) => {
+    const actor = await operatorOnly(ctx, { op: "operator.manageCompany", companyId });
+    const why = requireReason(reason);
+    const company = (await ctx.db.get(companyId))!;
+    const job = await ctx.db.get(jobId);
+    if (company.status !== "closed" || !job || job.companyId !== companyId || job.status !== "published") throw new ConvexError("invalid_transition");
+    await closePublishedJob(ctx, actor.userId, jobId, "other");
+    await appendAudit(ctx, { actorId: actor.userId, action: "company.closure.job_closed", targetKind: "job", targetId: jobId, reason: why });
+    await appendCompanyAudit(ctx, { companyId, area: "data", action: "data.closure_job_closed", changes: [{ field: "job", from: "published", to: "closed" }] });
   },
 });

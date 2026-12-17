@@ -304,7 +304,8 @@ function fromProvider(methods: SignInMethodsView): SignInMethodsView {
  * who can act this way. Refused here, the provider has already made its change while Truthboard keeps two-step on:
  * TODO(F1): the real adapter asks the provider only after this check passes, restores two-step when the record is
  * refused, and the provider's webhooks (which also refresh this record when a person changes a method in the
- * provider's own screens) apply the same rule, or hand the account to the operator's recovery path.
+ * provider's own screens) apply the same rule, or hand the account to the operator's recovery path. This is an F1
+ * acceptance item in docs/codex-build-plan.md (F1 row) and convex/identity/README.md.
  */
 export async function recordFactorChange(ctx: MutationCtx, change: FactorChange, after: SignInMethodsView | null): Promise<void> {
   const { userId, membership, company } = await me(ctx);
