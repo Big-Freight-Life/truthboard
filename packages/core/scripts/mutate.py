@@ -577,6 +577,12 @@ M = [
     ("job", "const AGE_COMPARE = String.raw`(?:under|over|below|above|younger than|older than)`;", "const AGE_COMPARE = String.raw`(?:under|over)`;"),
     ("job", "const AGE_NUMBER = String.raw`(?:\\d{2}|${SPELLED_AGE})`;", "const AGE_NUMBER = String.raw`(?:\\d{2})`;"),
     ("job", "const SPELLED_AGE = String.raw`(?:twenty|thirty|forty|fifty|", "const SPELLED_AGE = String.raw`(?:twenty|xthirty|forty|xfifty|"),
+    # JOB1 retention: how many days of reveal counts are kept.
+    ("reveal-limit", "export const REVEAL_USAGE_KEEP_DAYS = 30;", "export const REVEAL_USAGE_KEEP_DAYS = 29;"),
+    ("reveal-limit", "if (!m || !Number.isSafeInteger(n) || n < 0) return \"\";", "if (!m) return \"\";"),
+    ("reveal-limit", "if (new Date(start).toISOString().slice(0, 10) !== day) return \"\";", ""),
+    ("reveal-limit", "return new Date(start - n * DAY).toISOString().slice(0, 10);", "return new Date(start - (n - 1) * DAY).toISOString().slice(0, 10);"),
+    ("reveal-limit", "return daysBefore(centralDay(at), REVEAL_USAGE_KEEP_DAYS);", "return daysBefore(new Date(at).toISOString().slice(0, 10), REVEAL_USAGE_KEEP_DAYS);"),
     # B1: the reveal safety limit and the U.S. Central day.
     ("reveal-limit", "export const REVEAL_SAFETY_LIMIT = 100;", "export const REVEAL_SAFETY_LIMIT = 101;"),
     ("reveal-limit", "used >= 0 && used < limit) return", "used >= 0 && used <= limit) return"),
@@ -1703,6 +1709,18 @@ MC = [
     ("convex/authz/revealLimit.ts", 'q.eq("companyId", companyId).eq("day", day)).take(10)', 'q.eq("companyId", companyId)).take(10)'),
     ("convex/authz/revealLimit.ts", '  if (company && usedOf(await todayRows(ctx, companyId, centralDay(at))) < limit) return null;', '  if (company && usedOf(await todayRows(ctx, companyId, centralDay(at))) <= limit) return null;'),
     ("convex/authz/revealLimit.ts", '  const { limit, kind } = effectiveRevealLimit(company ? company.revealQuota : 0);', '  const { limit, kind } = effectiveRevealLimit(null);'),
+    # JOB1 retention: the two prunes. Not listed: `deleted > 0` in the run-record prune's "more" (it only matters for a
+    # batch made entirely of kept rows, 200 jobs' newest records, which no test builds; it stops a run that can't progress).
+    ("convex/authz/revealLimit.ts", 'withIndex("by_day", (q) => q.lt("day", cutoff))', 'withIndex("by_day", (q) => q.lte("day", cutoff))'),
+    ("convex/authz/revealLimit.ts", "return { deleted: rows.length, more: rows.length === REVEAL_USAGE_PRUNE_BATCH };", "return { deleted: rows.length, more: false };"),
+    ("convex/authz/revealLimit.ts", "export const REVEAL_USAGE_PRUNE_BATCH = 200;", "export const REVEAL_USAGE_PRUNE_BATCH = 2000;"),
+    ("convex/authz/jobs.ts", "export const SCHEDULED_RUNS_KEEP_MS = 90 * DAY;", "export const SCHEDULED_RUNS_KEEP_MS = 89 * DAY;"),
+    ("convex/authz/jobs.ts", 'withIndex("by_slot", (q) => q.lt("slotAt", now - SCHEDULED_RUNS_KEEP_MS))', 'withIndex("by_slot", (q) => q.lt("slotAt", now))'),
+    ("convex/authz/jobs.ts", '    if (row.status === "running" && now - row.ranAt < LEASE_MS) continue;\n', ''),
+    ("convex/authz/jobs.ts", 'if (row.status === "running" && now - row.ranAt < LEASE_MS) continue;', 'if (row.status === "running") continue;'),
+    ("convex/authz/jobs.ts", "    if (newest.get(row.job) === row._id) continue;\n", ""),
+    ("convex/authz/jobs.ts", "return { deleted, more: rows.length === SCHEDULED_RUNS_PRUNE_BATCH && deleted > 0 };", "return { deleted, more: false };"),
+    ("convex/authz/jobs.ts", "export const SCHEDULED_RUNS_PRUNE_BATCH = 200;", "export const SCHEDULED_RUNS_PRUNE_BATCH = 2000;"),
     ("convex/authz/instance.ts", '  return rows[0]?.maintenance === true;\n}', '  return rows[0]?.maintenance !== undefined;\n}'),
     ("convex/authz/instance.ts", '    if ((row?.maintenance === true) === on) return null;', ''),
     ("convex/authz/instance.ts", '    else await ctx.db.insert("instanceSettings", { mode: "multiple", maintenance: on, updatedAt: now });', '    else await ctx.db.insert("instanceSettings", { mode: "single", maintenance: on, updatedAt: now });'),

@@ -10,5 +10,7 @@ const crons = cronJobs();
 
 crons.hourly("rate-limit sweep", { minuteUTC: 23 }, internal.authz.jobs.tick, { job: "rate-limit.sweep" });
 crons.hourly("storage orphan sweep", { minuteUTC: 41 }, internal.authz.jobs.tick, { job: "storage.orphan-sweep" });
+crons.daily("scheduled runs prune", { hourUTC: 10, minuteUTC: 17 }, internal.authz.jobs.tick, { job: "scheduled-runs.prune" });
+crons.daily("reveal usage prune", { hourUTC: 10, minuteUTC: 47 }, internal.authz.jobs.tick, { job: "reveal-usage.prune" });
 
 export default crons;

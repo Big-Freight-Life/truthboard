@@ -614,7 +614,7 @@ export const authzTables = {
     day: v.string(),
     used: v.number(),
     updatedAt: v.number(),
-  }).index("by_company_day", ["companyId", "day"]),
+  }).index("by_company_day", ["companyId", "day"]).index("by_day", ["day"]),
 
   // (RL1) One token bucket per use and subject. `key` is a SHA-256 hash of the use and the subject, so no email, token
   // or user id is stored. Read and written only by convex/authz/rateLimit.ts, one bucket at a time by key.
@@ -642,7 +642,7 @@ export const authzTables = {
     more: v.boolean(),
     missed: v.number(),
     error: v.union(v.string(), v.null()),
-  }).index("by_job_key", ["job", "key"]).index("by_job_slot", ["job", "slotAt"]),
+  }).index("by_job_key", ["job", "key"]).index("by_job_slot", ["job", "slotAt"]).index("by_slot", ["slotAt"]),
 
   // (FS1) How far the orphan-file sweep has read stored files, by creation time: one row. Every stored file created
   // before `cursor` has been checked once; a file behind a source is deleted with that source, never by the sweep.
