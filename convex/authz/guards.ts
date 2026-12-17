@@ -1,7 +1,9 @@
 import { ConvexError } from "convex/values";
 import type { Id } from "../_generated/dataModel";
 import type { QueryCtx } from "../_generated/server";
+import { CONFIG_TEXT_MAX } from "@truthboard/core";
 import {
+  CONFIG_TEXT_OPERATIONS,
   FORBIDDEN,
   OPERATOR_ENUMS,
   OPERATOR_FIELD_KINDS,
@@ -32,6 +34,7 @@ export type RefusalRule =
   | "never"
   | "not_listed"
   | "wrong_kind"
+  | "text_not_allowed"
   | "not_enum_value"
   | "not_self"
   | "not_own_user"
@@ -117,6 +120,10 @@ export function pickOperatorFields<T extends Record<string, unknown>, K extends 
         if (typeof value !== "boolean") return refuse("wrong_kind");
       } else if (kind === "id") {
         if (typeof value !== "string" || !DATABASE_ID.test(value)) return refuse("wrong_kind");
+      } else if (kind === "text") {
+        // (JM1) Operator-written settings text, for the listed operations only: a short string with no control character.
+        if (!CONFIG_TEXT_OPERATIONS.includes(op as OperatorOperation)) return refuse("text_not_allowed");
+        if (typeof value !== "string" || value.length > CONFIG_TEXT_MAX || /\p{Cc}/u.test(value)) return refuse("wrong_kind");
       } else if (kind === "enum") {
         if (typeof value !== "string") return refuse("wrong_kind");
         const allowed = own(enums, field) ? enums[field]! : [];
@@ -134,7 +141,9 @@ export function pickOperatorFields<T extends Record<string, unknown>, K extends 
  * The named fields of one row for an operator payload, the only way to make an `OperatorPayload`. Each field must be
  * on the operation's allow-list (`OPERATOR_FIELDS`) and never a name in `OPERATOR_NEVER`, and its value must be of its
  * kind (`OPERATOR_FIELD_KINDS`): a finite number, a boolean, a database id, or a value on the operation's list for an enum field
- * (`OPERATOR_ENUMS`). No other string and no object or array passes, so free text cannot ride in an allowed field.
+ * (`OPERATOR_ENUMS`). No other string and no object or array passes, so free text cannot ride in an allowed field. The
+ * one exception (JM1) is a `text` field, for the operations in `CONFIG_TEXT_OPERATIONS` only: operator-written
+ * settings (a short string with no control character), never candidate data.
  * Refuses any capability that is not an operator's, for a rev 9 operator operation.
  */
 export function operatorFields<T extends Record<string, unknown>, K extends keyof T & string>(

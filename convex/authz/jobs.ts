@@ -75,7 +75,8 @@ const HOUR = 3_600_000;
  *  - TODO(AG1): evidence re-check every N days (AG1's re-check setting), marking changed sources stale. A stale score
  *    must be unavailable even when this job has not run (T4 rule): the reader checks the age, not this job.
  *  - TODO(DR1): the 45-day data-request clock, with one extension.
- *  - TODO(JM1): the AI-change notice fan-out.
+ *  - TODO(NT1): the AI-change notice fan-out ("How AI ratings work is changing") after a JM1 provider, model,
+ *    threshold or question-set change. JM1 records the change and the pause; NT1 sends the notices.
  *  - TODO(AC1): the 14-day company closure.
  */
 export const JOBS: Readonly<Record<string, Job>> = Object.freeze({
