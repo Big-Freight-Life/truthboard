@@ -5,7 +5,7 @@ const baseURL = process.env.WTL_BASE_URL ?? `http://localhost:${port}`;
 
 export default defineConfig({
   testDir: './e2e',
-  testMatch: ['**/health.spec.ts', '**/security-policy.spec.ts', '**/public.spec.ts', '**/operator.spec.ts', '**/candidate.spec.ts', '**/candidate-account.spec.ts', '**/recruiter-company.spec.ts', '**/instance.spec.ts', '**/workspace.spec.ts', '**/recruiter-jobs.spec.ts', '**/employers.spec.ts', '**/recruiter-settings.spec.ts', '**/invites.spec.ts', '**/job-requests.spec.ts'],
+  testMatch: ['**/health.spec.ts', '**/security-policy.spec.ts', '**/public.spec.ts', '**/operator.spec.ts', '**/candidate.spec.ts', '**/candidate-account.spec.ts', '**/recruiter-company.spec.ts', '**/instance.spec.ts', '**/workspace.spec.ts', '**/recruiter-jobs.spec.ts', '**/employers.spec.ts', '**/recruiter-settings.spec.ts', '**/invites.spec.ts', '**/recruiter-account.spec.ts', '**/job-requests.spec.ts'],
   // The dev server compiles a route on its first request and then reloads every open page; warm all routes first.
   globalSetup: './e2e/support/warm-routes.ts',
   fullyParallel: true,

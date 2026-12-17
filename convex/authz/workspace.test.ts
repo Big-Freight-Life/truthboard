@@ -88,6 +88,30 @@ describe("the workspace gate, on the server", () => {
     expect((await gate(w, "recruiter", "recruiter", "company")).decision).toEqual({ kind: "open" });
   });
 
+  it("(AC1) sends a member who doesn't meet the security policy to the policy page, by the session's sign-in email", async () => {
+    const w = await buildShellWorld();
+    await w.t.run((ctx) => ctx.db.insert("securityPolicies", { companyId: w.ids.company, requireTwoStep: false, sessionHours: 168, domainOnly: true, updatedAt: 1 }));
+    const signedIn = (email: string | null) => w.t.withIdentity(email === null ? who("recruiter") : { ...who("recruiter"), email, emailVerified: true });
+    const decision = async (email: string | null) => (await signedIn(email).query(api.workspace.shell.gate, { area: "recruiter", page: "jobs" })).decision;
+    expect(await decision("rec@acme.example")).toEqual({ kind: "open" });
+    expect(await decision("rec@gmail.com")).toEqual({ kind: "policy-not-met" });
+    expect(await decision(null)).toEqual({ kind: "policy-not-met" });
+    // Two-step required of a Recruiter who hasn't turned it on.
+    await w.t.run(async (ctx) => {
+      const row = (await ctx.db.query("securityPolicies").first())!;
+      await ctx.db.patch(row._id, { requireTwoStep: true, domainOnly: false });
+    });
+    expect(await decision(null)).toEqual({ kind: "policy-not-met" });
+    await w.t.run((ctx) => ctx.db.insert("signInMethods", { userId: w.ids.recruiter, twoStep: true, google: false, passkeys: [], updatedAt: 1 }));
+    expect(await decision(null)).toEqual({ kind: "open" });
+  });
+
+  it("(AC1) asks the web server to record an employer session Truthboard hasn't seen, before any page opens", async () => {
+    const w = await buildShellWorld();
+    const unrecorded = { ...who("recruiter"), sid: "sess_not_recorded_yet" };
+    expect((await w.t.withIdentity(unrecorded).query(api.workspace.shell.gate, { area: "recruiter", page: "jobs" })).decision).toEqual({ kind: "session-unregistered" });
+  });
+
   it("asks a visitor to sign in, and shows Session expired for a session whose account is gone", async () => {
     const w = await buildShellWorld();
     expect(await gate(w, null, "recruiter", "jobs")).toEqual({ decision: { kind: "sign-in" }, account: null, companyName: null });

@@ -2,6 +2,7 @@ import { ConvexError, v } from "convex/values";
 import { internal } from "../_generated/api";
 import type { Doc, Id } from "../_generated/dataModel";
 import { internalAction, internalMutation, type MutationCtx } from "../_generated/server";
+import { CLOSURE_MAX_STEPS, closureStep } from "./companyClosure";
 import { SMOKE_JOB, SMOKE_JOB_NAME, jobSmokeEnabled } from "./jobsSmoke";
 import { appendAudit } from "./logs";
 import { sweepFullBuckets } from "./rateLimit";
@@ -77,7 +78,6 @@ const HOUR = 3_600_000;
  *  - TODO(DR1): the 45-day data-request clock, with one extension.
  *  - TODO(NT1): the AI-change notice fan-out ("How AI ratings work is changing") after a JM1 provider, model,
  *    threshold or question-set change. JM1 records the change and the pause; NT1 sends the notices.
- *  - TODO(AC1): the 14-day company closure.
  */
 export const JOBS: Readonly<Record<string, Job>> = Object.freeze({
   "rate-limit.sweep": {
@@ -99,6 +99,13 @@ export const JOBS: Readonly<Record<string, Job>> = Object.freeze({
       const { deleted, more } = await sweepOrphanFiles(ctx, { now: asOf });
       return { changed: deleted, more };
     },
+  },
+  "company.closure": {
+    status: "active",
+    description: "Run each company closure that is due (AC1): close its published jobs the usual way, then close the company.",
+    everyMs: HOUR,
+    maxSteps: CLOSURE_MAX_STEPS,
+    step: (ctx, { asOf, steps }) => closureStep(ctx, asOf, steps),
   },
   // TODO(S6): the 4-year purge of the restricted archive. It refuses to run until S6 lands and defines the archive and
   // the counsel-signed retention rule; S6 replaces this entry with an active one and adds its cron.

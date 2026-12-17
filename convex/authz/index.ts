@@ -2,8 +2,10 @@ import { companyNameKey, readyForEmployers } from "@truthboard/core";
 import type { Id } from "../_generated/dataModel";
 import type { QueryCtx } from "../_generated/server";
 import { resolveSession } from "../identity/resolveSession";
+import { verifiedEmail } from "../identity/verifiedEmail";
 import type { Doc } from "../_generated/dataModel";
 import { policyAccepted } from "./policyState";
+import { employerSessionExpired, memberGaps } from "./securityState";
 import { REQUEST_ENUMS, type Actor, type Authorize, type AuthzRequest, type Capability, type CompanyRole, type DenyReason, type Operation, type RequestFor } from "./contract";
 
 /**
@@ -156,6 +158,12 @@ async function activeMembership(ctx: QueryCtx, companyId: Id<"companies">, userI
   if (!membership) return { deny: "not_a_member" };
   if (membership.status !== "active") return { deny: "membership_removed" };
   if (membership.role === "viewer") return { deny: "role_cannot_review" };
+  // AC1: a closed company is read-locked; a member who doesn't meet its security policy is refused until they fix it
+  // in Your account (`self.account`, not a company operation).
+  const company = await ctx.db.get(companyId);
+  if (!company) return { deny: "company_not_found" };
+  if (company.status === "closed") return { deny: "company_closed" };
+  if ((await memberGaps(ctx, membership, company, () => verifiedEmail(ctx))).length > 0) return { deny: "policy_not_met" };
   return { role: membership.role };
 }
 
@@ -253,7 +261,11 @@ export const authorize: Authorize = async (ctx, request) => {
   const session = await resolveSession(ctx);
   if (session.state === "anonymous") return deny("not_authenticated");
   if (session.state === "needs-role") return deny("needs_role");
+  // AC1: an employer session Truthboard hasn't recorded is not signed in.
+  if (session.state === "needs-session") return deny("not_authenticated");
   const actor: Actor = { userId: session.userId as Id<"users">, role: session.role, sessionType: session.sessionType };
+  // AC1: an employer session older than the company's session length has ended, for every operation.
+  if (actor.role === "recruiter" && (await employerSessionExpired(ctx, actor.userId, session.sessionStartedAt))) return deny("session_expired");
   // RC1: an employer user accepts the current employer terms before any employer operation, company setup included.
   // Their own rows (`self.*`) stay open, so they can read the update and accept it.
   if (actor.role === "recruiter" && isEmployerOperation(request.op) && !(await policyAccepted(ctx, actor.userId, "employer"))) {

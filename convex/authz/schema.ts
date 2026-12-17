@@ -87,6 +87,8 @@ export const authzTables = {
       v.literal("rejected"),
       v.literal("needs-info"),
       v.literal("suspended"),
+      // AC1: closed by its Admin (Settings → Data). Final: every company operation is refused to its members.
+      v.literal("closed"),
     ),
     // Daily reveal quota; ramps with good standing.
     revealQuota: v.number(),
@@ -161,7 +163,9 @@ export const authzTables = {
   })
     .index("by_company", ["companyId"])
     // J2 review: the Jobs list reads a bounded page, most recently updated first.
-    .index("by_company_updated", ["companyId", "updatedAt"]),
+    .index("by_company_updated", ["companyId", "updatedAt"])
+    // AC1: a company's closure closes its published jobs a page at a time.
+    .index("by_company_status", ["companyId", "status"]),
 
   // J2: one row per publish or update of a job, insert-only. `findings` are the suggestion ids the recruiter left open
   // when publishing (spec 6a stores findings and resolutions with the job version; must-fix findings never publish).
@@ -352,11 +356,105 @@ export const authzTables = {
     companyId: v.id("companies"),
     at: v.number(),
     actorId: v.optional(v.id("users")),
-    area: v.union(v.literal("approvals"), v.literal("templates"), v.literal("defaults"), v.literal("team"), v.literal("company")),
+    // AC1 adds `security` (the policy), `data` (export and closure) and `account` (a member's own security changes).
+    area: v.union(
+      v.literal("approvals"),
+      v.literal("templates"),
+      v.literal("defaults"),
+      v.literal("team"),
+      v.literal("company"),
+      v.literal("security"),
+      v.literal("data"),
+      v.literal("account"),
+    ),
     action: v.string(),
     // What changed, old and new, as display text (a name, an email, a label); never candidate data.
     changes: v.optional(v.array(v.object({ field: v.string(), from: v.string(), to: v.string() }))),
   }).index("by_company", ["companyId", "at"]),
+
+  // AC1: the company's security policy (Settings → Security). One row at most; none reads as the default (nothing
+  // required, 7-day sessions). Written only by convex/authz/companySecurity.ts; read by authorize on every request.
+  securityPolicies: defineTable({
+    companyId: v.id("companies"),
+    requireTwoStep: v.boolean(),
+    sessionHours: v.number(),
+    domainOnly: v.boolean(),
+    updatedAt: v.number(),
+    updatedBy: v.optional(v.id("users")),
+  }).index("by_company", ["companyId"]),
+
+  // AC1: what Truthboard knows of a person's sign-in methods, kept from the identity adapter after each change (and, in
+  // F1, from the provider's webhooks). No row reads as nothing set up: two-step off. Read by authorize for the policy.
+  signInMethods: defineTable({
+    userId: v.id("users"),
+    twoStep: v.boolean(),
+    google: v.boolean(),
+    passkeys: v.array(v.object({ id: v.string(), name: v.string(), addedAt: v.number() })),
+    updatedAt: v.number(),
+  }).index("by_user", ["userId"]),
+
+  // AC1: a person's own security log (Your account → Recent security activity). Insert-only. Shown only to that person;
+  // each entry also goes to the company audit log when they belong to a company.
+  securityLog: defineTable({
+    userId: v.id("users"),
+    at: v.number(),
+    kind: v.union(
+      v.literal("name_changed"),
+      v.literal("session_signed_out"),
+      v.literal("other_sessions_signed_out"),
+      v.literal("passkey_removed"),
+      v.literal("google_disconnected"),
+      v.literal("two_step_off"),
+      v.literal("email_updated"),
+      v.literal("policy_changed"),
+      v.literal("company_exported"),
+      v.literal("closure_scheduled"),
+      v.literal("closure_cancelled"),
+    ),
+    // Display text only: a device label, a passkey's name, a count. Never a secret or another person's data.
+    detail: v.optional(v.string()),
+  }).index("by_user", ["userId", "at"]),
+
+  // AC1: an employer member's display name (Your account → Profile). One row per user at most.
+  accountProfiles: defineTable({
+    userId: v.id("users"),
+    name: v.string(),
+    updatedAt: v.number(),
+  }).index("by_user", ["userId"]),
+
+  // AC1: each company export: who and when, and counts. The export itself is built on request and never stored.
+  companyExports: defineTable({
+    companyId: v.id("companies"),
+    by: v.id("users"),
+    at: v.number(),
+    jobs: v.number(),
+    team: v.number(),
+    auditEntries: v.number(),
+    revealed: v.number(),
+  }).index("by_company", ["companyId", "at"]),
+
+  // AC1: self-serve closure. Scheduled 14 days out, cancellable until then; the `company.closure` job (JOB1) runs it.
+  companyClosures: defineTable({
+    companyId: v.id("companies"),
+    // `running` from the runner's first step: it can no longer be cancelled.
+    status: v.union(v.literal("scheduled"), v.literal("running"), v.literal("cancelled"), v.literal("closed")),
+    requestedAt: v.number(),
+    requestedBy: v.id("users"),
+    effectiveAt: v.number(),
+    cancelledAt: v.optional(v.number()),
+    cancelledBy: v.optional(v.id("users")),
+    startedAt: v.optional(v.number()),
+    closedAt: v.optional(v.number()),
+    jobsClosed: v.optional(v.number()),
+    // The job the runner closes next, marked a step before it closes it (companyClosure.ts): left marked by a run that
+    // stopped, it counts as a failed try; after 3 the job is skipped so it can't stall every other closure.
+    closing: v.optional(v.object({ jobId: v.id("jobs"), runAt: v.number(), step: v.number(), tries: v.number() })),
+    skippedJobs: v.optional(v.array(v.id("jobs"))),
+    // The company's status when the closure finished (a company suspended meanwhile stays on record as such).
+    statusBefore: v.optional(v.string()),
+  })
+    .index("by_company", ["companyId", "requestedAt"])
+    .index("by_status", ["status", "effectiveAt"]),
 
   // Q1 (spec 6d): job requests. A hiring manager (`authorId`) writes one; an Admin, or only the named approver, decides.
   // Written only by convex/authz/jobRequests.ts. Employer-internal: no candidate data, never read for a candidate.

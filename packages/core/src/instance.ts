@@ -21,18 +21,18 @@ export const INSTANCE_MODE_COPY: Readonly<Record<InstanceModeName, readonly [str
 export const SUGGESTED_INSTANCE_MODE: InstanceModeName = "single";
 
 /** The statuses a company has (spec 6b, S5). */
-export type CompanyStatusName = "unreviewed" | "approved" | "rejected" | "needs-info" | "suspended";
+export type CompanyStatusName = "unreviewed" | "approved" | "rejected" | "needs-info" | "suspended" | "closed";
 
 /** Why the instance can't be switched to single company now. */
 export type SingleModeBlock = "too_many_companies" | "company_suspended";
 
 /** A rejected company holds nothing on the instance: it never counts toward single-company setup or the switch. */
-export const countsOnInstance = (company: { status: CompanyStatusName }) => company.status !== "rejected";
+export const countsOnInstance = (company: { status: CompanyStatusName }) => company.status !== "rejected" && company.status !== "closed";
 
 /**
  * Whether the instance can become single company (instance.js `setInstanceMode`): one company or none that counts
  * (rejected ones never do), and that one not suspended, because switching approves it by the same rule as setup.
- * Switching never removes a company. TODO(AC1): a closed company will stop counting once AC1 adds closing.
+ * Switching never removes a company. A closed company (AC1) doesn't count either.
  */
 export function singleModeBlock(companies: readonly { status: CompanyStatusName }[]): SingleModeBlock | null {
   const counted = companies.filter(countsOnInstance);

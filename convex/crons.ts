@@ -10,5 +10,6 @@ const crons = cronJobs();
 
 crons.hourly("rate-limit sweep", { minuteUTC: 23 }, internal.authz.jobs.tick, { job: "rate-limit.sweep" });
 crons.hourly("storage orphan sweep", { minuteUTC: 41 }, internal.authz.jobs.tick, { job: "storage.orphan-sweep" });
+crons.hourly("company closure", { minuteUTC: 7 }, internal.authz.jobs.tick, { job: "company.closure" });
 
 export default crons;

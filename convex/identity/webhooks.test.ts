@@ -9,8 +9,9 @@ import { receive as receiveFunction, record } from "./webhooks";
 // Test-only Svix-format secrets: `whsec_` and the base64 of fixed bytes.
 const SECRET = `whsec_${Buffer.alloc(32, 7).toString("base64")}`;
 const OTHER_SECRET = `whsec_${Buffer.alloc(32, 9).toString("base64")}`;
-const alice = { subject: "user_alice", issuer: STAND_IN_ISSUER };
-const bob = { subject: "user_bob", issuer: STAND_IN_ISSUER };
+// (AC1) Each names a sign-in session, as the provider's tokens do; choosing the employer role records it.
+const alice = { subject: "user_alice", issuer: STAND_IN_ISSUER, sid: "sess_alice", sat: Math.floor(Date.now() / 1000) - 1 };
+const bob = { subject: "user_bob", issuer: STAND_IN_ISSUER, sid: "sess_bob", sat: Math.floor(Date.now() / 1000) - 1 };
 
 beforeEach(() => vi.stubEnv("TRUTHBOARD_STAND_IN_WEBHOOK_SECRET", SECRET));
 afterEach(() => vi.unstubAllEnvs());

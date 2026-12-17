@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { Id } from "../_generated/dataModel";
 import type { AuthzRequest, Capability, DenyReason } from "./contract";
 import { authorize } from "./index";
-import { assignRound, buildRolesWorld, grant, setMembership, share, who, type RolesWorld } from "./world.test-helper";
+import { assignRound, buildRolesWorld, grant, setMembership, share, who, type RolesWorld, recordSession } from "./world.test-helper";
 
 // Z1: rev 8 roles. Every allow below is earned by setting up exactly what the rule needs; every deny checks the reason.
 const ask = (w: RolesWorld, name: string | null, request: AuthzRequest) =>
@@ -337,6 +337,7 @@ describe("employer.jobRequest", () => {
     const second = await w.t.run(async (ctx) => {
       const id = await ctx.db.insert("users", { role: "recruiter", createdAt: 1 });
       await ctx.db.insert("identities", { provider: "stand-in", subject: "admin2", tokenIdentifier: "x|admin2", userId: id, createdAt: 1 });
+      await recordSession(ctx, "admin2", id);
       await ctx.db.insert("memberships", { companyId: w.ids.company, userId: id, role: "admin", status: "active" });
       await ctx.db.insert("companySettings", { companyId: w.ids.company, jobRequestApproverId: id });
       return id;

@@ -6,7 +6,7 @@ export const E2E_SUBJECT = 'e2e-candidate';
 const repoRoot = path.resolve(__dirname, '../../../..');
 
 /** Runs one e2e seed function (`authz/e2eSeed:*`, internal, local deployment only) through the Convex CLI. */
-export function runSeed(name: 'seedCandidate' | 'seedCompany' | 'seedOperator' | 'seedTeammate' | 'allowCandidateForJob', args: Record<string, string>) {
+export function runSeed(name: 'seedCandidate' | 'seedCompany' | 'seedOperator' | 'seedTeammate' | 'allowCandidateForJob' | 'seedAccountSecurity', args: Record<string, unknown>) {
   execFileSync('npx', ['convex', 'run', `authz/e2eSeed:${name}`, JSON.stringify(args)], { cwd: repoRoot, stdio: ['ignore', 'ignore', 'inherit'] });
 }
 

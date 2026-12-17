@@ -5,13 +5,18 @@
 import { SUBJECT_MAX, INTRO_MAX, TEMPLATES, otherPlaceholder, timeZoneLabel, type TemplateKind } from '@truthboard/core';
 import { ROLE_LABEL } from './company-copy';
 
-/** The settings tabs E1 builds, in the prototype's order. Reminders (EN1) and Records (CP2) arrive with their slices. */
+/**
+ * The settings tabs E1 and AC1 build, in the prototype's order (Security after Approvals, Data after Records). Reminders
+ * (EN1) and Records (CP2) arrive with their slices.
+ */
 export const SETTINGS_TABS = [
   ['roles', 'Roles and permissions'],
   ['approvals', 'Approvals'],
+  ['security', 'Security'],
   ['templates', 'Notification templates'],
   ['defaults', 'Company defaults'],
   ['audit', 'Audit log'],
+  ['data', 'Data'],
 ] as const;
 export type SettingsTab = (typeof SETTINGS_TABS)[number][0];
 
@@ -76,6 +81,16 @@ const MESSAGES: Readonly<Record<string, string>> = Object.freeze({
   template_required_wording: 'Taking part is optional. Remove wording that says it’s required.',
   template_placeholder: 'Use only {job} and {company}.',
   min_samples_invalid: 'Choose 1 to 4 samples.',
+  // AC1: Settings → Security and Settings → Data.
+  session_length_invalid: 'Choose a session length.',
+  domain_unverified: 'Verify your domain before limiting sign-in to it.',
+  admin_must_meet_policy: 'You don’t meet this policy yourself yet. Set it up in Your account first, so your company keeps an Admin who can sign in.',
+  export_required: 'Export your company data first. An export from the last 30 days is needed.',
+  name_mismatch: 'Type your company’s name exactly to confirm.',
+  closure_scheduled: 'Closure is already scheduled.',
+  closure_not_scheduled: 'No closure is scheduled.',
+  closure_started: 'Closing has started, so it can’t be cancelled.',
+  company_suspended: 'A suspended company can’t be closed here. Contact the team that runs this Truthboard.',
   time_zone_invalid: 'Choose a U.S. time zone.',
   unknown: 'That didn’t save. Try again.',
 });
@@ -90,6 +105,10 @@ export function settingsErrorCode(value: unknown): string {
 
 /** The sentence for a refused save. A refused placeholder is named, from the text the Admin typed. */
 export function settingsErrorMessage(value: unknown, typed?: { subject: string; intro: string }): string {
+  const data = (value as { data?: unknown } | null)?.data as { code?: unknown; message?: unknown } | undefined;
+  if (data && typeof data === 'object' && data.code === 'rate_limited') {
+    return typeof data.message === 'string' ? data.message : 'Too many attempts. Try again later.';
+  }
   const code = settingsErrorCode(value);
   if (code === 'template_placeholder' && typed) {
     const token = otherPlaceholder(`${typed.subject} ${typed.intro}`);
@@ -156,10 +175,37 @@ export function auditHeadline(entry: AuditEntryText): string {
     case 'team.invite.cancelled': return `Cancelled the invitation to ${change(changes, 'member')?.from ?? 'a teammate'}`;
     case 'team.joined': return `${change(changes, 'member')?.to ?? 'A teammate'} joined as ${roleLabel(change(changes, 'role')?.to ?? '')}`;
     case 'team.removed': return `Removed ${change(changes, 'member')?.from ?? 'a teammate'} from the team`;
+    // AC1: security changes, from Your account, Settings → Security and Settings → Data.
+    case 'account.name_changed': return 'Changed their name';
+    case 'account.session_signed_out': return 'Signed out of one of their sessions';
+    case 'account.other_sessions_signed_out': return 'Signed out of their other sessions';
+    case 'account.passkey_removed': return 'Removed a passkey';
+    case 'account.google_disconnected': return 'Disconnected Google sign-in';
+    case 'account.two_step_off': return 'Turned off two-step verification';
+    case 'account.email_updated': return `Changed their work email to ${change(changes, 'email')?.to ?? 'a new address'}`;
+    case 'security.policy_changed': return `Changed the security policy: ${changes.map(policyNote).join('; ')}`;
+    case 'data.company_exported': return 'Exported company data';
+    case 'data.closure_scheduled': return 'Scheduled the company closure';
+    case 'data.closure_cancelled': return 'Cancelled the company closure';
+    case 'data.closure_started': return 'Started closing the company';
+    case 'data.closure_job_skipped': return 'Skipped a job the closure couldn’t close';
+    case 'data.closure_ran': return `Closed the company: ${change(changes, 'jobsClosed')?.to ?? '0'} published jobs closed`;
     default:
       if (action.startsWith('company.review.')) return STATUS_HEADLINE[action.slice('company.review.'.length)] ?? 'The company’s review status changed';
       return 'Changed a setting';
   }
+}
+
+const SESSION_LABEL: Readonly<Record<string, string>> = Object.freeze({ '8': '8 hours', '24': '1 day', '168': '7 days', '720': '30 days' });
+/** A session length, as Settings → Security names it. */
+export const sessionLengthLabel = (hours: number | string): string => SESSION_LABEL[String(hours)] ?? `${hours} hours`;
+
+/** One changed policy field, as the prototype's audit note words it. */
+function policyNote(c: AuditChange): string {
+  if (c.field === 'requireTwoStep') return c.to === 'true' ? 'two-step verification required for everyone who can reveal' : 'two-step verification no longer required';
+  if (c.field === 'sessionHours') return `session length from ${sessionLengthLabel(c.from)} to ${sessionLengthLabel(c.to)}`;
+  if (c.field === 'domainOnly') return c.to === 'true' ? 'sign-in only from the verified domain' : 'sign-in no longer limited to the verified domain';
+  return 'a setting changed';
 }
 
 /** Who made a change: a teammate's work email (or "You"), or Truthboard for an operator or the system. */

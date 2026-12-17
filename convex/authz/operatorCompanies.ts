@@ -162,7 +162,8 @@ export const suspend = mutation({
     // (IN1) A single-company instance has no suspension by the approval rules: switch to multiple companies first.
     if (companyApprovalRoute(await instanceMode(ctx)) !== "operator_review") throw new ConvexError("single_company_instance");
     const company = (await ctx.db.get(companyId))!;
-    if (company.status === "suspended") throw new ConvexError("invalid_transition");
+    // AC1: a closed company is final.
+    if (company.status === "suspended" || company.status === "closed") throw new ConvexError("invalid_transition");
     await ctx.db.patch(companyId, { status: "suspended", statusBeforeSuspension: company.status });
     await revokeActiveGrants(ctx, companyId);
     await companyNote(ctx, companyId, "Suspended", toCompany);

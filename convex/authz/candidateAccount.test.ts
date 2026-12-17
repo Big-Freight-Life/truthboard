@@ -16,7 +16,7 @@ import {
 import { Refusal } from "./guards";
 import { authorize } from "./index";
 import { readOwnNotificationPrefs, writeOwnNotificationPrefs } from "./notificationPrefs";
-import { buildWorld, who } from "./world.test-helper";
+import { buildWorld, who, recordSession } from "./world.test-helper";
 import { jobRowFields, starterDraft } from "./employerJobs";
 
 /**
@@ -43,6 +43,7 @@ async function addCompany(w: World, name: string, recruiterName: string) {
   return w.t.run(async (ctx) => {
     const recruiter = await ctx.db.insert("users", { role: "recruiter", createdAt: 1 });
     await ctx.db.insert("identities", { provider: "stand-in", subject: recruiterName, tokenIdentifier: `x|${recruiterName}`, userId: recruiter, createdAt: 1 });
+    await recordSession(ctx, recruiterName, recruiter);
     const company = await ctx.db.insert("companies", { name, nameKey: companyNameKey(name), website: "https://n.example", domainVerified: true, status: "approved", revealQuota: 5 });
     await ctx.db.insert("memberships", { companyId: company, userId: recruiter, role: "recruiter", status: "active" });
     const job = await ctx.db.insert("jobs", { companyId: company, status: "published", ...jobRowFields(starterDraft("Test job"), 1) });

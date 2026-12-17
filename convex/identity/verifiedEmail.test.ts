@@ -7,7 +7,8 @@ import { STAND_IN_ISSUER } from "./authProviders";
 import { verifiedEmail } from "./verifiedEmail";
 
 const make = () => convexTest(schema, modules);
-const sam = (claims: Record<string, unknown> = {}) => ({ subject: "user_sam", issuer: STAND_IN_ISSUER, ...claims });
+// (AC1) The token names a sign-in session; choosing the employer role records it.
+const sam = (claims: Record<string, unknown> = {}) => ({ subject: "user_sam", issuer: STAND_IN_ISSUER, sid: "sess_sam", sat: Math.floor(Date.now() / 1000) - 1, ...claims });
 
 describe("verifiedEmail (J1)", () => {
   it("is the provider-verified email of a signed-in user with a role", async () => {

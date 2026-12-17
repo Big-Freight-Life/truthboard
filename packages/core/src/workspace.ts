@@ -30,7 +30,7 @@ export type GateFacts = {
   /** The operator turned maintenance on (IN1's settings). The operator workspace and public pages stay reachable. */
   maintenance: boolean;
   /** `none`: no session was sent. `ended`: one was sent but is no longer valid (expired, revoked, deleted account). */
-  session: "none" | "ended" | "active";
+  session: "none" | "ended" | "active" | "unregistered";
   /** The account's role; `null` while it has none (role choice). */
   role: "candidate" | "recruiter" | "operator" | null;
   /** The account's active team role, for a recruiter account in a company. */
@@ -41,12 +41,20 @@ export type GateFacts = {
   single: boolean;
   /** (RC1) The policy this account must accept before continuing: a newer version than it last accepted. */
   policyDue: PolicyKind | null;
+  /** (AC1) The account doesn't meet its company's security policy (two-step off, or a work email off the domain). */
+  securityGaps: boolean;
 };
 
 export type GateDecision =
   | { kind: "open" }
   | { kind: "maintenance" }
   | { kind: "session-expired" }
+  /** (AC1) A sign-in session Truthboard hasn't recorded yet: the web server records it, then asks again. */
+  | { kind: "session-unregistered" }
+  /** (AC1) The company's security policy isn't met: only Your account opens, to fix it. */
+  | { kind: "policy-not-met" }
+  /** (AC1) The company is closed: its records are read-locked. */
+  | { kind: "company-closed" }
   | { kind: "sign-in" }
   | { kind: "access-denied"; need: NeededRole; as: AccountLabel; back: string | null }
   | { kind: "account-suspended" }
@@ -60,6 +68,7 @@ const isAdminPage = (page: string) => (ADMIN_PAGES as readonly string[]).include
 const isEvidencePage = (page: string) => (EVIDENCE_PAGES as readonly string[]).includes(page);
 /** The hiring manager's own page in the recruiter workspace (prototype `racct`, Your account). */
 const OWN_ACCOUNT_PAGE = "racct";
+const ownAccountPage = (area: WorkspaceArea, page: string) => area === "recruiter" && page === OWN_ACCOUNT_PAGE;
 
 /** The workspace an account works in: a hiring manager's is `manager`; an account with no role has none yet. */
 export function accountWorkspace(role: GateFacts["role"], teamRole: TeamRole | null): WorkspaceArea | null {
@@ -104,6 +113,8 @@ export function workspaceGate(facts: GateFacts): GateDecision {
   // The operator workspace stays reachable in maintenance, so an operator can end it.
   if (facts.maintenance && area !== "operator") return { kind: "maintenance" };
   if (facts.session === "ended") return { kind: "session-expired" };
+  // (AC1) A session Truthboard hasn't recorded: the web server records it and asks again before any page opens.
+  if (facts.session === "unregistered") return { kind: "session-unregistered" };
   if (facts.session !== "active") return { kind: "sign-in" };
   if (!(WORKSPACE_AREAS as readonly string[]).includes(area)) return { kind: "access-denied", need: "Recruiter", as: null, back: null };
   // A role or team role this build doesn't know gets no label and no workspace (both helpers return null), so it is
@@ -118,6 +129,13 @@ export function workspaceGate(facts: GateFacts): GateDecision {
   if (own !== area && !ownAccount) return deny();
   // Admin pages need the Admin role; an employer account with no company may open Admin to set one up.
   if (area === "recruiter" && isAdminPage(page) && teamRole !== null && teamRole !== "admin") return deny("Admin");
+  // (AC1) A closed company is read-locked, and a member who doesn't meet its security policy sees only Your account,
+  // where they fix it. Both only after the access rules above, so they never open a page the role can't see.
+  const team = area === "recruiter" || area === "manager";
+  if (team && teamRole !== null && !ownAccountPage(area, page)) {
+    if (facts.companyStatus === "closed") return { kind: "company-closed" };
+    if (facts.securityGaps) return { kind: "policy-not-met" };
+  }
   // A suspended company keeps its account, Admin and records, but can't read evidence. A single-company instance has no
   // approval rules to suspend a company under.
   if ((area === "recruiter" || area === "manager") && facts.companyStatus === "suspended" && !facts.single && isEvidencePage(page)) {

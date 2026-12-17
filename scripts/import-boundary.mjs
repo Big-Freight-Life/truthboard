@@ -50,6 +50,9 @@ export const PROTECTED = new Set([
   'jobRequestHistory',
   // I1: the once-per-browser open record and the candidate's invite for a job (inviteLinks is Z1's).
   'inviteOpens', 'candidateInvites',
+  // AC1: the mirror of each person's sign-in methods (for the company's security policy) and their account name.
+  // (securityPolicies, securityLog, companyExports and companyClosures are Z2's; signInSessions is identity-owned.)
+  'signInMethods', 'accountProfiles',
 ]);
 const LOGS = new Set(['auditLog', 'accessLog']);
 // (Z2) Rev 9 operator operations: named only in the contract, authorize and the guards, or as the `op` of an
@@ -82,7 +85,8 @@ export function findSimulatedJudgeUse(sources) {
 // Tables owned by the candidate domain (convex/candidate): reachable only from there and from convex/authz.
 export const CANDIDATE_OWNED = new Set(['sources', 'excerpts', 'receipts', 'uploadTickets', 'fileScans']);
 // Tables owned by the identity adapter (convex/identity, ID1): reachable only from there and from convex/authz.
-export const IDENTITY_OWNED = new Set(['identities', 'webhookEvents']);
+// (AC1) signInSessions is the session ledger: written by convex/identity, listed and ended for Your account by convex/authz.
+export const IDENTITY_OWNED = new Set(['identities', 'webhookEvents', 'signInSessions']);
 const CANDIDATE_VALIDATOR_TABLES = new Set([...CANDIDATE_OWNED, 'users', '_storage']);
 const PUBLIC_BUILDERS = new Set(['query', 'mutation', 'action']);
 const BY_ID_METHODS = new Set(['get', 'patch', 'replace', 'delete']);

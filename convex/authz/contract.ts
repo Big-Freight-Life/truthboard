@@ -216,6 +216,11 @@ export const DENY_REASONS = [
   // RC1: the candidate hasn't accepted the current privacy notice and candidate terms (hidden from employers), or the
   // employer user hasn't accepted the current employer terms (their employer operations are refused).
   "policy_not_accepted",
+  // AC1: the employer session is older than the company's session length; the member doesn't meet the company's
+  // security policy (Your account stays open to fix it); the company is closed.
+  "session_expired",
+  "policy_not_met",
+  "company_closed",
 ] as const;
 export type DenyReason = (typeof DENY_REASONS)[number];
 

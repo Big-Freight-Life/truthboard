@@ -57,8 +57,13 @@ describe("handleStandIn sign-in", () => {
     expect(decode(header)).toMatchObject({ alg: "ES256", typ: "JWT", kid: "stand-in-1" });
     const claims = decode(payload);
     expect(claims).toMatchObject({ iss: STAND_IN_ISSUER, aud: STAND_IN_APPLICATION_ID, sub: "candidate-1" });
-    expect(Object.keys(claims).sort()).toEqual(["aud", "exp", "iat", "iss", "sub"]);
+    expect(Object.keys(claims).sort()).toEqual(["aud", "exp", "iat", "iss", "sat", "sid", "sub"]);
     expect(claims.exp - claims.iat).toBeLessThanOrEqual(3600);
+    // (AC1) A new sign-in session each time: an id the session ledger accepts, started now.
+    expect(claims.sid).toMatch(/^sess_[A-Za-z0-9_-]{16}$/);
+    expect(claims.sat).toBe(claims.iat);
+    const again = decode(cookieToken(await handleStandIn(post({ subject: "candidate-1" }), ENABLED)).split(".")[1]);
+    expect(again.sid).not.toBe(claims.sid);
     const ok = verify("sha256", Buffer.from(`${header}.${payload}`), { key: createPublicKey({ key: publicJwk, format: "jwk" }), dsaEncoding: "ieee-p1363" }, Buffer.from(signature, "base64url"));
     expect(ok).toBe(true);
   });
@@ -72,7 +77,7 @@ describe("handleStandIn sign-in", () => {
   test("(J1) adds a verified work email when one is asked for, and refuses a malformed one", async () => {
     const claims = decode(cookieToken(await handleStandIn(post({ subject: "recruiter-1", email: "Sam@Northwind.Example" }), ENABLED)).split(".")[1]);
     expect(claims).toMatchObject({ sub: "recruiter-1", email: "sam@northwind.example", email_verified: true });
-    expect(Object.keys(claims).sort()).toEqual(["aud", "email", "email_verified", "exp", "iat", "iss", "sub"]);
+    expect(Object.keys(claims).sort()).toEqual(["aud", "email", "email_verified", "exp", "iat", "iss", "sat", "sid", "sub"]);
     for (const email of ["", "sam", "sam@", "@x.example", "a b@x.example", "<b>@x.example", 5, `${"a".repeat(250)}@x.example`]) {
       expect((await handleStandIn(post({ subject: "recruiter-1", email }), ENABLED)).status, String(email)).toBe(400);
     }
@@ -148,7 +153,7 @@ describe("handleStandIn quick sign-in (GET ?as=)", () => {
     expect(response.headers.get("set-cookie")).toMatch(/HttpOnly; SameSite=Strict/);
     const [, payload] = cookieToken(response).split(".");
     expect(decode(payload)).toMatchObject({ sub: "candidate-1", iss: STAND_IN_ISSUER, aud: STAND_IN_APPLICATION_ID });
-    expect(Object.keys(decode(payload)).sort()).toEqual(["aud", "exp", "iat", "iss", "sub"]);
+    expect(Object.keys(decode(payload)).sort()).toEqual(["aud", "exp", "iat", "iss", "sat", "sid", "sub"]);
   });
 
   test("(J1) can sign in with a verified work email", async () => {

@@ -75,9 +75,9 @@ afterEach(() => {
 });
 
 describe("(JOB1) the job table", () => {
-  it("registers only jobs whose targets exist: the bucket sweep, the orphan-file sweep (FS1), and the purge blocked on S6", () => {
+  it("registers only jobs whose targets exist: the bucket sweep, the orphan-file sweep (FS1), the company closure (AC1), and the purge blocked on S6", () => {
     expect(() => checkJobs(JOBS)).not.toThrow();
-    expect(Object.keys(JOBS).sort()).toEqual(["archive.purge", "rate-limit.sweep", "storage.orphan-sweep"]);
+    expect(Object.keys(JOBS).sort()).toEqual(["archive.purge", "company.closure", "rate-limit.sweep", "storage.orphan-sweep"]);
     expect(JOBS["rate-limit.sweep"]).toMatchObject({ status: "active", everyMs: HOUR });
     expect(JOBS["archive.purge"]).toEqual({ status: "blocked", description: expect.any(String), blockedOn: "S6" });
   });
@@ -95,7 +95,7 @@ describe("(JOB1) the job table", () => {
     const done = registerTestJob("test.inside", JOBS["rate-limit.sweep"]!);
     expect(Object.keys(registry({}))).toContain("test.inside");
     done();
-    expect(Object.keys(registry({})).sort()).toEqual(["archive.purge", "rate-limit.sweep", "storage.orphan-sweep"]);
+    expect(Object.keys(registry({})).sort()).toEqual(["archive.purge", "company.closure", "rate-limit.sweep", "storage.orphan-sweep"]);
   });
 
   it("an audit reason is clipped to the audit field limit, and kept whole when it fits", () => {

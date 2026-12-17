@@ -13,6 +13,7 @@ import {
   PREVIEW_JOB, PREVIEW_LINK, RIGHT_LABEL, RIGHT_VALUE, SETTINGS_TABS, TEMPLATE_NAME, auditActor, auditHeadline, auditNote, roleLabel, settingsErrorMessage, settingsTabTitle, type SettingsTab,
 } from '../../lib/recruiter/settings-copy';
 import { RecruiterFrame } from './frame';
+import { DataTab, SecurityTab } from './settings-security';
 
 type Home = FunctionReturnType<typeof api.employer.settings.home>;
 type Settings = Extract<Home, { state: 'admin' }>['settings'];
@@ -49,9 +50,11 @@ export function SettingsPage({ tab }: { tab: SettingsTab }) {
     <section className="rc-settings-body rc-stack" aria-label={settingsTabTitle(tab)}>
       {tab === 'roles' && <RolesTab companyId={settings.companyId} />}
       {tab === 'approvals' && <ApprovalsTab settings={settings} />}
+      {tab === 'security' && <SecurityTab companyId={settings.companyId} />}
       {tab === 'templates' && <TemplatesTab settings={settings} />}
       {tab === 'defaults' && <DefaultsTab settings={settings} />}
       {tab === 'audit' && <AuditTab companyId={settings.companyId} />}
+      {tab === 'data' && <DataTab companyId={settings.companyId} />}
     </section>
   </div>);
 }
@@ -170,7 +173,7 @@ function DefaultsTab({ settings }: { settings: Settings }) {
 
 /* ---------- audit log ---------- */
 
-const AREA_ICON: Readonly<Record<string, string>> = { team: '👤', company: '🏢', approvals: '✓', templates: '✉', defaults: '⚙' };
+const AREA_ICON: Readonly<Record<string, string>> = { team: '👤', company: '🏢', approvals: '✓', templates: '✉', defaults: '⚙', security: '🔒', account: '👤', data: '⇩' };
 
 function AuditTab({ companyId }: { companyId: CompanyId }) {
   const entries = useQuery(api.employer.settings.audit, { companyId });

@@ -11,7 +11,9 @@ import { ConvexError } from "convex/values";
 import type { Doc } from "../_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "../_generated/server";
 import { resolveSession } from "../identity/resolveSession";
+import { verifiedEmail } from "../identity/verifiedEmail";
 import { FORBIDDEN } from "./contract";
+import { employerSessionExpired, memberGaps } from "./securityState";
 import { operatorFields, operatorRead, requireActor } from "./guards";
 import { authorize, MEMBERSHIP_SCAN } from "./index";
 import { companyApprovalRoute, instanceMode, maintenanceOn } from "./instance";
@@ -54,13 +56,14 @@ export async function workspaceView(ctx: QueryCtx, request: { area: WorkspaceAre
     area: request.area,
     page: request.page,
     maintenance,
-    session: session.state === "anonymous" ? (identity ? "ended" : "none") : "active",
+    session: session.state === "anonymous" ? (identity ? "ended" : "none") : session.state === "needs-session" ? "unregistered" : "active",
     role: session.state === "ready" ? session.role : null,
     teamRole: null,
     companyStatus: null,
     single: companyApprovalRoute(await instanceMode(ctx)) !== "operator_review",
     // RC1: a newer version of the account's policy than it accepted.
     policyDue: session.state === "ready" ? await duePolicy(ctx, session.userId as Doc<"users">["_id"], session.role) : null,
+    securityGaps: false,
   };
   let company: Doc<"companies"> | null = null;
   if (session.state === "ready" && session.role === "recruiter") {
@@ -69,7 +72,11 @@ export async function workspaceView(ctx: QueryCtx, request: { area: WorkspaceAre
       company = await ctx.db.get(membership.companyId);
       facts.teamRole = membership.role;
       facts.companyStatus = company?.status ?? null;
+      // AC1: a member who doesn't meet the company's security policy sees why, and is sent to Your account.
+      facts.securityGaps = company ? (await memberGaps(ctx, membership, company, () => verifiedEmail(ctx))).length > 0 : false;
     }
+    // AC1: an employer session past the company's session length has ended, as authorize refuses it.
+    if (await employerSessionExpired(ctx, session.userId as Doc<"users">["_id"], session.sessionStartedAt)) facts.session = "ended";
   }
   const decision = workspaceGate(facts);
   const own = session.state === "ready" ? accountWorkspace(facts.role, facts.teamRole) : null;

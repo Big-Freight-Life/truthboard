@@ -42,4 +42,24 @@ export const identityTables = {
   })
     .index("by_provider_event", ["provider", "eventId"])
     .index("by_provider_type_subject", ["provider", "type", "subject"]),
+
+  // AC1: Truthboard's own record of each employer sign-in session, by the provider's session id. resolveSession refuses
+  // an employer session with no row, an ended row, or a row for another user; authz refuses one older than the
+  // company's session length. Written by convex/identity (begin, role choice, sign out) and convex/authz (Your account
+  // sign-outs); read only there. `device` is a label from a closed list (core `cleanDeviceLabel`), never raw input.
+  signInSessions: defineTable({
+    provider: identityProviderValidator,
+    sessionId: v.string(),
+    userId: v.id("users"),
+    startedAt: v.number(),
+    device: v.string(),
+    createdAt: v.number(),
+    endedAt: v.optional(v.number()),
+    endedReason: v.optional(v.union(v.literal("signed_out"), v.literal("signed_out_elsewhere"), v.literal("signed_out_others"))),
+  })
+    .index("by_provider_session", ["provider", "sessionId"])
+    .index("by_user", ["userId", "startedAt"])
+    // A person's sessions not yet ended, newest first: Your account and Sign out other sessions read only these, so
+    // ended rows never crowd a live one out of a bounded read.
+    .index("by_user_live", ["userId", "endedAt", "startedAt"]),
 };

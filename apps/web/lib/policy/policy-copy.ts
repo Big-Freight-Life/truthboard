@@ -35,7 +35,8 @@ export const POLICY_PAGE_COPY = {
   accepted: 'Accepted. Thanks.',
   whatChanged: 'What changed',
   candidateWayOut: 'Don’t agree? You can download your data. Account deletion is not available yet.',
-  // TODO(AC1): the prototype's "An Admin can close the company account in Settings → Data" once closing exists.
+  // Not the prototype's "An Admin can close the company account in Settings → Data": that page (AC1) is behind this
+  // same policy gate, so an Admin who hasn't accepted can't reach it.
   employerWayOut: 'Don’t agree? Sign out, and contact the team that runs this Truthboard from Support.',
   publishIntro: 'Publish a new version. People who accepted an older one are asked again before they continue.',
   publishHint: 'Shown to people before they accept.',

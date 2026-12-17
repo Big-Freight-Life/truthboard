@@ -221,6 +221,15 @@ export async function closeJob(ctx: MutationCtx, capability: JobDraftCapability,
   const job = await ownJob(ctx, companyId, jobId);
   if (job.status !== "published") fail("invalid_transition");
   if (reason !== "filled" && reason !== "other") fail("invalid_request");
+  await closePublishedJob(ctx, actorId, jobId, reason);
+}
+
+/**
+ * The close itself, for a published job the caller has already checked: the job closes, every reveal, share and invite
+ * share made for it ends (the rest in scheduled steps), and it is audited. Used by `closeJob` and by a company's
+ * closure (AC1, convex/authz/companyClosure.ts), so a closure closes every job the usual way.
+ */
+export async function closePublishedJob(ctx: MutationCtx, actorId: Id<"users"> | "system", jobId: Id<"jobs">, reason: CloseReason): Promise<void> {
   const now = Date.now();
   await ctx.db.patch(jobId, { status: "closed", dirty: false, closedAt: now, closeReason: reason, updatedAt: now });
   const page = await endAccessPage(ctx, jobId, now);
