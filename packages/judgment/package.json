@@ -13,5 +13,8 @@
   "dependencies": {
     "@truthboard/egress": "0.0.0",
     "@typesafe-ai/sdk": "0.7.0"
+  },
+  "devDependencies": {
+    "@truthboard/core": "0.0.0"
   }
 }

@@ -2,6 +2,7 @@ import { describe, expect, expectTypeOf, it } from "vitest";
 import type { Id } from "../_generated/dataModel";
 import type { QueryCtx } from "../_generated/server";
 import {
+  CONFIG_TEXT_OPERATIONS,
   OPERATOR_ENUMS,
   OPERATOR_BASE_FIELDS,
   OPERATOR_FIELD_KINDS,
@@ -314,7 +315,14 @@ describe("(Z2) operator operations", () => {
       "operator.home": ["queue", "openCount", "capped", "ageDays"],
       // (CP1) The AI ratings switch: a state and whether it's on, and the audit pause. Never the operator's note or the
       // auditor's name, which are free text.
-      "operator.aiConfig": ["state", "ratingsOn", "paused", "pauseReason", "pausedSince", "auditedOn", "auditRecordedAt"],
+      // (JM1) The Judgment model page: settings, questions, anchors, versions and evaluation examples. Its four text
+      // fields are operator-written settings, allowed for this operation only (`CONFIG_TEXT_OPERATIONS`).
+      "operator.aiConfig": [
+        "state", "ratingsOn", "paused", "pauseReason", "pausedSince", "auditedOn", "auditRecordedAt",
+        "provider", "model", "yesThreshold", "noThreshold", "dailyCap", "monthlyBudget", "version", "hasDraft", "questionKey",
+        "level", "publishedAt", "expected", "result", "pass", "starter", "passed", "total", "startersPassed", "startersTotal", "meetsTarget",
+        "questionText", "anchorText", "exampleInput", "changeNote",
+      ],
     };
     for (const [op, fields] of Object.entries(OPERATOR_FIELDS)) {
       if (op === "operator.home") expect([...fields].sort()).toEqual([...own[op]!].sort());
@@ -325,6 +333,31 @@ describe("(Z2) operator operations", () => {
     // Every field with a kind is on some operation's list, and every listed field has a kind.
     const listed = new Set(Object.values(OPERATOR_FIELDS).flat());
     expect([...listed].sort()).toEqual(Object.keys(OPERATOR_FIELD_KINDS).sort());
+  });
+
+  it("(JM1) text fields: only operator.aiConfig may carry them, as short strings with no control character", async () => {
+    const w = await buildRolesWorld();
+    expect(CONFIG_TEXT_OPERATIONS).toEqual(["operator.aiConfig"]);
+    expect(Object.isFrozen(CONFIG_TEXT_OPERATIONS)).toBe(true);
+    const textFields = Object.entries(OPERATOR_FIELD_KINDS).filter(([, kind]) => kind === "text").map(([field]) => field);
+    expect(textFields.sort()).toEqual(["anchorText", "changeNote", "exampleInput", "questionText"]);
+    for (const [op, fields] of Object.entries(OPERATOR_FIELDS)) {
+      if (op !== "operator.aiConfig") for (const field of textFields) expect(fields, op).not.toContain(field);
+    }
+    const ai = (await capabilityOf(w, "operator", { op: "operator.aiConfig", area: "judgment" })) as Capability<OperatorOperation>;
+    for (const field of textFields) {
+      expect(operatorFields(ai, { [field]: "Does the excerpt directly support the claim?" }, [field])).toEqual({ [field]: "Does the excerpt directly support the claim?" });
+      expect(operatorFields(ai, { [field]: "x".repeat(300) }, [field])).toEqual({ [field]: "x".repeat(300) });
+      expect(operatorFields(ai, { [field]: "\u{1F600}".repeat(150) }, [field])).toEqual({ [field]: "\u{1F600}".repeat(150) });
+      for (const value of ["x".repeat(301), "\u{1F600}".repeat(151), "line\nbreak", "tab\there", "nul\u0000", 3, true, { text: "x" }, ["x"]]) {
+        expect(refusedBy(() => operatorFields(ai, { [field]: value }, [field])), `${field} ${JSON.stringify(value)}`).toBe("wrong_kind");
+      }
+    }
+    // The text kind is refused for an operation not on the list, even if a broken allow-list named a text field there.
+    const support = (await capabilityOf(w, "operator", { op: "operator.support" })) as Capability<OperatorOperation>;
+    const broken = { fields: { "operator.support": ["questionText"] }, kinds: { questionText: "text" }, enums: {}, never: OPERATOR_NEVER };
+    expect(refusedBy(() => pickOperatorFields(broken, support, { questionText: "Does it?" }, ["questionText"]))).toBe("text_not_allowed");
+    for (const field of textFields) expect(refusedBy(() => operatorFields(support, { [field]: "Does it?" }, [field]))).toBe("not_listed");
   });
 
   it("operator.aiConfig takes only its two areas", async () => {

@@ -29,3 +29,5 @@ export const resetInstanceToMultiple = () => runSeedJson<{ changed: boolean }>('
 export const clearRatings = () => runSeedJson<{ removed: number }>('clearRatings', {});
 /** (CP1) Pauses AI ratings as JM1's publish will once it exists (local deployment only). */
 export const pauseRatings = () => runSeedJson<{ paused: boolean }>('pauseRatings', {});
+/** (JM1) The Judgment model's code defaults, v1 live, no draft and no examples (local deployment only). */
+export const clearJudgment = () => runSeedJson<{ removed: number }>('clearJudgment', {});

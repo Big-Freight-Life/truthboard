@@ -65,3 +65,12 @@
 .ais-table{width:100%;border-collapse:collapse;font-size:13px}.ais-table th,.ais-table td{padding:9px 10px;text-align:left;vertical-align:middle;border-bottom:1px solid #eceff2;white-space:nowrap}.ais-table thead th{font-size:11px;font-weight:650;color:#667085}.ais-table tbody th{font-weight:600}.ais-table td:last-child{text-align:right}.ais-table .operator-error,.ais-table .operator-saved{white-space:normal}
 .ais-more{margin-top:12px}.ais-more summary{cursor:pointer;font-size:13px;font-weight:650;color:#0f3b31}
 .ais-rules{margin:12px 0 0;padding-left:18px;display:grid;gap:4px;font-size:12px;color:#667085}
+/* JM1: Judgment model */
+.jm-kv{display:grid;grid-template-columns:max-content 1fr;gap:6px 14px;margin:8px 0;font-size:13px}.jm-kv dt{color:#667085;font-weight:600}.jm-kv dd{margin:0}
+.jm-provs{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px;margin:12px 0}.jm-prov{border:1px solid #eceff2;border-radius:8px;padding:12px}.jm-prov h3{margin:0 0 6px;font-size:14px;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.jm-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px}
+.jm-list,.jm-qs{margin:6px 0 12px;padding-left:18px;display:grid;gap:6px;font-size:13px}.jm-qs li{line-height:1.45}.jm-qs code{margin-right:8px}
+.jm-diff{list-style:none;padding:0;display:grid;gap:8px;font-size:13px}.jm-diff p{margin:4px 0 0}.jm-diff del{color:#b42318}.jm-diff ins{color:#067647}
+.jm-table td.jm-input{white-space:normal;min-width:260px}
+.jm-check{display:flex;gap:8px;align-items:flex-start;font-size:13px;margin:8px 0}
+.jm-paused{border-left:4px solid #b54708}
