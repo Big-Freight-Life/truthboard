@@ -25,7 +25,7 @@
   "devDependencies": {
     "@types/node": "24.19.2",
     "convex": "1.51.2",
-    "convex-test": "0.0.73",
+    "convex-test": "0.0.76",
     "eslint": "10.15.0",
     "typescript": "6.0.3",
     "typescript-eslint": "8.73.0",
