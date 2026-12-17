@@ -17,7 +17,7 @@ import { companyApprovalRoute, instanceMode } from "./instance";
 /** PROVISIONAL bounds for a company's daily reveal quota. Ray to confirm. */
 export const REVEAL_QUOTA_BOUNDS = { min: 0, max: 50 } as const;
 
-const status = v.union(v.literal("unreviewed"), v.literal("approved"), v.literal("rejected"), v.literal("needs-info"), v.literal("suspended"));
+const status = v.union(v.literal("unreviewed"), v.literal("approved"), v.literal("rejected"), v.literal("needs-info"), v.literal("suspended"), v.literal("closed"));
 
 async function operatorOnly(ctx: MutationCtx, request: RequestFor<"operator.companyQueue" | "operator.companyMetadata" | "operator.manageCompany">) {
   const decision = await authorize(ctx, request);
@@ -74,6 +74,8 @@ export const queue = mutation({
         domainVerified: company.domainVerified,
         status: company.status,
         revealQuota: company.revealQuota,
+        // (AC1 follow-up) A closed company's published jobs its closure couldn't close; null for any other company.
+        jobsLeftOpen: null as number | null,
       }));
   },
 });
@@ -189,5 +191,17 @@ export const reinstate = mutation({
     await companyNote(ctx, companyId, "Reinstated", toCompany);
     await appendAudit(ctx, { actorId: actor.userId, action: "company.reinstate", targetKind: "company", targetId: companyId, reason: why });
     await appendCompanyAudit(ctx, { companyId, area: "company", action: "company.reinstated", changes: [{ field: "status", from: "suspended", to: company.statusBeforeSuspension ?? "needs-info" }] });
+  },
+});
+
+/**
+ * (AC1 follow-up) Closes a published job that a company's self-serve closure skipped (it failed to close it three
+ * times), through the usual close path. Only for a closed company's own published job; the reason is required.
+ */
+export const closeJobLeftOpen = mutation({
+  args: { companyId: v.id("companies"), jobId: v.id("jobs"), reason: v.string() },
+  handler: async (ctx, { companyId }) => {
+    await operatorOnly(ctx, { op: "operator.manageCompany", companyId });
+    throw new ConvexError("not_implemented");
   },
 });

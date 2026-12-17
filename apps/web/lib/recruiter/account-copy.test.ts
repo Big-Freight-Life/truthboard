@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { SESSION_HOURS } from '@truthboard/core';
-import { SESSION_LENGTHS, accountErrorMessage, gapText, ownGapText, securityLogText, sessionLengthLabel } from './account-copy';
+import { GAPS_EMAIL_HINT, SESSION_LENGTHS, accountErrorMessage, gapText, ownGapText, securityLogText, sessionLengthLabel } from './account-copy';
 
 describe('Your account copy (AC1)', () => {
   it('offers exactly the session lengths the server accepts, each with the prototype label', () => {
@@ -20,6 +20,10 @@ describe('Your account copy (AC1)', () => {
   it('says why someone does not meet the policy', () => {
     expect(gapText('two_step_off', 'acme.example')).toBe('Two-step verification is off');
     expect(gapText('email_off_domain', 'acme.example')).toBe('Email isn’t at acme.example');
+  });
+
+  it('says the gaps list checks the work email on record, while access checks the email each session signed in with', () => {
+    expect(GAPS_EMAIL_HINT).toBe('This list checks each teammate’s work email on record. Access checks the email each session signed in with, so the two can differ.');
   });
 
   it('tells you to sign in again with an email at the domain, as domain-only is a sign-in rule', () => {

@@ -4,6 +4,7 @@ import type { Id } from "../_generated/dataModel";
 import { authorize } from "./index";
 import { verifyChain } from "./logs";
 import { REVEAL_QUOTA_BOUNDS } from "./operatorCompanies";
+import { jobRowFields, starterDraft } from "./employerJobs";
 import { buildWorld, who } from "./world.test-helper";
 
 type World = Awaited<ReturnType<typeof buildWorld>>;
@@ -27,6 +28,7 @@ describe("access control for every operator company function", () => {
       client.mutation(api.authz.operatorCompanies.setQuota, { companyId: id, quota: 5, reason: "x" }),
       client.mutation(api.authz.operatorCompanies.suspend, { companyId: id, reason: "x" }),
       client.mutation(api.authz.operatorCompanies.reinstate, { companyId: id, reason: "x" }),
+      client.mutation(api.authz.operatorCompanies.closeJobLeftOpen, { companyId: id, jobId: w.ids.job, reason: "x" }),
     ];
     for (const client of [as(w, "recruiter"), as(w, "candidate"), w.t as unknown as ReturnType<typeof as>]) {
       for (const outcome of await Promise.all(attempts(client).map(fail))) expect(outcome).toBe("forbidden");
@@ -42,7 +44,7 @@ describe("queue and view (operator reads are audited)", () => {
     await newCompany(w);
     const list = await as(w, "operator").mutation(api.authz.operatorCompanies.queue, {});
     expect(list.length).toBe(3);
-    for (const row of list) expect(Object.keys(row).sort()).toEqual(["domainVerified", "id", "name", "revealQuota", "status", "website"]);
+    for (const row of list) expect(Object.keys(row).sort()).toEqual(["domainVerified", "id", "jobsLeftOpen", "name", "revealQuota", "status", "website"]);
     const log = await auditRows(w);
     expect(log.map((r) => r.action)).toEqual(["company.queue.read"]);
     expect(log[0]!.actorId).toBe(w.ids.operator);
@@ -344,6 +346,72 @@ describe("every write needs a reason", () => {
     ]);
     expect(results).toEqual(["reason_required", "reason_required", "reason_required"]);
     expect((await company(w, id))?.status).toBe("unreviewed");
+    expect(await auditRows(w)).toEqual([]);
+  });
+});
+
+describe("AC1 follow-up: jobs a closure left open", () => {
+  /** The world's company, closed by its self-serve closure with its published job skipped (AC1 companyClosure.ts). */
+  async function closedWithJobLeft() {
+    const w = await buildWorld();
+    await w.t.run(async (ctx) => {
+      await ctx.db.patch(w.ids.company, { status: "closed" });
+      await ctx.db.insert("companyClosures", { companyId: w.ids.company, status: "closed", requestedAt: 1, requestedBy: w.ids.recruiter, effectiveAt: 2, startedAt: 3, closedAt: 4, jobsClosed: 0, skippedJobs: [w.ids.job], statusBefore: "approved" });
+    });
+    return w;
+  }
+  const queue = (w: World, status?: "closed") => as(w, "operator").mutation(api.authz.operatorCompanies.queue, status ? { status } : {});
+  const closeLeft = (w: World, jobId: Id<"jobs"> = w.ids.job, reason = "closure skipped it", companyId: Id<"companies"> = w.ids.company) =>
+    as(w, "operator").mutation(api.authz.operatorCompanies.closeJobLeftOpen, { companyId, jobId, reason });
+  const jobRow = (w: World, id: Id<"jobs"> = w.ids.job) => w.t.run((ctx) => ctx.db.get(id));
+
+  it("lists closed companies, by the Closed filter too, with how many published jobs they still have", async () => {
+    const w = await closedWithJobLeft();
+    const rows = await queue(w, "closed");
+    expect(rows.map((r) => [r.id, r.status, r.jobsLeftOpen])).toEqual([[w.ids.company, "closed", 1]]);
+    const all = await queue(w);
+    expect(all.find((r) => r.id === w.ids.company)?.jobsLeftOpen).toBe(1);
+    // Only a closed company has jobs "left open": an open company's published jobs are just open.
+    expect(all.find((r) => r.id === w.ids.otherCompany)?.jobsLeftOpen).toBeNull();
+  });
+
+  it("shows 0 once nothing is left open, and counts only published jobs", async () => {
+    const w = await closedWithJobLeft();
+    await w.t.run(async (ctx) => {
+      await ctx.db.patch(w.ids.job, { status: "closed", closedAt: 5 });
+      await ctx.db.insert("jobs", { companyId: w.ids.company, status: "draft", ...jobRowFields(starterDraft("Draft"), 1) });
+    });
+    expect((await queue(w, "closed"))[0]?.jobsLeftOpen).toBe(0);
+  });
+
+  it("closes a job left open through the usual close path, audits it, and tells the company's own log", async () => {
+    const w = await closedWithJobLeft();
+    const grant = await w.t.run((ctx) => ctx.db.insert("revealGrants", { recruiterId: w.ids.recruiter, companyId: w.ids.company, jobId: w.ids.job, candidateId: w.ids.candidate, status: "active", createdAt: 1 }));
+    expect(await fail(closeLeft(w))).toBe("ok");
+    expect(await jobRow(w)).toMatchObject({ status: "closed", closeReason: "other" });
+    // The usual close path ends the job's reveals.
+    expect((await w.t.run((ctx) => ctx.db.get(grant)))?.status).not.toBe("active");
+    const log = await auditRows(w);
+    expect(log.map((r) => r.action)).toEqual(["job.close", "company.closure.job_closed"]);
+    expect(log[1]).toMatchObject({ actorId: w.ids.operator, targetKind: "job", targetId: w.ids.job, reason: "closure skipped it" });
+    expect(log[0]!.actorId).toBe(w.ids.operator);
+    const own = await w.t.run((ctx) => ctx.db.query("companyAudit").withIndex("by_company", (q) => q.eq("companyId", w.ids.company)).collect());
+    expect(own.map((e) => e.action)).toEqual(["data.closure_job_closed"]);
+    // The company's log never carries the operator's internal reason.
+    expect(JSON.stringify(own)).not.toContain("closure skipped it");
+    expect((await queue(w, "closed"))[0]?.jobsLeftOpen).toBe(0);
+    expect((await w.t.run((ctx) => verifyChain(ctx, "auditLog"))).ok).toBe(true);
+  });
+
+  it("refuses with no change and no log: a company that isn't closed, a job of another company, a job that isn't published, a blank reason", async () => {
+    const w = await closedWithJobLeft();
+    const draft = await w.t.run((ctx) => ctx.db.insert("jobs", { companyId: w.ids.company, status: "draft", ...jobRowFields(starterDraft("Draft"), 1) }));
+    expect(await fail(closeLeft(w, w.ids.otherJob, "x", w.ids.otherCompany))).toBe("invalid_transition");
+    expect(await fail(closeLeft(w, w.ids.otherJob))).toBe("invalid_transition");
+    expect(await fail(closeLeft(w, draft))).toBe("invalid_transition");
+    expect(await fail(closeLeft(w, w.ids.job, "  "))).toBe("reason_required");
+    expect((await jobRow(w))?.status).toBe("published");
+    expect((await jobRow(w, w.ids.otherJob))?.status).toBe("published");
     expect(await auditRows(w)).toEqual([]);
   });
 });
