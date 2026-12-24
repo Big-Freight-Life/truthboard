@@ -34,6 +34,7 @@ import {
   lockedRules,
   maskBlockedOutput,
   maskIdentity,
+  hasIdentity,
   normalizeGuards,
   normalizeKnowledge,
   normalizeTools,
@@ -352,6 +353,51 @@ describe("AG1 sweep follow-ups", () => {
     const cfg = { ...d, model: { ...d.model, maxLen: 20 }, guards: { length: true } };
     expect(guardCheck("jda", Array.from({ length: 20 }, () => "lane").join(" "), cfg)).toBeNull();
     expect(guardCheck("jda", Array.from({ length: 21 }, () => "lane").join(" "), cfg)).toEqual({ guard: "length", word: null });
+  });
+});
+
+describe("AG1 identity checks run in linear time and miss nothing the state builder catches", () => {
+  // packages/judgment/state.ts's pattern (a copy): whatever it refuses, the Agent's check must catch too.
+  const STATE_BUILDER = /\b(?:[a-z][a-z\d+.-]*:\/\/|www\.)|[\w.+-]+@[\w.-]+|\b[a-z\d-]+\.[a-z]{2,}\b/i;
+  const samples = [
+    "Mail someone@example.com today.", "see https://example.com/a?b=1).", "(www.example.org)", "a+https://x",
+    "-http://x", "x@y", "plan the lanes", "Node.js work", "e.g. two depots", "U.S. routes", "ftp://host",
+    "path/to.file", "someone@", "@home", "a.b", "a.bc", "3.14 miles", "v1.2.3", "first.last+tag@mail.co.uk",
+    "\u201chttps://q.io\u201d", "Email:someone@x.com", "trailing dot example.com.", "my_site.com", "www.x", "Visit www. now",
+  ];
+
+  it("catches every sample the state builder catches", () => {
+    for (const text of samples) if (STATE_BUILDER.test(text)) expect(hasIdentity(text), text).toBe(true);
+    expect(hasIdentity("plan the lanes")).toBe(false);
+    expect(hasIdentity("e.g. two depots in the U.S.")).toBe(false);
+    expect(hasIdentity("3.14 miles")).toBe(false);
+  });
+
+  it("finishes quickly on long repeated input (no polynomial backtracking)", () => {
+    const d = assistantDefaults("gather");
+    for (const text of ["+".repeat(100_000), "a+".repeat(50_000), "a-".repeat(50_000), "\t".repeat(100_000), "a".repeat(100_000) + "!", "x.".repeat(50_000)]) {
+      const started = Date.now();
+      hasIdentity(text);
+      maskIdentity(text);
+      guardCheck("gather", text, d);
+      expect(Date.now() - started, `${JSON.stringify(text.slice(0, 4))} x ${text.length}`).toBeLessThan(2_000);
+    }
+  });
+
+  it("hides the whole word holding a link or email, keeping the punctuation and spacing around it", () => {
+    expect(maskIdentity("(see https://example.com/a?b=1).")).toBe("(see [hidden]).");
+    expect(maskIdentity("Email:someone@x.com about it")).toBe("[hidden] about it");
+    expect(maskIdentity("Two\n\nlines at example.com, then more")).toBe("Two\n\nlines at [hidden], then more");
+    expect(maskIdentity("\u201chttps://q.io\u201d")).toBe("\u201c[hidden]\u201d");
+    expect(maskIdentity("-http://x and a@.")).toBe("[hidden] and [hidden].");
+    expect(maskIdentity("plan the lanes, e.g. two depots.")).toBe("plan the lanes, e.g. two depots.");
+    for (const text of samples) expect(hasIdentity(maskIdentity(text)), text).toBe(false);
+  });
+
+  it("names the identity word without its punctuation when the guardrail blocks", () => {
+    const d = assistantDefaults("jda");
+    expect(guardCheck("jda", "Read it at (www.example.org).", d)).toEqual({ guard: "identity", word: "www.example.org" });
+    expect(guardCheck("jda", "Mail a@. now", d)).toEqual({ guard: "identity", word: "a@" });
   });
 });
 

@@ -24,11 +24,13 @@ export function simulateAssistant(assistant: AssistantKey, input: string, config
   // Person and age wording is dropped, never rewritten into something else.
   for (const [re] of PERSON_RULES) t = t.replace(new RegExp(re.source, re.flags.includes("g") ? re.flags : `${re.flags}g`), "");
   if (assistant === "jda") for (const [re, to] of PLAIN) t = t.replace(new RegExp(re.source, "gi"), to);
+  // Whitespace is collapsed first, so every later pattern matches a single space (linear time on any input).
   t = t
-    .replace(/\s+([,.])/g, "$1")
-    .replace(/\b(?:a|an)\s+who\b/gi, "someone who")
-    .replace(/\b(and|our|a|an)\s+(?=and\b)/gi, "")
-    .replace(/\s{2,}/g, " ")
+    .replace(/\s+/g, " ")
+    .replace(/ ([,.])/g, "$1")
+    .replace(/\b(?:a|an) who\b/gi, "someone who")
+    .replace(/\b(and|our|a|an) (?=and\b)/gi, "")
+    .replace(/ {2,}/g, " ")
     .trim();
   if (assistant === "criteria") t = t ? rubricLevels(t).join(" ") : "";
   if (assistant === "gather") t = maskIdentity(t);

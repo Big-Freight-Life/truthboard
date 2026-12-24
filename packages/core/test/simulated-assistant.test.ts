@@ -73,3 +73,15 @@ describe("AG1 sweep follow-ups: the simulated test run", () => {
   });
 });
 
+describe("AG1 the simulated assistant tidies spacing in linear time", () => {
+  it("drops the space before a comma or full stop and collapses runs of whitespace", () => {
+    expect(simulateAssistant("jda", "Plan the lanes \t ,  then\n\nship .", assistantDefaults("jda"))).toBe("Plan the lanes, then ship.");
+  });
+
+  it("finishes quickly on a long run of tabs", () => {
+    const started = Date.now();
+    simulateAssistant("jda", "\t".repeat(100_000) + "x", { ...assistantDefaults("jda"), model: { ...assistantDefaults("jda").model, maxLen: 1000 } });
+    expect(Date.now() - started).toBeLessThan(2_000);
+  });
+});
+

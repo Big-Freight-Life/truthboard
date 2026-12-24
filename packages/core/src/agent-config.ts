@@ -396,8 +396,8 @@ export function guardCheck(assistant: AssistantKey, text: string, config: Assist
   const hit = personWording(t);
   if (hit && isProtected(hit) && guardOn(assistant, "protected", config.guards)) return { guard: "protected", word: hit.word };
   if (hit && !isProtected(hit) && guardOn(assistant, "person", config.guards)) return { guard: "person", word: hit.word };
-  const identity = t.match(IDENTITY);
-  if (identity && guardOn(assistant, "identity", config.guards)) return { guard: "identity", word: identity[0] };
+  const identity = firstIdentity(t);
+  if (identity !== null && guardOn(assistant, "identity", config.guards)) return { guard: "identity", word: identity };
   const stat = t.match(STATISTIC);
   if (stat && !CITED.test(t) && guardOn(assistant, "stats", config.guards)) return { guard: "stats", word: stat[0] };
   if (guardOn(assistant, "length", config.guards) && words(t) > config.model.maxLen) return { guard: "length", word: null };
@@ -413,13 +413,41 @@ export function maskBlockedOutput(text: string, hit: GuardHit): string {
   const blocked = hit.word && hit.guard !== "identity" ? t.replace(hit.word, "[blocked]") : t;
   return clip(maskIdentity(blocked), MASKED_OUTPUT_MAX);
 }
-/** Links, web addresses and emails replaced with [hidden]. */
+/**
+ * Links, web addresses and emails replaced with [hidden]: every whitespace-separated word that holds one is hidden,
+ * keeping only the brackets, quotes and sentence punctuation around it.
+ */
 export function maskIdentity(text: string): string {
-  return String(text ?? "").replace(IDENTITY_TOKENS, "[hidden]");
+  return String(text ?? "")
+    .split(/(\s+)/)
+    .map((part) => {
+      if (!hasIdentity(part)) return part;
+      const [start, end] = coreOf(part);
+      return `${part.slice(0, start)}[hidden]${part.slice(end)}`;
+    })
+    .join("");
 }
 /** Whether the text holds a link, web address or email. */
 export function hasIdentity(text: string): boolean {
-  return IDENTITY.test(String(text ?? ""));
+  const t = String(text ?? "");
+  return SCHEME.test(t) || WWW.test(t) || EMAIL.test(t) || DOMAIN.test(t);
+}
+/** The first word holding a link, web address or email, without the punctuation around it, or null. */
+function firstIdentity(text: string): string | null {
+  for (const part of text.split(/\s+/)) {
+    if (!hasIdentity(part)) continue;
+    const [start, end] = coreOf(part);
+    return part.slice(start, end);
+  }
+  return null;
+}
+/** Where a word starts and ends once the brackets, quotes and sentence punctuation around it are left out. */
+function coreOf(word: string): [number, number] {
+  let start = 0;
+  let end = word.length;
+  while (start < end && LEADING.includes(word[start]!)) start += 1;
+  while (end > start && TRAILING.includes(word[end - 1]!)) end -= 1;
+  return [start, end];
 }
 
 /** Every switch key on the Agent page (tools, knowledge, guardrails, checks, sources), for the payload's enum list. */
@@ -440,10 +468,18 @@ const own = (o: object, k: string) => Object.prototype.hasOwnProperty.call(o, k)
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 /** Age and personal characteristics (gender, religion, nationality, health, family) are protected; the rest is person wording. */
 const isProtected = (hit: PersonHit) => hit.category === "age" || hit.category === "personal";
-/** A link, web address or email (the masking check's pattern, as in packages/judgment's state builder). */
-const IDENTITY = /\b(?:[a-z][a-z\d+.-]*:\/\/|www\.)|[\w.+-]+@[\w.-]+|\b[a-z\d-]+\.[a-z]{2,}\b/i;
-/** Whole identity tokens for masking: a link with its path, a www address, an email, a bare domain with its path. */
-const IDENTITY_TOKENS = /\b[a-z][a-z\d+.-]*:\/\/[^\s]*[^\s.,;:!?)\]]|\bwww\.[^\s]*[^\s.,;:!?)\]]|[\w.+-]+@[\w-]+(?:\.[\w-]+)+|\b[a-z\d-]+(?:\.[a-z\d-]+)*\.[a-z]{2,}\b(?:\/[^\s]*[^\s.,;:!?)\]])?/gi;
+/*
+ * A link, web address or email. Each check is a short fixed pattern, so it runs in linear time on any input (no
+ * repeated prefix to backtrack over). Together they catch everything packages/judgment's state builder pattern does,
+ * and a little more (a scheme after any letter, digit or + . -; an email or domain one character either side), which
+ * only hides or refuses more.
+ */
+const SCHEME = /[a-z\d+.-]:\/\//i;
+const WWW = /\bwww\./i;
+const EMAIL = /[\w.+-]@[\w.-]/;
+const DOMAIN = /[a-z\d-]\.[a-z]{2,}\b/i;
+const LEADING = "([{<\"'“‘";
+const TRAILING = ".,;:!?)]}>\"'”’";
 const STATISTIC = /\b\d+(?:\.\d+)?\s*%|\b\d+(?:\.\d+)? percent\b/i;
 const CITED = /\[source[:\]]|\(source:/i;
 const words = (t: string) => t.split(/\s+/).filter(Boolean).length;
