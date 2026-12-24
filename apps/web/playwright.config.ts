@@ -28,6 +28,8 @@ export default defineConfig({
     { name: 'ai-ratings', testMatch: '**/ai-ratings.spec.ts', dependencies: ['policies'], fullyParallel: false, use: { ...devices['Desktop Chrome'] } },
     // (JM1) A Judgment model change pauses AI ratings everywhere, so this runs alone too, after the AI ratings spec.
     { name: 'judgment', testMatch: '**/judgment.spec.ts', dependencies: ['ai-ratings'], fullyParallel: false, use: { ...devices['Desktop Chrome'] } },
+    // (AG1) A model change in the evidence gathering or criteria assistant pauses AI ratings everywhere, so this runs alone too.
+    { name: 'agent', testMatch: '**/agent.spec.ts', dependencies: ['judgment'], fullyParallel: false, use: { ...devices['Desktop Chrome'] } },
   ],
   webServer: {
     // INVITE_OPEN_SECRET: the test-only value scripts/e2e-prepare.mjs sets on the local Convex deployment (never a real one).

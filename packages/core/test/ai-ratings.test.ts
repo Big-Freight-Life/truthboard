@@ -64,7 +64,7 @@ describe("CP1 the audit pause", () => {
   });
 
   it("knows the four changes that pause ratings", () => {
-    expect([...PAUSE_REASONS]).toEqual(["provider", "model", "threshold", "question_set"]);
+    expect([...PAUSE_REASONS]).toEqual(["provider", "model", "threshold", "question_set", "assistant_model"]);
   });
 });
 

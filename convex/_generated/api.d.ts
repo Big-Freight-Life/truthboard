@@ -8,8 +8,10 @@
  * @module
  */
 
+import type * as agent_settings from "../agent/settings.js";
 import type * as authz_accountSecurity from "../authz/accountSecurity.js";
 import type * as authz_accountSecurityTypes from "../authz/accountSecurityTypes.js";
+import type * as authz_agent from "../authz/agent.js";
 import type * as authz_aiRatings from "../authz/aiRatings.js";
 import type * as authz_candidate from "../authz/candidate.js";
 import type * as authz_candidateAccount from "../authz/candidateAccount.js";
@@ -109,8 +111,10 @@ import type {
 } from "convex/server";
 
 declare const fullApi: ApiFromModules<{
+  "agent/settings": typeof agent_settings;
   "authz/accountSecurity": typeof authz_accountSecurity;
   "authz/accountSecurityTypes": typeof authz_accountSecurityTypes;
+  "authz/agent": typeof authz_agent;
   "authz/aiRatings": typeof authz_aiRatings;
   "authz/candidate": typeof authz_candidate;
   "authz/candidateAccount": typeof authz_candidateAccount;

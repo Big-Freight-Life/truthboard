@@ -23,3 +23,4 @@ export * from "./invites";
 export * from "./accountSecurity";
 export * from "./judgment-config";
 export * from "./job-request";
+export * from "./agent-config";

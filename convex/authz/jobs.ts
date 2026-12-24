@@ -73,8 +73,9 @@ const HOUR = 3_600_000;
  * time-travel test in jobs.test.ts):
  *  - TODO(EN1): reminders (interview, feedback due, job closing, request waiting, follow-up, without-AI due).
  *  - TODO(EN1): job auto-close on its Closes on date, through the normal close path, sending the existing notice once.
- *  - TODO(AG1): evidence re-check every N days (AG1's re-check setting), marking changed sources stale. A stale score
- *    must be unavailable even when this job has not run (T4 rule): the reader checks the age, not this job.
+ *  - TODO(C2, UP1): evidence re-check every N days (AG1's `recheckDays`, read through `gatherInForce`, stopping on
+ *    `ok: false`), marking changed sources stale. AG1 stores the setting; there are no fetched sources to re-check until
+ *    C2/UP1. A stale score must be unavailable even when this job has not run (T4 rule): the reader checks the age.
  *  - TODO(DR1): the 45-day data-request clock, with one extension.
  *  - TODO(NT1): the AI-change notice fan-out ("How AI ratings work is changing") after a JM1 provider, model,
  *    threshold or question-set change. JM1 records the change and the pause; NT1 sends the notices.

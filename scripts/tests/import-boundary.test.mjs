@@ -313,7 +313,7 @@ test('(Z2) the rev 9 tables are protected: only convex/authz may read or write t
 test('(Z2) a rev 9 operator operation is named only as the op of an operatorRead call', () => {
   const rule = 'rev 9 operator operation named outside operatorRead';
   const has = (file, text) => findViolations([{ file, text }]).some((v) => v.rule === rule);
-  assert.equal(REV9_OPERATOR_OPS.length, 6);
+  assert.equal(REV9_OPERATOR_OPS.length, 7);
   for (const op of REV9_OPERATOR_OPS) {
     for (const file of ['convex/authz/support.ts', 'convex/operator/support.ts']) {
       assert.equal(has(file, `export const x = (ctx) => operatorRead(ctx, { op: "${op}" }, async (c) => null);`), false, `${file} operatorRead ${op}`);

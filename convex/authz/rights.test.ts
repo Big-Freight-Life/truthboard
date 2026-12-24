@@ -152,7 +152,7 @@ describe("roles matrix", () => {
         { op: "operator.companyQueue" },
         { op: "operator.manageCompany", companyId: company },
         { op: "instance.settings" },
-        { op: "operator.aiConfig", area: "agent" },
+        { op: "operator.agentConfig" },
         { op: "operator.aiConfig", area: "judgment" },
         { op: "operator.support" },
         { op: "operator.reports" },
@@ -170,7 +170,7 @@ describe("roles matrix", () => {
 
   it("(Z2) every operation authorize knows was probed above", () => {
     expect(OPERATIONS.filter((op) => !probed.has(op))).toEqual([]);
-    expect(OPERATIONS.length).toBe(39);
+    expect(OPERATIONS.length).toBe(40);
   });
 
   it("matches spec 6b", () => {

@@ -18,6 +18,17 @@ const questionWordingValidator = v.object({
 
 /** E1: a saved template text (subject up to 120 code points, intro up to 600), checked by core `templateProblem`. */
 const savedTemplate = v.object({ subject: v.string(), intro: v.string() });
+// AG1: an assistant's configuration as stored (core `AssistantConfig`): unlocked switches only; every value re-checked
+// by core `checkAssistantConfig` when it's read.
+const assistantConfigValidator = v.object({
+  instructions: v.string(),
+  knowledge: v.record(v.string(), v.boolean()),
+  tools: v.record(v.string(), v.boolean()),
+  guards: v.record(v.string(), v.boolean()),
+  model: v.object({ id: v.string(), temperature: v.number(), maxLen: v.number() }),
+});
+const assistantTestFields = { name: v.string(), input: v.string(), expect: v.array(v.string()) };
+const assistantTestValidator = v.object(assistantTestFields);
 
 const consentPointsValidator = v.object({ age: v.boolean(), score: v.boolean(), reveal: v.boolean(), human: v.boolean() });
 const consentRecordValidator = v.object({ version: v.string(), acceptedAt: v.number(), points: consentPointsValidator });
@@ -540,7 +551,7 @@ export const authzTables = {
   // convex/authz/aiRatings.ts.
   aiPause: defineTable({
     paused: v.boolean(),
-    reason: v.optional(v.union(v.literal("provider"), v.literal("model"), v.literal("threshold"), v.literal("question_set"))),
+    reason: v.optional(v.union(v.literal("provider"), v.literal("model"), v.literal("threshold"), v.literal("question_set"), v.literal("assistant_model"))),
     pausedSince: v.optional(v.number()),
     pausedBy: v.optional(v.union(v.id("users"), v.literal("system"))),
     // The last bias audit recorded: who audited (free text, never shown back), the audit date, who recorded it and when.
@@ -594,6 +605,61 @@ export const authzTables = {
     createdAt: v.number(),
     updatedAt: v.number(),
   }),
+
+  // AG1: the Agent (prototype judgment.js, `#/operator/agent`). Written only by convex/authz/agent.ts. The locked rules,
+  // the locked tools and the locked guardrails live in code (core agent-config) and are never stored. Version 1 of each
+  // assistant is the shipped defaults, in code; a row exists only once an operator saves something.
+  // One row per assistant: its live version and its General settings (saved straight away, not versioned).
+  assistants: defineTable({
+    kind: v.string(),
+    liveVersion: v.number(),
+    on: v.boolean(),
+    checks: v.record(v.string(), v.boolean()),
+    reviewMonths: v.union(v.number(), v.null()),
+    updatedBy: v.id("users"),
+    updatedAt: v.number(),
+  }).index("by_kind", ["kind"]),
+  // Every published version from 2 on (publishing or rolling back): the configuration, the tests it passed and its note.
+  assistantVersions: defineTable({
+    assistant: v.string(),
+    version: v.number(),
+    config: assistantConfigValidator,
+    tests: v.array(assistantTestValidator),
+    changeNote: v.string(),
+    rolledBackFrom: v.union(v.number(), v.null()),
+    publishedBy: v.id("users"),
+    publishedAt: v.number(),
+  }).index("by_assistant_version", ["assistant", "version"]),
+  // At most one draft per assistant: the edited configuration, before it publishes.
+  assistantDrafts: defineTable({
+    assistant: v.string(),
+    config: assistantConfigValidator,
+    updatedBy: v.id("users"),
+    updatedAt: v.number(),
+  }).index("by_assistant", ["assistant"]),
+  // The operator's own tests, beside the starters in code. Synthetic text written by the operator, never candidate data.
+  assistantTests: defineTable({
+    assistant: v.string(),
+    ...assistantTestFields,
+    createdBy: v.id("users"),
+    createdAt: v.number(),
+  }).index("by_assistant", ["assistant"]),
+  // Evidence gathering's source switches and limits: one row each (saved straight away, not versioned). C2/UP1 enforce
+  // them on every fetch. TODO(C2, UP1).
+  agentSources: defineTable({ sources: v.record(v.string(), v.boolean()), updatedBy: v.id("users"), updatedAt: v.number() }),
+  agentLimits: defineTable({ limits: v.record(v.string(), v.number()), updatedBy: v.id("users"), updatedAt: v.number() }),
+  // A run of an assistant, masked: counts, the guardrail that blocked an output and that output masked, never identity
+  // or a candidate id. Nothing writes it yet: C2/UP1 (evidence gathering) and AG2 (the recruiter-side assistants) do.
+  assistantRuns: defineTable({
+    assistant: v.string(),
+    status: v.union(v.literal("done"), v.literal("held"), v.literal("queued"), v.literal("blocked")),
+    sourcesRead: v.number(),
+    excerptsSuggested: v.number(),
+    heldCount: v.number(),
+    guard: v.union(v.string(), v.null()),
+    maskedOutput: v.union(v.string(), v.null()),
+    createdAt: v.number(),
+  }).index("by_created", ["createdAt"]),
 
   // IN1: incidents the operator posts to the public status page (prototype fulfil.js). Operator-written, public text.
   incidents: defineTable({
