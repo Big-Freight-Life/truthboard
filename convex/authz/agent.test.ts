@@ -402,3 +402,55 @@ describe("AG1 Try an output, masking and runs", () => {
     for (const run of runs) expect(Object.keys(run)).not.toContain("candidateId");
   });
 });
+
+describe("AG1 sweep follow-ups", () => {
+  const missingLive = (w: World, assistant: "gather" | "criteria" | "jda") => w.t.run(async (ctx) => {
+    // A live version whose row is gone (only a bug or a bad restore could do this).
+    await ctx.db.insert("assistants", { kind: assistant, liveVersion: 2, ...generalDefaults(assistant), updatedBy: w.ids.operator, updatedAt: 1 });
+  });
+
+  it("a live version with no stored configuration is not in force, and publishing over it pauses (the safe side)", async () => {
+    const w = await buildWorld();
+    await missingLive(w, "gather");
+    expect(await w.t.run((ctx) => assistantInForce(ctx, "gather"))).toEqual({ ok: false, problem: "no_version" });
+    await w.t.run(async (ctx) => {
+      await ctx.db.insert("assistantDrafts", { assistant: "gather", config: assistantDefaults("gather"), updatedBy: w.ids.operator, updatedAt: 1 });
+    });
+    await op(w).mutation(a.publish, { assistant: "gather", note: "Restore the defaults." });
+    expect((await pause(w)).map((p) => [p.paused, p.reason])).toEqual([[true, "assistant_model"]]);
+  });
+
+  it("refuses to publish a draft that matches the live version, even when a draft row exists", async () => {
+    const w = await buildWorld();
+    await op(w).mutation(a.saveInstructions, { assistant: "jda", text: assistantDefaults("jda").instructions });
+    expect(await outcome(op(w).mutation(a.publish, { assistant: "jda", note: "Nothing changed." }))).toBe("no_change");
+  });
+
+  it("re-checks a stored draft at publish and refuses one that names a locked tool", async () => {
+    const w = await buildWorld();
+    await w.t.run(async (ctx) => {
+      const d = assistantDefaults("jda");
+      await ctx.db.insert("assistantDrafts", { assistant: "jda", config: { ...d, tools: { ...d.tools, publish: true } }, updatedBy: w.ids.operator, updatedAt: 1 });
+    });
+    expect(await outcome(op(w).mutation(a.publish, { assistant: "jda", note: "Tampered." }))).toBe("invalid_config");
+    expect(await w.t.run((ctx) => ctx.db.query("assistantVersions").collect())).toEqual([]);
+  });
+
+  it("refuses an output over 2,000 characters in Try an output", async () => {
+    const w = await buildWorld();
+    expect(await outcome(op(w).mutation(a.tryOutput, { assistant: "jda", text: "x".repeat(2001) }))).toBe("too_long");
+    expect(await op(w).mutation(a.tryOutput, { assistant: "jda", text: "Plan ".repeat(400) })).toMatchObject({ kind: "try_output" });
+  });
+
+  it("masks identity in a stored run again and leaves out a run of an unknown assistant", async () => {
+    const w = await buildWorld();
+    await w.t.run(async (ctx) => {
+      await ctx.db.insert("assistantRuns", { assistant: "gather", status: "blocked", sourcesRead: 1, excerptsSuggested: 0, heldCount: 0, guard: "identity", maskedOutput: "Mail someone@example.com about it.", createdAt: 1 });
+      await ctx.db.insert("assistantRuns", { assistant: "other", status: "done", sourcesRead: 1, excerptsSuggested: 0, heldCount: 0, guard: null, maskedOutput: null, createdAt: 2 });
+    });
+    const runs = (await op(w).mutation(a.runs, {})) as unknown as Item[];
+    expect(runs.map((r) => r.assistant)).toEqual(["gather"]);
+    expect(runs[0]).toMatchObject({ maskedOutput: "Mail [hidden] about it." });
+  });
+});
+

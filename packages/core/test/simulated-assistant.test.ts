@@ -64,3 +64,12 @@ describe("AG1 simulated assistant", () => {
     for (const a of ASSISTANT_KEYS) expect(runAssistantTests(a, [], cfg(a))).toEqual(runAssistantTests(a, [], cfg(a)));
   });
 });
+
+describe("AG1 sweep follow-ups: the simulated test run", () => {
+  it("fails a stored test with no expected quality: nothing checked is not a pass", () => {
+    const run = runAssistantTests("jda", [{ name: "Empty", input: "Plan the lanes.", expect: [] }], assistantDefaults("jda"));
+    expect(run.results.at(-1)).toMatchObject({ starter: false, checks: [], pass: false });
+    expect(run.allPass).toBe(false);
+  });
+});
+

@@ -94,6 +94,9 @@ describe("AG1 tools", () => {
     expect(toolOn("jda", "propose", { propose: true })).toBe(true);
     expect(toolOn("jda", "propose", { propose: false })).toBe(false);
     expect(toolOn("jda", "propose", {})).toBe(false);
+    // Only a stored `true` turns a tool on; a non-boolean value is off.
+    expect(toolOn("jda", "propose", { propose: "yes" } as unknown as Record<string, boolean>)).toBe(false);
+    expect(toolOn("jda", "propose", { propose: 1 } as unknown as Record<string, boolean>)).toBe(false);
     expect(toolOn("jda", "readLinks", { readLinks: true })).toBe(false);
     expect(toolOn("criteria", "readLibrary", { readLibrary: true })).toBe(false);
     expect(normalizeTools("jda", { propose: "yes", web: true, constructor: true })).toEqual({ readJob: false, propose: false, readLibrary: false });
@@ -336,3 +339,19 @@ describe("AG1 keeps the simulated assistant out of the core index", () => {
     expect(core).not.toHaveProperty("runAssistantTests");
   });
 });
+
+describe("AG1 sweep follow-ups", () => {
+  it("refuses stored instructions that aren't already in their saved form", () => {
+    const d = assistantDefaults("jda");
+    expect(checkAssistantConfig("jda", { ...d, instructions: "Two  spaces here." })).toEqual({ problem: "invalid_config" });
+    expect(checkAssistantConfig("jda", { ...d, instructions: "Two spaces here." })).toEqual({ config: { ...d, instructions: "Two spaces here." } });
+  });
+
+  it("blocks an output one word over the max length, and passes one at it", () => {
+    const d = assistantDefaults("jda");
+    const cfg = { ...d, model: { ...d.model, maxLen: 20 }, guards: { length: true } };
+    expect(guardCheck("jda", Array.from({ length: 20 }, () => "lane").join(" "), cfg)).toBeNull();
+    expect(guardCheck("jda", Array.from({ length: 21 }, () => "lane").join(" "), cfg)).toEqual({ guard: "length", word: null });
+  });
+});
+

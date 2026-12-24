@@ -800,6 +800,54 @@ M = [
     ("workspace", 'if (facts.securityGaps) return { kind: "policy-not-met" };', ''),
     ("workspace", 'if (team && teamRole !== null && !ownAccountPage(area, page)) {', 'if (team && teamRole !== null) {'),
     ("instance", '=> company.status !== "rejected" && company.status !== "closed";', '=> company.status !== "rejected";'),
+    # AG1: Agent configuration (locked tools and guardrails, prompt order, model and text bounds, the stored-config
+    # re-check, the pause rule, tests, General and gathering, output guardrails and masking, the simulated test run).
+    # Not listed: the simulated run's `noAge` quality check (the simulated assistant always drops age wording first, so
+    # no simulated output can fail it: an equivalent mutant).
+    ('agent-config', '  if (!tool || tool.lock === "never") return false;', '  if (!tool) return false;'),
+    ('agent-config', '  if (tool.lock === "always") return true;\n', ''),
+    ('agent-config', '  if (guard.locked) return true;\n', ''),
+    ('agent-config', '  return GUARDS.filter((g) => !(g.key === "stats" && assistant === "gather"));', '  return GUARDS;'),
+    ('agent-config', '  return own(tools, key) && tools[key] === true;', '  return own(tools, key) && tools[key] !== false;'),
+    ('agent-config', '  if (assistant === "jda") parts.push({ part: "style", text: configText(style) || STYLE_SLOT_LINE });', '  parts.push({ part: "style", text: configText(style) || STYLE_SLOT_LINE });'),
+    ('agent-config', '  return Object.freeze([...LOCKED_CORE_RULES, ...LOCKED_EXTRA_RULES[assistant]]);', '  return Object.freeze([...LOCKED_EXTRA_RULES[assistant]]);'),
+    ('agent-config', 'if (typeof id !== "string" || !ASSISTANT_MODEL_IDS.includes(id)) return { problem: "unknown_model" };', 'if (typeof id !== "string") return { problem: "unknown_model" };'),
+    ('agent-config', '|| Math.round(t * 10) / 10 !== t) return { problem: "invalid_temperature" };', ') return { problem: "invalid_temperature" };'),
+    ('agent-config', 't < TEMPERATURE_RANGE[0] || t > TEMPERATURE_RANGE[1]', 't < TEMPERATURE_RANGE[0]'),
+    ('agent-config', 'l < MAX_LENGTH_RANGE[0] || l > MAX_LENGTH_RANGE[1]', 'l > MAX_LENGTH_RANGE[1]'),
+    ('agent-config', '!Number.isInteger(l) || l < MAX_LENGTH_RANGE[0]', '!Number.isFinite(l) || l < MAX_LENGTH_RANGE[0]'),
+    ('agent-config', '  if (text.length > INSTRUCTIONS_MAX) return { problem: "too_long" };\n', ''),
+    ('agent-config', '  if (hit) return { problem: isProtected(hit) ? "protected_wording" : "person_wording", word: hit.word };', '  if (hit) return { problem: "person_wording", word: hit.word };'),
+    ('agent-config', '  if (hit) return { problem: isProtected(hit) ? "protected_wording" : "person_wording", word: hit.word };', ''),
+    ('agent-config', '  if (hasIdentity(text)) return { problem: "has_link_or_email" };\n  return { text };', '  return { text };'),
+    ('agent-config', 'const isProtected = (hit: PersonHit) => hit.category === "age" || hit.category === "personal";', 'const isProtected = (hit: PersonHit) => hit.category === "age";'),
+    ('agent-config', '  if (stored.length !== keys.length || !keys.every', '  if (!keys.every'),
+    ('agent-config', '  if (instructions.text !== value.instructions) return { problem: "invalid_config" };\n', ''),
+    ('agent-config', '  if ("problem" in model) return { problem: model.problem };\n  return { config:', '  return { config:'),
+    ('agent-config', '  if ("problem" in instructions) return { problem: instructions.problem };\n  if (instructions.text', '  if (instructions.text'),
+    ('agent-config', '  return (assistant === "gather" || assistant === "criteria") && from.model.id !== to.model.id;', '  return assistant === "gather" && from.model.id !== to.model.id;'),
+    ('agent-config', '  return (assistant === "gather" || assistant === "criteria") && from.model.id !== to.model.id;', '  return from.model.id !== to.model.id;'),
+    ('agent-config', '  if (name.length > TEST_NAME_MAX) return { problem: "name_too_long" };\n', ''),
+    ('agent-config', '  if (input.length > TEST_INPUT_MAX) return { problem: "input_too_long" };\n', ''),
+    ('agent-config', '  if (assistant !== "gather" && hasIdentity(input)) return { problem: "has_link_or_email" };', '  if (hasIdentity(input)) return { problem: "has_link_or_email" };'),
+    ('agent-config', '  if (assistant !== "gather" && hasIdentity(input)) return { problem: "has_link_or_email" };', ''),
+    ('agent-config', '  if (expect.length === 0) return { problem: "no_expected_quality" };\n', ''),
+    ('agent-config', 'm < REVIEW_MONTHS_RANGE[0] || m > REVIEW_MONTHS_RANGE[1]', 'm > REVIEW_MONTHS_RANGE[1]'),
+    ('agent-config', '  return { general: { on: value.on === true, checks, reviewMonths } };', '  return { general: { on: value.on !== false, checks, reviewMonths } };'),
+    ('agent-config', '  if (assistant === "criteria" && CRITERIA_CHECKS.some((c) => c.fixed && c.key === key)) return true;\n', ''),
+    ('agent-config', '  if (!general.on) return false;\n', ''),
+    ('agent-config', 'if (typeof n !== "number" || !Number.isInteger(n) || n < l.min || n > l.max)', 'if (typeof n !== "number" || n < l.min || n > l.max)'),
+    ('agent-config', 'if (typeof n !== "number" || !Number.isInteger(n) || n < l.min || n > l.max)', 'if (typeof n !== "number" || !Number.isInteger(n) || n < l.min)'),
+    ('agent-config', 'if (stat && !CITED.test(t) && guardOn(assistant, "stats", config.guards))', 'if (stat && guardOn(assistant, "stats", config.guards))'),
+    ('agent-config', 'if (guardOn(assistant, "length", config.guards) && words(t) > config.model.maxLen)', 'if (guardOn(assistant, "length", config.guards) && words(t) > config.model.maxLen + 1)'),
+    ('agent-config', '  return clip(maskIdentity(blocked), MASKED_OUTPUT_MAX);', '  return clip(blocked, MASKED_OUTPUT_MAX);'),
+    ('agent-config', '  return clip(maskIdentity(blocked), MASKED_OUTPUT_MAX);', '  return maskIdentity(blocked);'),
+    ('agent-config', 'if (identity && guardOn(assistant, "identity", config.guards)) return { guard: "identity", word: identity[0] };', ''),
+    ('simulated-assistant', '  if (!toolOn(assistant, "propose", config.tools)) return "";\n', ''),
+    ('simulated-assistant', '  if (assistant === "gather") t = maskIdentity(t);\n', ''),
+    ('simulated-assistant', 'pass: checks.length > 0 && checks.every((c) => c.pass)', 'pass: checks.every((c) => c.pass)'),
+    ('simulated-assistant', '    if (!test) return { starter, index, name: "", input: "", output: "", checks: [], pass: false };', '    if (!test) return { starter, index, name: "", input: "", output: "", checks: [], pass: true };'),
+    ('simulated-assistant', 'allPass: passed === results.length', 'allPass: startersPassed === starters.length'),
 ]
 
 CONVEX_ROOT = pathlib.Path(__file__).resolve().parents[3]
@@ -999,7 +1047,7 @@ MC = [
     ("convex/authz/contract.ts", '  companyId: "id",\n', '  companyId: "enum",\n'),
     ("convex/authz/contract.ts", 'export const OPERATOR_FIELD_KINDS = Object.freeze({', 'export const OPERATOR_FIELD_KINDS = ({'),
     ("convex/authz/contract.ts", 'routedTo: values("employer", "operator"),', 'routedTo: values("employer", "operator", "Please look again at my Python evidence"),'),
-    ("convex/authz/contract.ts", 'area: Object.freeze(["agent", "judgment", "ratings"] as const)', 'area: Object.freeze(["agent", "judgment", "ratings", "both"] as const)'),
+    ("convex/authz/contract.ts", 'area: Object.freeze(["judgment", "ratings"] as const)', 'area: Object.freeze(["judgment", "ratings", "agent"] as const)'),
     # (Z2) operator payloads are checked at runtime, not only by type
     ("convex/authz/guards.ts", '  MADE_BY_OPERATOR_FIELDS.add(payload);\n', ''),
     ("convex/authz/guards.ts", 'return checkOperatorResult(await read(decision.capability));', 'return read(decision.capability);'),
@@ -1958,7 +2006,7 @@ MC = [
     ('convex/authz/judgment.ts', '    if ((await draftRows(ctx)).length > 0) return fail("draft_exists");\n', ''),
     ('convex/authz/judgment.ts', '    if (checked.yes === current.yes && checked.no === current.no) return fail("no_change");\n', ''),
     ('convex/authz/guards.ts', '        if (!CONFIG_TEXT_OPERATIONS.includes(op as OperatorOperation)) return refuse("text_not_allowed");\n', ''),
-    ('convex/authz/guards.ts', 'value.length > CONFIG_TEXT_MAX ||', 'Array.from(value).length > CONFIG_TEXT_MAX ||'),
+    ('convex/authz/guards.ts', 'value.length > max ||', 'Array.from(value).length > max ||'),
     ('convex/authz/guards.ts', ' || /\\p{Cc}/u.test(value)) return refuse("wrong_kind");', ') return refuse("wrong_kind");'),
     # JM1 review: settings refusal, duplicate examples, the separate starters gate
     ('convex/authz/judgment.ts', '  if ("problem" in inForce) return { ok: false, problem: inForce.problem };\n', ''),
@@ -2122,6 +2170,34 @@ MC = [
     ('convex/authz/companyClosure.ts', 'const note = skipped > 0 ?', 'const note = skipped >= 0 ?'),
     # Nit B) Provider passkey names are cleaned and capped.
     ('convex/authz/accountSecurity.ts', 'name: cleanPasskeyName(p.name)', 'name: p.name'),
+    # AG1: the Agent backend (the pause in the same mutation, the publish gate and its re-check, rollback, in force with
+    # no fallback, tests, Try an output, General and gathering checks, the audits, runs masked again, text limits).
+    # Not listed: `versionConfig`'s Number.isInteger (no row has a fractional version, so the lookup misses either way)
+    # and the runs reader's assistant filter (without it the payload guard's assistant allow-list refuses the row and the
+    # read fails closed: a crash-only mutant).
+    ('convex/authz/agent.ts', '    if (assistant === "gather" || assistant === "criteria") await pauseRatings(ctx, "assistant_model");', '    if (assistant === "gather") await pauseRatings(ctx, "assistant_model");'),
+    ('convex/authz/agent.ts', '  if (!live.config || pausesRatings(assistant, live.config, config)) {', '  if (live.config && pausesRatings(assistant, live.config, config)) {'),
+    ('convex/authz/agent.ts', '    if (!run.allPass) return fail("tests_failing");\n', ''),
+    ('convex/authz/agent.ts', '    if ("problem" in note) return fail(note.problem);\n    const checked = checkAssistantConfig(assistant, draft.config);', '    const checked = checkAssistantConfig(assistant, draft.config);'),
+    ('convex/authz/agent.ts', '    if (!draft || (live.config && sameConfig(draft.config as AssistantConfig, live.config))) return fail("no_change");', '    if (!draft) return fail("no_change");'),
+    ('convex/authz/agent.ts', '    const checked = checkAssistantConfig(assistant, draft.config);\n    if ("problem" in checked) return fail(checked.problem);\n    const run', '    const checked = { config: draft.config as AssistantConfig };\n    const run'),
+    ('convex/authz/agent.ts', '    if (input.version === live.version) return fail("already_live");\n', ''),
+    ('convex/authz/agent.ts', '    const checked = checkAssistantConfig(assistant, target);\n    if ("problem" in checked) return fail(checked.problem);', '    const checked = { config: target };'),
+    ('convex/authz/agent.ts', '  if ("problem" in config) return { ok: false, problem: config.problem };\n  const general', '  if ("problem" in config) return { ok: true, version: live.version, config: assistantDefaults(assistant), general: live.general };\n  const general'),
+    ('convex/authz/agent.ts', '  if ("problem" in checked) return { ok: false, problem: checked.problem };\n  return { ok: true, settings: checked.settings };', '  if ("problem" in checked) return { ok: true, settings: GATHER_DEFAULTS };\n  return { ok: true, settings: checked.settings };'),
+    ('convex/authz/agent.ts', '  if (!live.config) return { ok: false, problem: "no_version" };', '  if (!live.config) return { ok: true, version: live.version, config: assistantDefaults(assistant), general: live.general };'),
+    ('convex/authz/agent.ts', '    if ((await testRows(ctx, assistant)).length >= OWN_TESTS_MAX) return fail("too_many_tests");\n', ''),
+    ('convex/authz/agent.ts', '    if (!row || row.assistant !== assistant) return fail("no_test");', '    if (!row) return fail("no_test");'),
+    ('convex/authz/agent.ts', '    if (input.text.length > TRY_OUTPUT_MAX) return fail("too_long");\n', ''),
+    ('convex/authz/agent.ts', '    await appendAudit(ctx, { actorId: actor.userId, action: "agent.tryOutput", targetKind: "agent", targetId: assistant });\n', ''),
+    ('convex/authz/agent.ts', '    const checked = checkGeneral(assistant, input);\n    if ("problem" in checked) return fail(checked.problem);', '    const checked = { general: { on: input.on, checks: input.checks, reviewMonths: input.reviewMonths } };'),
+    ('convex/authz/agent.ts', '    const checked = checkGatherSettings(input);\n    if ("problem" in checked) return fail(checked.problem);\n    const rows', '    const checked = { settings: input as GatherSettings };\n    const rows'),
+    ('convex/authz/agent.ts', '    if (!changed) return fail("no_draft");\n', ''),
+    ('convex/authz/agent.ts', 'const assistantOf = (value: unknown): AssistantKey => (isAssistantKey(value) ? value : fail("invalid_request"));', 'const assistantOf = (value: unknown): AssistantKey => value as AssistantKey;'),
+    ('convex/authz/agent.ts', '    await appendAudit(ctx, { actorId: actor.userId, action: "agent.read", targetKind: "agent", targetId: assistant });\n', ''),
+    ('convex/authz/agent.ts', '  await appendAudit(ctx, { actorId, action: "agent.publish", targetKind: "agent", targetId: assistant, reason: auditText(`v${version}: ${note}`) });\n', ''),
+    ('convex/authz/agent.ts', '        maskedOutput: row.maskedOutput === null ? null : clip(maskIdentity(row.maskedOutput), 200),', '        maskedOutput: row.maskedOutput,'),
+    ('convex/authz/guards.ts', 'const max = own(TEXT_FIELD_MAX, field) ? TEXT_FIELD_MAX[field as OperatorField]! : CONFIG_TEXT_MAX;', 'const max = Math.max(CONFIG_TEXT_MAX, ...Object.values(TEXT_FIELD_MAX));'),
 ]
 
 # Egress package mutations (J1 review): the DNS TXT lookup's name rules and limits. Run from packages/egress.
