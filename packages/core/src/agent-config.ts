@@ -1,4 +1,4 @@
-import { personWording } from "./job";
+import { personWording, type PersonHit } from "./job";
 import { configText, wordDiff, type DiffPart } from "./judgment-config";
 
 /**
@@ -38,7 +38,7 @@ const LOCKED_EXTRA_RULES: Readonly<Record<AssistantKey, readonly string[]>> = Ob
   gather: Object.freeze(["Reads only links the candidate supplied", "Nothing is sent for judgment until the candidate approves the excerpt"]),
 });
 export function lockedRules(assistant: AssistantKey): readonly string[] {
-  return notBuilt(assistant, LOCKED_EXTRA_RULES);
+  return Object.freeze([...LOCKED_CORE_RULES, ...LOCKED_EXTRA_RULES[assistant]]);
 }
 
 /** The Writing style slot's line on the operator page. The operator never sees a company's own Writing style. */
@@ -50,7 +50,12 @@ export type PromptPart = { part: "locked" | "operator" | "style"; text: string }
  * (AG2); the operator page passes nothing and shows `STYLE_SLOT_LINE`.
  */
 export function composedPrompt(assistant: AssistantKey, instructions: string, style?: string): PromptPart[] {
-  return notBuilt(assistant, instructions, style);
+  const parts: PromptPart[] = [
+    { part: "locked", text: lockedRules(assistant).map((rule) => `- ${rule}.`).join("\n") },
+    { part: "operator", text: configText(instructions) || "(none)" },
+  ];
+  if (assistant === "jda") parts.push({ part: "style", text: configText(style) || STYLE_SLOT_LINE });
+  return parts;
 }
 
 // ---------- tools ----------
@@ -79,7 +84,10 @@ export const ASSISTANT_TOOLS: Readonly<Record<AssistantKey, readonly ToolDef[]>>
 } as Record<AssistantKey, readonly ToolDef[]>);
 /** Whether a tool is on under these stored switches: a locked tool ignores them; an unknown tool is off. */
 export function toolOn(assistant: AssistantKey, key: string, tools: Readonly<Record<string, boolean>>): boolean {
-  return notBuilt(assistant, key, tools);
+  const tool = ASSISTANT_TOOLS[assistant].find((t) => t.key === key);
+  if (!tool || tool.lock === "never") return false;
+  if (tool.lock === "always") return true;
+  return own(tools, key) && tools[key] === true;
 }
 
 // ---------- guardrails ----------
@@ -96,11 +104,14 @@ export const GUARDS: readonly GuardDef[] = Object.freeze([
 export const GUARD_KEYS: readonly GuardKey[] = Object.freeze(GUARDS.map((g) => g.key));
 /** The guardrails an assistant has. Evidence excerpts are the candidate's own quoted words, so `stats` isn't one of them. */
 export function guardsFor(assistant: AssistantKey): readonly GuardDef[] {
-  return notBuilt(assistant);
+  return GUARDS.filter((g) => !(g.key === "stats" && assistant === "gather"));
 }
 /** Whether a guardrail is on: a locked one always is; an unknown one, or one the assistant doesn't have, never. */
 export function guardOn(assistant: AssistantKey, key: string, guards: Readonly<Record<string, boolean>>): boolean {
-  return notBuilt(assistant, key, guards);
+  const guard = guardsFor(assistant).find((g) => g.key === key);
+  if (!guard) return false;
+  if (guard.locked) return true;
+  return own(guards, key) && guards[key] === true;
 }
 
 // ---------- knowledge ----------
@@ -138,7 +149,13 @@ export type AssistantModel = { id: string; temperature: number; maxLen: number }
 export type ModelProblem = "unknown_model" | "invalid_temperature" | "invalid_max_length";
 /** A model choice: on the list, temperature 0 to 1 in steps of 0.1, max length a whole number of 20 to 1000 words. */
 export function checkAssistantModel(value: { id?: unknown; temperature?: unknown; maxLen?: unknown }): { model: AssistantModel } | { problem: ModelProblem } {
-  return notBuilt(value);
+  const id = value.id;
+  if (typeof id !== "string" || !ASSISTANT_MODEL_IDS.includes(id)) return { problem: "unknown_model" };
+  const t = value.temperature;
+  if (typeof t !== "number" || !Number.isFinite(t) || t < TEMPERATURE_RANGE[0] || t > TEMPERATURE_RANGE[1] || Math.round(t * 10) / 10 !== t) return { problem: "invalid_temperature" };
+  const l = value.maxLen;
+  if (typeof l !== "number" || !Number.isInteger(l) || l < MAX_LENGTH_RANGE[0] || l > MAX_LENGTH_RANGE[1]) return { problem: "invalid_max_length" };
+  return { model: { id, temperature: t, maxLen: l } };
 }
 
 // ---------- instructions ----------
@@ -150,7 +167,12 @@ export type InstructionsProblem = "too_long" | "person_wording" | "protected_wor
  * than 1,500 characters, or with person wording, protected characteristics, a link or an email: the locked rules forbid them.
  */
 export function checkInstructions(value: unknown): { text: string } | { problem: InstructionsProblem; word?: string } {
-  return notBuilt(value);
+  const text = configText(value);
+  if (text.length > INSTRUCTIONS_MAX) return { problem: "too_long" };
+  const hit = personWording(text);
+  if (hit) return { problem: isProtected(hit) ? "protected_wording" : "person_wording", word: hit.word };
+  if (hasIdentity(text)) return { problem: "has_link_or_email" };
+  return { text };
 }
 
 // ---------- the assistant's configuration ----------
@@ -166,25 +188,41 @@ export type AssistantConfig = {
 };
 /** Version 1 of each assistant: the shipped defaults (placeholder instructions the operator replaces). */
 export function assistantDefaults(assistant: AssistantKey): AssistantConfig {
-  return notBuilt(assistant);
+  return {
+    instructions: DEFAULT_INSTRUCTIONS[assistant],
+    knowledge: { ...DEFAULT_KNOWLEDGE[assistant] },
+    tools: Object.fromEntries(unlockedTools(assistant).map((key) => [key, true])),
+    guards: { length: true },
+    model: { id: "simulated", temperature: 0.2, maxLen: 300 },
+  };
 }
 /** Switches as stored: exactly the unlocked keys, each a boolean (missing ones off). Locked and unknown keys are dropped. */
 export function normalizeTools(assistant: AssistantKey, values: Readonly<Record<string, unknown>>): Record<string, boolean> {
-  return notBuilt(assistant, values);
+  return switchesOf(unlockedTools(assistant), values);
 }
 export function normalizeGuards(assistant: AssistantKey, values: Readonly<Record<string, unknown>>): Record<string, boolean> {
-  return notBuilt(assistant, values);
+  return switchesOf(unlockedGuards(assistant), values);
 }
 export function normalizeKnowledge(values: Readonly<Record<string, unknown>>): Record<KnowledgeKey, boolean> {
-  return notBuilt(values);
+  return switchesOf(KNOWLEDGE_KEYS, values) as Record<KnowledgeKey, boolean>;
 }
 export type ConfigProblem = InstructionsProblem | ModelProblem | "invalid_config";
 /** A stored configuration re-checked whole (for reading one in force): the same rules as each edit. */
 export function checkAssistantConfig(assistant: AssistantKey, value: unknown): { config: AssistantConfig } | { problem: ConfigProblem } {
-  return notBuilt(assistant, value);
+  if (!isRecord(value)) return { problem: "invalid_config" };
+  const knowledge = exactSwitches(value.knowledge, KNOWLEDGE_KEYS);
+  const tools = exactSwitches(value.tools, unlockedTools(assistant));
+  const guards = exactSwitches(value.guards, unlockedGuards(assistant));
+  if (!knowledge || !tools || !guards || !isRecord(value.model) || typeof value.instructions !== "string") return { problem: "invalid_config" };
+  const instructions = checkInstructions(value.instructions);
+  if ("problem" in instructions) return { problem: instructions.problem };
+  if (instructions.text !== value.instructions) return { problem: "invalid_config" };
+  const model = checkAssistantModel(value.model);
+  if ("problem" in model) return { problem: model.problem };
+  return { config: { instructions: instructions.text, knowledge: knowledge as Record<KnowledgeKey, boolean>, tools, guards, model: model.model } };
 }
 export function sameConfig(a: AssistantConfig, b: AssistantConfig): boolean {
-  return notBuilt(a, b);
+  return canonical(a) === canonical(b);
 }
 /**
  * Whether publishing `to` over `from` pauses AI ratings: a model change in the evidence gathering or criteria
@@ -192,12 +230,17 @@ export function sameConfig(a: AssistantConfig, b: AssistantConfig): boolean {
  * pauses; nothing but the model does.
  */
 export function pausesRatings(assistant: AssistantKey, from: AssistantConfig, to: AssistantConfig): boolean {
-  return notBuilt(assistant, from, to);
+  return (assistant === "gather" || assistant === "criteria") && from.model.id !== to.model.id;
 }
 export type ConfigChange = { label: string; from: string; to: string; parts: DiffPart[] };
 /** Field by field, word level: only changed fields, in page order. */
 export function configDiff(assistant: AssistantKey, from: AssistantConfig, to: AssistantConfig): ConfigChange[] {
-  return notBuilt(assistant, from, to, wordDiff);
+  const a = flatConfig(assistant, from);
+  const b = flatConfig(assistant, to);
+  return b
+    .map(([label, value], i) => ({ label, from: a[i]![1], to: value }))
+    .filter((x) => x.from !== x.to)
+    .map((x) => ({ ...x, parts: wordDiff(x.from, x.to) }));
 }
 
 // ---------- tests ----------
@@ -240,7 +283,18 @@ export type TestProblem = "name_required" | "name_too_long" | "input_required" |
  * evidence gathering assistant (whose tests check that links and emails are masked), and at least one known quality.
  */
 export function checkTest(assistant: AssistantKey, value: { name?: unknown; input?: unknown; expect?: unknown }): { test: AssistantTest } | { problem: TestProblem } {
-  return notBuilt(assistant, value);
+  const name = configText(value.name);
+  if (name === "") return { problem: "name_required" };
+  if (name.length > TEST_NAME_MAX) return { problem: "name_too_long" };
+  const input = configText(value.input);
+  if (input === "") return { problem: "input_required" };
+  if (input.length > TEST_INPUT_MAX) return { problem: "input_too_long" };
+  // Evidence gathering's tests check that links and emails are masked, so only they may hold one.
+  if (assistant !== "gather" && hasIdentity(input)) return { problem: "has_link_or_email" };
+  const listed = Array.isArray(value.expect) ? value.expect : [];
+  const expect = [...new Set(listed.filter((q): q is TestQuality => typeof q === "string" && (TEST_QUALITIES as readonly string[]).includes(q)))];
+  if (expect.length === 0) return { problem: "no_expected_quality" };
+  return { test: { name, input, expect } };
 }
 
 // ---------- General: saved straight away, not part of versions ----------
@@ -261,7 +315,7 @@ export const JDA_CHECKS: readonly { key: string; label: string }[] = Object.free
 export const REVIEW_MONTHS_RANGE = Object.freeze([1, 24] as const);
 export type AssistantGeneral = { on: boolean; checks: Record<string, boolean>; reviewMonths: number | null };
 export function generalDefaults(assistant: AssistantKey): AssistantGeneral {
-  return notBuilt(assistant);
+  return { on: true, checks: Object.fromEntries(unfixedChecks(assistant).map((key) => [key, true])), reviewMonths: assistant === "jda" ? 6 : null };
 }
 export type GeneralProblem = "invalid_review_months";
 /**
@@ -270,11 +324,20 @@ export type GeneralProblem = "invalid_review_months";
  * review period (a whole number of 1 to 24 months).
  */
 export function checkGeneral(assistant: AssistantKey, value: { on?: unknown; checks?: unknown; reviewMonths?: unknown }): { general: AssistantGeneral } | { problem: GeneralProblem } {
-  return notBuilt(assistant, value);
+  let reviewMonths: number | null = null;
+  if (assistant === "jda") {
+    const m = value.reviewMonths;
+    if (typeof m !== "number" || !Number.isInteger(m) || m < REVIEW_MONTHS_RANGE[0] || m > REVIEW_MONTHS_RANGE[1]) return { problem: "invalid_review_months" };
+    reviewMonths = m;
+  }
+  const checks = switchesOf(unfixedChecks(assistant), isRecord(value.checks) ? value.checks : {});
+  return { general: { on: value.on === true, checks, reviewMonths } };
 }
 /** Whether a check is on: a fixed one always (while the assistant is on), an unknown one never. */
 export function checkOn(assistant: AssistantKey, key: string, general: AssistantGeneral): boolean {
-  return notBuilt(assistant, key, general);
+  if (!general.on) return false;
+  if (assistant === "criteria" && CRITERIA_CHECKS.some((c) => c.fixed && c.key === key)) return true;
+  return unfixedChecks(assistant).includes(key) && own(general.checks, key) && general.checks[key] === true;
 }
 
 // ---------- evidence gathering: sources and limits ----------
@@ -313,7 +376,15 @@ export const GATHER_DEFAULTS: Readonly<GatherSettings> = Object.freeze({
 export type GatherProblem = { problem: "invalid_limit"; limit: LimitKey };
 /** Every limit a whole number within its range; every source a switch (unknown keys dropped, missing ones off). */
 export function checkGatherSettings(value: { sources?: unknown; limits?: unknown }): { settings: GatherSettings } | GatherProblem {
-  return notBuilt(value);
+  const raw = isRecord(value.limits) ? value.limits : {};
+  const limits = {} as Record<LimitKey, number>;
+  for (const l of AGENT_LIMITS) {
+    const n = own(raw, l.key) ? raw[l.key] : undefined;
+    if (typeof n !== "number" || !Number.isInteger(n) || n < l.min || n > l.max) return { problem: "invalid_limit", limit: l.key };
+    limits[l.key] = n;
+  }
+  const sources = switchesOf(SOURCE_KEYS, isRecord(value.sources) ? value.sources : {}) as Record<SourceKey, boolean>;
+  return { settings: { sources, limits } };
 }
 
 // ---------- guardrail check (Try an output, and every run) ----------
@@ -321,7 +392,16 @@ export function checkGatherSettings(value: { sources?: unknown; limits?: unknown
 export type GuardHit = { guard: GuardKey; word: string | null };
 /** The first guardrail an output fails under this configuration, or null. Runs before anything is shown. */
 export function guardCheck(assistant: AssistantKey, text: string, config: AssistantConfig): GuardHit | null {
-  return notBuilt(assistant, text, config);
+  const t = String(text ?? "");
+  const hit = personWording(t);
+  if (hit && isProtected(hit) && guardOn(assistant, "protected", config.guards)) return { guard: "protected", word: hit.word };
+  if (hit && !isProtected(hit) && guardOn(assistant, "person", config.guards)) return { guard: "person", word: hit.word };
+  const identity = t.match(IDENTITY);
+  if (identity && guardOn(assistant, "identity", config.guards)) return { guard: "identity", word: identity[0] };
+  const stat = t.match(STATISTIC);
+  if (stat && !CITED.test(t) && guardOn(assistant, "stats", config.guards)) return { guard: "stats", word: stat[0] };
+  if (guardOn(assistant, "length", config.guards) && words(t) > config.model.maxLen) return { guard: "length", word: null };
+  return null;
 }
 export const MASKED_OUTPUT_MAX = 200;
 /**
@@ -329,11 +409,17 @@ export const MASKED_OUTPUT_MAX = 200;
  * [hidden], at most 200 characters. Never the output as written.
  */
 export function maskBlockedOutput(text: string, hit: GuardHit): string {
-  return notBuilt(text, hit);
+  const t = String(text ?? "");
+  const blocked = hit.word && hit.guard !== "identity" ? t.replace(hit.word, "[blocked]") : t;
+  return clip(maskIdentity(blocked), MASKED_OUTPUT_MAX);
 }
 /** Links, web addresses and emails replaced with [hidden]. */
 export function maskIdentity(text: string): string {
-  return notBuilt(text);
+  return String(text ?? "").replace(IDENTITY_TOKENS, "[hidden]");
+}
+/** Whether the text holds a link, web address or email. */
+export function hasIdentity(text: string): boolean {
+  return IDENTITY.test(String(text ?? ""));
 }
 
 /** Every switch key on the Agent page (tools, knowledge, guardrails, checks, sources), for the payload's enum list. */
@@ -348,8 +434,67 @@ export const AGENT_SWITCH_KEYS: readonly string[] = Object.freeze([
   ]),
 ]);
 
-function notBuilt(..._args: unknown[]): never {
-  void configText;
-  void personWording;
-  throw new Error("AG1: not built yet");
+// ---------- helpers ----------
+
+const own = (o: object, k: string) => Object.prototype.hasOwnProperty.call(o, k);
+const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+/** Age and personal characteristics (gender, religion, nationality, health, family) are protected; the rest is person wording. */
+const isProtected = (hit: PersonHit) => hit.category === "age" || hit.category === "personal";
+/** A link, web address or email (the masking check's pattern, as in packages/judgment's state builder). */
+const IDENTITY = /\b(?:[a-z][a-z\d+.-]*:\/\/|www\.)|[\w.+-]+@[\w.-]+|\b[a-z\d-]+\.[a-z]{2,}\b/i;
+/** Whole identity tokens for masking: a link with its path, a www address, an email, a bare domain with its path. */
+const IDENTITY_TOKENS = /\b[a-z][a-z\d+.-]*:\/\/[^\s]*[^\s.,;:!?)\]]|\bwww\.[^\s]*[^\s.,;:!?)\]]|[\w.+-]+@[\w-]+(?:\.[\w-]+)+|\b[a-z\d-]+(?:\.[a-z\d-]+)*\.[a-z]{2,}\b(?:\/[^\s]*[^\s.,;:!?)\]])?/gi;
+const STATISTIC = /\b\d+(?:\.\d+)?\s*%|\b\d+(?:\.\d+)? percent\b/i;
+const CITED = /\[source[:\]]|\(source:/i;
+const words = (t: string) => t.split(/\s+/).filter(Boolean).length;
+/** At most `max` UTF-16 units, never splitting a surrogate pair. */
+function clip(text: string, max: number): string {
+  let out = "";
+  for (const ch of text) {
+    if (out.length + ch.length > max) break;
+    out += ch;
+  }
+  return out;
 }
+const unlockedTools = (assistant: AssistantKey) => ASSISTANT_TOOLS[assistant].filter((t) => !t.lock).map((t) => t.key);
+const unlockedGuards = (assistant: AssistantKey) => guardsFor(assistant).filter((g) => !g.locked).map((g) => g.key as string);
+const unfixedChecks = (assistant: AssistantKey): string[] =>
+  assistant === "criteria" ? CRITERIA_CHECKS.filter((c) => !c.fixed).map((c) => c.key) : assistant === "jda" ? JDA_CHECKS.map((c) => c.key) : [];
+/** Exactly these keys, each true only if stored as `true`. */
+function switchesOf(keys: readonly string[], values: Readonly<Record<string, unknown>>): Record<string, boolean> {
+  return Object.fromEntries(keys.map((key) => [key, own(values, key) && values[key] === true]));
+}
+/** The stored switches if they hold exactly these keys, each a boolean; otherwise null. */
+function exactSwitches(value: unknown, keys: readonly string[]): Record<string, boolean> | null {
+  if (!isRecord(value)) return null;
+  const stored = Object.keys(value);
+  if (stored.length !== keys.length || !keys.every((k) => own(value, k) && typeof value[k] === "boolean")) return null;
+  return Object.fromEntries(keys.map((k) => [k, value[k] as boolean]));
+}
+const sortedEntries = (o: Readonly<Record<string, boolean>>) => Object.keys(o).sort().map((k) => [k, o[k]]);
+const canonical = (c: AssistantConfig) =>
+  JSON.stringify([c.instructions, sortedEntries(c.knowledge), sortedEntries(c.tools), sortedEntries(c.guards), c.model.id, c.model.temperature, c.model.maxLen]);
+/** The configuration as the page lists it, field by field (for the version compare). */
+function flatConfig(assistant: AssistantKey, c: AssistantConfig): [string, string][] {
+  return [
+    ["Operator instructions", c.instructions || "(none)"],
+    ...KNOWLEDGE.map((k): [string, string] => [`Knowledge · ${k.label}`, c.knowledge[k.key] === true ? "On" : "Off"]),
+    ...ASSISTANT_TOOLS[assistant].map((t): [string, string] => [`Tool · ${t.label}`, toolOn(assistant, t.key, c.tools) ? "Allowed" : "Not allowed"]),
+    ...guardsFor(assistant).map((g): [string, string] => [`Guardrail · ${g.label}`, guardOn(assistant, g.key, c.guards) ? "On" : "Off"]),
+    ["Model", ASSISTANT_MODELS.find((m) => m.id === c.model.id)?.label ?? c.model.id],
+    ["Temperature", String(c.model.temperature)],
+    ["Max length", `${c.model.maxLen} words`],
+  ];
+}
+
+/** The shipped instructions: placeholders the operator replaces with their own. */
+const DEFAULT_INSTRUCTIONS: Readonly<Record<AssistantKey, string>> = Object.freeze({
+  jda: "[Placeholder] Write in short, plain sentences with a calm, direct tone. Suggest one change at a time and say why in a line. Keep the pay range, location and work mode the recruiter wrote.",
+  criteria: "[Placeholder] Name the work a requirement covers in under eight words. Write each rubric level as what an excerpt would show, and keep the levels parallel so the step between them is clear.",
+  gather: "[Placeholder] Prefer excerpts that show what was built, how it was checked and what happened. Keep each excerpt to the candidate’s own words, with its time code or paragraph.",
+});
+const DEFAULT_KNOWLEDGE: Readonly<Record<AssistantKey, Record<KnowledgeKey, boolean>>> = Object.freeze({
+  jda: { trends: true, library: true, style: true, glossary: true },
+  criteria: { trends: false, library: true, style: false, glossary: true },
+  gather: { trends: false, library: false, style: false, glossary: true },
+});
