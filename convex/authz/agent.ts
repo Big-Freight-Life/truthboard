@@ -622,3 +622,18 @@ export async function rollbackAssistant(ctx: MutationCtx, input: { assistant: st
   });
   return null;
 }
+
+/** e2e setup and cleanup only (`e2eSeed.clearAgent`): the shipped defaults, v1 live, no drafts, own tests or runs. */
+export async function clearAgentForE2e(ctx: MutationCtx): Promise<number> {
+  const rows = [
+    ...(await ctx.db.query("assistants").withIndex("by_creation_time").take(1000)),
+    ...(await ctx.db.query("assistantVersions").withIndex("by_creation_time").take(1000)),
+    ...(await ctx.db.query("assistantDrafts").withIndex("by_creation_time").take(1000)),
+    ...(await ctx.db.query("assistantTests").withIndex("by_creation_time").take(1000)),
+    ...(await ctx.db.query("agentSources").withIndex("by_creation_time").take(1000)),
+    ...(await ctx.db.query("agentLimits").withIndex("by_creation_time").take(1000)),
+    ...(await ctx.db.query("assistantRuns").withIndex("by_creation_time").take(1000)),
+  ];
+  for (const row of rows) await ctx.db.delete(row._id);
+  return rows.length;
+}

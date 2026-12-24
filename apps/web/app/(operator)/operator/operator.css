@@ -74,3 +74,24 @@
 .jm-table td.jm-input{white-space:normal;min-width:260px}
 .jm-check{display:flex;gap:8px;align-items:flex-start;font-size:13px;margin:8px 0}
 .jm-paused{border-left:4px solid #b54708}
+
+/* AG1: Operator → Agent (prototype judgment.js agentPage). */
+.ag-tabs{display:flex;gap:5px;overflow:auto;border-bottom:1px solid #dfe3e8;margin:4px 0 20px}
+.ag-tabs button{background:none;border:0;border-bottom:2px solid transparent;margin-bottom:-1px;padding:11px 13px;color:#596575;white-space:nowrap;font:inherit;font-size:13px;font-weight:600;cursor:pointer}
+.ag-tabs button.active{color:#0f3b31;border-bottom-color:#0f3b31}
+.ag-layout{display:grid;grid-template-columns:180px minmax(0,1fr);gap:20px;align-items:start}
+.ag-nav{display:flex;flex-direction:column;gap:2px;position:sticky;top:16px}
+.ag-nav button{background:none;border:0;text-align:left;padding:8px 12px;border-radius:8px;color:#596575;font:inherit;font-size:14px;cursor:pointer}
+.ag-nav button.active{background:#e5f0eb;color:#0f3b31;font-weight:650}
+.ag-status{margin:0}
+.ag-row{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.ag-switches{display:flex;flex-direction:column;gap:12px;margin:10px 0 14px}
+.ag-switch{display:flex;gap:10px;align-items:flex-start}.ag-switch input{margin-top:4px}
+.ag-switch span{display:flex;flex-direction:column}.ag-switch small{color:#667085;font-size:13px}
+.ag-locked{list-style:none;padding:0;margin:10px 0;display:flex;flex-direction:column;gap:6px}
+.ag-locked li{display:flex;gap:8px;color:#36584d}.ag-lock{font-size:12px}
+.ag-prompt{padding-left:20px;margin:10px 0 0;display:flex;flex-direction:column;gap:12px}
+.ag-pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#f4f5f6;border:1px solid #e3e6eb;border-radius:8px;padding:9px 11px;font-size:13px;margin:6px 0 0}
+.ag-tests,.ag-held{list-style:none;padding:0;margin:10px 0 0;display:flex;flex-direction:column;gap:12px}
+.ag-test{border-top:1px solid #eef0f3;padding-top:12px}.ag-test p{margin:4px 0}
+@media (max-width:760px){.ag-layout{grid-template-columns:1fr}.ag-nav{position:static;flex-direction:row;flex-wrap:wrap}}

@@ -7,6 +7,7 @@ import { inputsHashFor, viewHashFor } from "../candidate/hashes";
 import { assertStandInAllowed, realIssuerConfigured, STAND_IN_ISSUER } from "../identity/authProviders";
 import { findLink } from "../identity/resolveSession";
 import { clearRatingsForE2e, pauseRatingsForE2e } from "./aiRatings";
+import { clearAgentForE2e } from "./agent";
 import { clearJudgmentForE2e } from "./judgment";
 import { jobRowFields, starterDraft } from "./employerJobs";
 import { endMaintenanceForE2e, resetToMultipleForE2e } from "./instance";
@@ -443,5 +444,18 @@ export const clearJudgment = internalMutation({
   handler: async (ctx) => {
     assertSeedingAllowed();
     return { removed: await clearJudgmentForE2e(ctx) };
+  },
+});
+
+/**
+ * (AG1) The Agent e2e's setup and cleanup: every assistant at its shipped defaults, v1 live, no draft, own tests,
+ * gathering settings or runs, as on a new instance (local deployment only). The spec also clears the pause its model
+ * change sets (`clearRatings`).
+ */
+export const clearAgent = internalMutation({
+  args: {},
+  handler: async (ctx) => {
+    assertSeedingAllowed();
+    return { removed: await clearAgentForE2e(ctx) };
   },
 });

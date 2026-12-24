@@ -31,3 +31,5 @@ export const clearRatings = () => runSeedJson<{ removed: number }>('clearRatings
 export const pauseRatings = () => runSeedJson<{ paused: boolean }>('pauseRatings', {});
 /** (JM1) The Judgment model's code defaults, v1 live, no draft and no examples (local deployment only). */
 export const clearJudgment = () => runSeedJson<{ removed: number }>('clearJudgment', {});
+/** (AG1) Every assistant at its shipped defaults, v1 live, no draft, own tests, gathering settings or runs (local deployment only). */
+export const clearAgent = () => runSeedJson<{ removed: number }>('clearAgent', {});

@@ -1,3 +1,4 @@
+import { assistantDefaults } from "@truthboard/core";
 import { convexTest } from "convex-test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api, internal } from "../_generated/api";
@@ -421,5 +422,30 @@ describe("e2e seed: JM1 Judgment model cleanup", () => {
     vi.stubEnv("TRUTHBOARD_E2E_SEED", "1");
     expect(await clear()).toEqual({ removed: 5 });
     expect(await t.run(async (ctx) => [...(await ctx.db.query("judgmentConfig").collect()), ...(await ctx.db.query("questionSets").collect()), ...(await ctx.db.query("evaluationCases").collect())])).toEqual([]);
+  });
+
+  it("(AG1) removes every Agent row, only behind the gates", async () => {
+    const t = convexTest(schema, modules);
+    const clear = () => t.mutation(internal.authz.e2eSeed.clearAgent, {});
+    expect(await clear()).toEqual({ removed: 0 });
+    await t.run(async (ctx) => {
+      const user = await ctx.db.insert("users", { role: "operator", createdAt: 1 });
+      const config = assistantDefaults("gather");
+      await ctx.db.insert("assistants", { kind: "gather", liveVersion: 2, on: true, checks: {}, reviewMonths: null, updatedBy: user, updatedAt: 1 });
+      await ctx.db.insert("assistantVersions", { assistant: "gather", version: 2, config, tests: [], changeNote: "Note.", rolledBackFrom: null, publishedBy: user, publishedAt: 1 });
+      await ctx.db.insert("assistantDrafts", { assistant: "gather", config, updatedBy: user, updatedAt: 1 });
+      await ctx.db.insert("assistantTests", { assistant: "gather", name: "A test", input: "Some input.", expect: ["hasOutput"], createdBy: user, createdAt: 1 });
+      await ctx.db.insert("agentSources", { sources: { repos: true }, updatedBy: user, updatedAt: 1 });
+      await ctx.db.insert("agentLimits", { limits: { pages: 20 }, updatedBy: user, updatedAt: 1 });
+      await ctx.db.insert("assistantRuns", { assistant: "gather", status: "done", sourcesRead: 1, excerptsSuggested: 1, heldCount: 0, guard: null, maskedOutput: null, createdAt: 1 });
+    });
+    vi.stubEnv("CONVEX_CLOUD_URL", "https://happy-animal-123.convex.cloud");
+    expect(await outcome(clear())).toMatch(/non-local/);
+    vi.stubEnv("CONVEX_CLOUD_URL", "http://127.0.0.1:3210");
+    vi.stubEnv("TRUTHBOARD_E2E_SEED", "0");
+    expect(await outcome(clear())).toMatch(/not enabled/);
+    vi.stubEnv("TRUTHBOARD_E2E_SEED", "1");
+    expect(await clear()).toEqual({ removed: 7 });
+    expect(await clear()).toEqual({ removed: 0 });
   });
 });
