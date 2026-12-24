@@ -22,7 +22,20 @@
  *     enforces it). `self.*` operations reach only the caller's own rows (the capability carries the caller's user
  *     id, never one from the request). `public.*` operations are read-only and carry no actor at all.
  */
-import { EXAMPLE_ANSWERS, JUDGMENT_MODELS, JUDGMENT_PROVIDER_IDS, PAUSE_REASONS, QUESTION_KEYS, RATING_LOCATIONS } from "@truthboard/core";
+import {
+  AGENT_SWITCH_KEYS,
+  ASSISTANT_KEYS,
+  ASSISTANT_MODEL_IDS,
+  EXAMPLE_ANSWERS,
+  GUARD_KEYS,
+  JUDGMENT_MODELS,
+  JUDGMENT_PROVIDER_IDS,
+  LIMIT_KEYS,
+  PAUSE_REASONS,
+  QUESTION_KEYS,
+  RATING_LOCATIONS,
+  TEST_QUALITIES,
+} from "@truthboard/core";
 import type { Id } from "../_generated/dataModel";
 
 declare const capabilityBrand: unique symbol;
@@ -109,10 +122,15 @@ export type AuthzRequest =
   /** (Z2) Instance settings: company mode, instance name, maintenance, incidents, subprocessor notices (IN1, WS1). */
   | { op: "instance.settings" }
   /**
-   * (Z2) AI configuration: the three assistants (AG1), the judgment model and its question sets (JM1), or (CP1) the
-   * AI ratings switch: the states list and the audit pause.
+   * (Z2) AI configuration: the judgment model and its question sets (JM1), or (CP1) the AI ratings switch: the states
+   * list and the audit pause. (AG1 moved the assistants to their own operation, `operator.agentConfig`.)
    */
-  | { op: "operator.aiConfig"; area: "agent" | "judgment" | "ratings" }
+  | { op: "operator.aiConfig"; area: "judgment" | "ratings" }
+  /**
+   * (AG1) The Agent: the three assistants (job description, criteria, evidence gathering), evidence gathering's
+   * sources and limits, masking and run history. Operator only; its own text fields (`CONFIG_TEXT_OPERATIONS`).
+   */
+  | { op: "operator.agentConfig" }
   /** (Z2) The support inbox (SP1). Operator only. */
   | { op: "operator.support" }
   /** (Z2) Reports and takedown actions (RP1). Operator only; no excerpt text (see the README's open question). */
@@ -225,7 +243,7 @@ export const DENY_REASONS = [
 export type DenyReason = (typeof DENY_REASONS)[number];
 
 /** (Z2) The rev 9 operator operations. Their payloads go through `operatorFields` (`convex/authz/guards.ts`). */
-export type OperatorOperation = "instance.settings" | "operator.aiConfig" | "operator.support" | "operator.reports" | "operator.dataRequests" | "operator.policies" | "operator.home";
+export type OperatorOperation = "instance.settings" | "operator.aiConfig" | "operator.agentConfig" | "operator.support" | "operator.reports" | "operator.dataRequests" | "operator.policies" | "operator.home";
 /** (Z2) Operations on the caller's own rows. */
 export type SelfOperation = Extract<Operation, `self.${string}`>;
 
@@ -304,13 +322,53 @@ export const OPERATOR_FIELD_KINDS = Object.freeze({
   anchorText: "text",
   exampleInput: "text",
   changeNote: "text",
+  // AG1: the Agent page. Which assistant, a switch (its group, key and whether it's on), a model and its parameters, a
+  // limit and its value, a test (its position, a quality and pass or fail), the test run, and a run of the agent
+  // (counts only). Its text: the operator's instructions, a test's name and input, a blocked output masked, and the
+  // masked state built from a synthetic example. Never candidate data: only the assistant tables and code hold it.
+  assistant: "enum",
+  group: "enum",
+  switchKey: "enum",
+  on: "boolean",
+  reviewMonths: "number",
+  modelId: "enum",
+  temperature: "number",
+  maxLen: "number",
+  limitKey: "enum",
+  limitValue: "number",
+  testIndex: "number",
+  quality: "enum",
+  guard: "enum",
+  outputBlocked: "boolean",
+  rolledBackFrom: "number",
+  sourcesRead: "number",
+  excerptsSuggested: "number",
+  heldCount: "number",
+  instructionsText: "text",
+  testName: "text",
+  testInput: "text",
+  testOutput: "text",
+  maskedOutput: "text",
+  maskedState: "text",
 } as const);
 export type OperatorField = keyof typeof OPERATOR_FIELD_KINDS;
 /**
  * (JM1) The only operations whose payloads may carry `text` fields: operator-written settings shown back to the
  * operator who wrote them. Every other operation stays free of text. Security-owned; a test pins this list.
  */
-export const CONFIG_TEXT_OPERATIONS: readonly OperatorOperation[] = Object.freeze(["operator.aiConfig"] as OperatorOperation[]);
+export const CONFIG_TEXT_OPERATIONS: readonly OperatorOperation[] = Object.freeze(["operator.aiConfig", "operator.agentConfig"] as OperatorOperation[]);
+/**
+ * (AG1) The longest value each text field may hold, in UTF-16 units; any text field not named here holds at most
+ * `CONFIG_TEXT_MAX` (300). Security-owned; a test pins it.
+ */
+export const TEXT_FIELD_MAX: Readonly<Partial<Record<OperatorField, number>>> = Object.freeze({
+  instructionsText: 1500,
+  testName: 80,
+  testInput: 400,
+  testOutput: 400,
+  maskedOutput: 200,
+  maskedState: 2000,
+});
 export type OperatorEnumField = { [F in OperatorField]: (typeof OPERATOR_FIELD_KINDS)[F] extends "enum" ? F : never }[OperatorField];
 
 /**
@@ -332,6 +390,13 @@ export const OPERATOR_FIELDS: Readonly<Record<OperatorOperation, readonly Operat
     "provider", "model", "yesThreshold", "noThreshold", "dailyCap", "monthlyBudget", "version", "hasDraft", "questionKey",
     "level", "publishedAt", "expected", "result", "pass", "starter", "passed", "total", "startersPassed", "startersTotal", "meetsTarget",
     "questionText", "anchorText", "exampleInput", "changeNote",
+  ] as OperatorField[]),
+  // AG1 fields are this operation's own: the Agent page.
+  "operator.agentConfig": Object.freeze([
+    ...OPERATOR_BASE_FIELDS, "assistant", "group", "switchKey", "on", "reviewMonths", "modelId", "temperature", "maxLen",
+    "limitKey", "limitValue", "testIndex", "quality", "guard", "outputBlocked", "rolledBackFrom", "sourcesRead", "excerptsSuggested",
+    "heldCount", "version", "hasDraft", "publishedAt", "pass", "starter", "passed", "total", "startersPassed", "startersTotal",
+    "instructionsText", "testName", "testInput", "testOutput", "maskedOutput", "maskedState", "changeNote",
   ] as OperatorField[]),
   "operator.support": OPERATOR_BASE_FIELDS,
   "operator.reports": OPERATOR_BASE_FIELDS,
@@ -357,11 +422,11 @@ export const OPERATOR_ENUMS: Readonly<Record<OperatorOperation, Readonly<Partial
     // WS1: maintenance, as the operator set it.
     maintenance: values("on", "off"),
   }),
-  // AG1, JM1
+  // JM1, CP1
   "operator.aiConfig": Object.freeze({
     // JM1 adds the kinds of the Judgment model page's items: the settings, a question, an anchor, a version, an
     // evaluation example and the evaluation run.
-    kind: values("job_description", "criteria", "evidence_gathering", "judgment", "config", "question", "anchor", "version", "example", "evaluation"),
+    kind: values("judgment", "config", "question", "anchor", "version", "example", "evaluation"),
     status: values("draft", "live", "archived"),
     // JM1: the providers, the models they run, the question keys and the answers an example can expect or get.
     provider: values(...JUDGMENT_PROVIDER_IDS),
@@ -372,6 +437,18 @@ export const OPERATOR_ENUMS: Readonly<Record<OperatorOperation, Readonly<Partial
     // CP1: the job locations (states, D.C., territories and New York City) and why ratings are paused.
     state: values(...RATING_LOCATIONS.map(([code]) => code)),
     pauseReason: values(...PAUSE_REASONS),
+  }),
+  // AG1: the Agent page's items, and the values each of its enum fields may hold (all from code).
+  "operator.agentConfig": Object.freeze({
+    kind: values("assistant", "general", "switch", "model", "instructions", "version", "test", "test_check", "test_run", "limit", "masked_state", "try_output", "run"),
+    status: values("live", "draft", "archived", "done", "held", "queued", "blocked"),
+    assistant: values(...ASSISTANT_KEYS),
+    group: values("tool", "knowledge", "guard", "check", "source"),
+    switchKey: values(...AGENT_SWITCH_KEYS),
+    modelId: values(...ASSISTANT_MODEL_IDS),
+    limitKey: values(...LIMIT_KEYS),
+    quality: values(...TEST_QUALITIES),
+    guard: values(...GUARD_KEYS),
   }),
   // SP1 (the private-information topic goes to Reports instead)
   "operator.support": Object.freeze({ topic: values("account", "company", "candidate", "employer", "accessibility", "other"), status: values("open", "assigned", "resolved") }),
@@ -424,7 +501,7 @@ export const REQUEST_ENUMS = Object.freeze({
   "employer.jobs": Object.freeze({ access: Object.freeze(["draft", "publish"] as const) }),
   "employer.inviteTallies": Object.freeze({ view: Object.freeze(["job", "ownReferral"] as const) }),
   "employer.humanRating": Object.freeze({ access: Object.freeze(["give", "read"] as const) }),
-  "operator.aiConfig": Object.freeze({ area: Object.freeze(["agent", "judgment", "ratings"] as const) }),
+  "operator.aiConfig": Object.freeze({ area: Object.freeze(["judgment", "ratings"] as const) }),
 }) satisfies { readonly [Op in Operation]?: { readonly [F in Exclude<keyof RequestFor<Op>, "op">]?: readonly RequestFor<Op>[F][] } };
 
 /** (Z2) Operations anyone may ask, signed in or not. Read-only; their capability carries no actor. */

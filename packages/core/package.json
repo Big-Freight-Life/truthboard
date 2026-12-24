@@ -7,7 +7,8 @@
   "main": "src/index.ts",
   "exports": {
     ".": "./src/index.ts",
-    "./simulated-judge": "./src/simulated-judge.ts"
+    "./simulated-judge": "./src/simulated-judge.ts",
+    "./simulated-assistant": "./src/simulated-assistant.ts"
   },
   "scripts": {
     "test": "vitest run",

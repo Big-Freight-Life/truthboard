@@ -8,7 +8,7 @@ export const Z2_TABLES = Object.freeze([
   'policyVersions', 'policyAcceptances', 'gpcSignals', // RC1
   'ratingStates', 'aiPause', // CP1
   'questionSets', 'evaluationCases', 'judgmentConfig', // JM1
-  'assistants', 'assistantVersions', 'assistantDrafts', 'agentSources', 'agentLimits', 'trendSources', 'assistantRuns', // AG1
+  'assistants', 'assistantVersions', 'assistantDrafts', 'assistantTests', 'agentSources', 'agentLimits', 'trendSources', 'assistantRuns', // AG1
   'notifications', 'notificationPrefs', 'companyMutes', 'companyEmail', 'companyBranding', // NT1
   'candidateRequests', // RQ1
   'dataRequests', 'companyDataQuestions', // DR1
@@ -57,7 +57,7 @@ export const PROTECTED = new Set([
 const LOGS = new Set(['auditLog', 'accessLog']);
 // (Z2) Rev 9 operator operations: named only in the contract, authorize and the guards, or as the `op` of an
 // `operatorRead(ctx, { op: ... }, read)` call, whose reader must return branded operator payloads.
-export const REV9_OPERATOR_OPS = Object.freeze(['instance.settings', 'operator.aiConfig', 'operator.support', 'operator.reports', 'operator.dataRequests', 'operator.policies']);
+export const REV9_OPERATOR_OPS = Object.freeze(['instance.settings', 'operator.aiConfig', 'operator.agentConfig', 'operator.support', 'operator.reports', 'operator.dataRequests', 'operator.policies']);
 const OPERATOR_OP_HOMES = new Set(['convex/authz/contract.ts', 'convex/authz/index.ts', 'convex/authz/guards.ts']);
 // (Z2) The operator payload types and the test-only picker: named only where they are defined, so no reader can cast a
 // row to a payload or build one from its own tables. operatorRead also refuses such a payload at runtime.
@@ -70,11 +70,17 @@ const OPERATOR_PAYLOAD_HOMES = new Set(['convex/authz/contract.ts', 'convex/auth
 export const SIMULATED_JUDGE_NAMES = Object.freeze(['simulatedAnswer', 'runEvaluation']);
 const SIMULATED_JUDGE_HOMES = new Set(['convex/authz/judgment.ts']);
 const SIMULATED_JUDGE_MODULE = /(?:^|\/)simulated-judge(?:\.[jt]s)?$/;
-const SIMULATED_JUDGE_TEXT = /\b(?:simulatedAnswer|runEvaluation)\b|simulated-judge/;
+const SIMULATED_JUDGE_TEXT = /\b(?:simulatedAnswer|runEvaluation|simulateAssistant|runAssistantTests)\b|simulated-(?:judge|assistant)/;
+// (AG1) The simulated assistant (core `@truthboard/core/simulated-assistant`, also kept out of the core index): named
+// or imported only where the Agent's test gate runs, so no recruiter or candidate path (AG2, C2) can answer with it in
+// place of a real model. `findSimulatedJudgeUse` covers it outside convex too.
+export const SIMULATED_ASSISTANT_NAMES = Object.freeze(['simulateAssistant', 'runAssistantTests']);
+const SIMULATED_ASSISTANT_HOMES = new Set(['convex/authz/agent.ts']);
+const SIMULATED_ASSISTANT_MODULE = /(?:^|\/)simulated-assistant(?:\.[jt]s)?$/;
 
 /**
- * Files outside convex (apps/web, packages/*) that name or import the simulated judge. Only packages/core, where it
- * lives with its tests, may.
+ * Files outside convex (apps/web, packages/*) that name or import the simulated judge or (AG1) the simulated
+ * assistant. Only packages/core, where they live with their tests, may.
  */
 export function findSimulatedJudgeUse(sources) {
   return sources
@@ -196,6 +202,11 @@ export function findViolations(sources) {
       const importsJudge = isLiteral(node) && SIMULATED_JUDGE_MODULE.test(node.text);
       if ((namesJudge || importsJudge) && !SIMULATED_JUDGE_HOMES.has(normalized)) {
         report('simulated judge named outside the evaluation set (convex/authz/judgment.ts)');
+      }
+      const namesAssistant = (ts.isIdentifier(node) || isLiteral(node)) && SIMULATED_ASSISTANT_NAMES.includes(node.text);
+      const importsAssistant = isLiteral(node) && SIMULATED_ASSISTANT_MODULE.test(node.text);
+      if ((namesAssistant || importsAssistant) && !SIMULATED_ASSISTANT_HOMES.has(normalized)) {
+        report('simulated assistant named outside the Agent test gate (convex/authz/agent.ts)');
       }
       // File storage: only the candidate domain and authz may touch it, and nobody may mint a URL for a stored file until
       // the authorized serving path (grant plus per-file approval, isolated origin) exists. Both rules cover aliasing.

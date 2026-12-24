@@ -48,6 +48,7 @@ describe("authz contract (types)", () => {
       // Z2
       | "instance.settings"
       | "operator.aiConfig"
+      | "operator.agentConfig"
       | "operator.support"
       | "operator.reports"
       | "operator.dataRequests"
@@ -82,7 +83,7 @@ describe("authz contract (types)", () => {
 
   test("operators have no candidate-data operation", () => {
     expectTypeOf<Extract<Operation, `operator.${string}`>>().toEqualTypeOf<
-      "operator.companyMetadata" | "operator.companyQueue" | "operator.manageCompany" | "operator.aiConfig" | "operator.support" | "operator.reports" | "operator.dataRequests" | "operator.policies" | "operator.home"
+      "operator.companyMetadata" | "operator.companyQueue" | "operator.manageCompany" | "operator.aiConfig" | "operator.agentConfig" | "operator.support" | "operator.reports" | "operator.dataRequests" | "operator.policies" | "operator.home"
     >();
     // (Z2) No operator, instance, self or public request can name a candidate or a job, and a self request cannot
     // name whose rows it wants.

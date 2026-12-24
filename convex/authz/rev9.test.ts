@@ -3,6 +3,7 @@ import type { Id } from "../_generated/dataModel";
 import type { QueryCtx } from "../_generated/server";
 import {
   CONFIG_TEXT_OPERATIONS,
+  TEXT_FIELD_MAX,
   OPERATOR_ENUMS,
   OPERATOR_BASE_FIELDS,
   OPERATOR_FIELD_KINDS,
@@ -52,9 +53,9 @@ const forged = (w: RolesWorld) => ({ candidateId: w.ids.candidate, jobId: w.ids.
 
 const OPERATOR_OPS: AuthzRequest[] = [
   { op: "instance.settings" },
-  { op: "operator.aiConfig", area: "agent" },
   { op: "operator.aiConfig", area: "judgment" },
   { op: "operator.aiConfig", area: "ratings" },
+  { op: "operator.agentConfig" },
   { op: "operator.support" },
   { op: "operator.reports" },
   { op: "operator.dataRequests" },
@@ -323,6 +324,14 @@ describe("(Z2) operator operations", () => {
         "level", "publishedAt", "expected", "result", "pass", "starter", "passed", "total", "startersPassed", "startersTotal", "meetsTarget",
         "questionText", "anchorText", "exampleInput", "changeNote",
       ],
+      // (AG1) The Agent page: assistants, switches, models, versions, tests, limits, masking and runs. Its text fields
+      // are operator-written settings and code-built examples, allowed for the operations in `CONFIG_TEXT_OPERATIONS`.
+      "operator.agentConfig": [
+        "assistant", "group", "switchKey", "on", "reviewMonths", "modelId", "temperature", "maxLen", "limitKey", "limitValue",
+        "testIndex", "quality", "guard", "outputBlocked", "rolledBackFrom", "sourcesRead", "excerptsSuggested", "heldCount",
+        "version", "hasDraft", "publishedAt", "pass", "starter", "passed", "total", "startersPassed", "startersTotal",
+        "instructionsText", "testName", "testInput", "testOutput", "maskedOutput", "maskedState", "changeNote",
+      ],
     };
     for (const [op, fields] of Object.entries(OPERATOR_FIELDS)) {
       if (op === "operator.home") expect([...fields].sort()).toEqual([...own[op]!].sort());
@@ -335,17 +344,32 @@ describe("(Z2) operator operations", () => {
     expect([...listed].sort()).toEqual(Object.keys(OPERATOR_FIELD_KINDS).sort());
   });
 
-  it("(JM1) text fields: only operator.aiConfig may carry them, as short strings with no control character", async () => {
+  it("(JM1) text fields: only operator.aiConfig and (AG1) operator.agentConfig may carry them, as short strings with no control character", async () => {
     const w = await buildRolesWorld();
-    expect(CONFIG_TEXT_OPERATIONS).toEqual(["operator.aiConfig"]);
+    expect(CONFIG_TEXT_OPERATIONS).toEqual(["operator.aiConfig", "operator.agentConfig"]);
     expect(Object.isFrozen(CONFIG_TEXT_OPERATIONS)).toBe(true);
     const textFields = Object.entries(OPERATOR_FIELD_KINDS).filter(([, kind]) => kind === "text").map(([field]) => field);
-    expect(textFields.sort()).toEqual(["anchorText", "changeNote", "exampleInput", "questionText"]);
+    const jmText = ["anchorText", "changeNote", "exampleInput", "questionText"];
+    const agText = ["changeNote", "instructionsText", "maskedOutput", "maskedState", "testInput", "testName", "testOutput"];
+    expect(textFields.sort()).toEqual([...new Set([...jmText, ...agText])].sort());
     for (const [op, fields] of Object.entries(OPERATOR_FIELDS)) {
-      if (op !== "operator.aiConfig") for (const field of textFields) expect(fields, op).not.toContain(field);
+      if (!CONFIG_TEXT_OPERATIONS.includes(op as OperatorOperation)) for (const field of textFields) expect(fields, op).not.toContain(field);
     }
+    // Each operation carries only its own text fields: the Judgment model's never reach the Agent's list, nor the reverse.
+    expect(OPERATOR_FIELDS["operator.aiConfig"].filter((f) => textFields.includes(f)).sort()).toEqual(jmText);
+    expect(OPERATOR_FIELDS["operator.agentConfig"].filter((f) => textFields.includes(f)).sort()).toEqual(agText);
+    // (AG1) The per-field limits, pinned; every other text field holds at most CONFIG_TEXT_MAX.
+    expect(TEXT_FIELD_MAX).toEqual({ instructionsText: 1500, testName: 80, testInput: 400, testOutput: 400, maskedOutput: 200, maskedState: 2000 });
+    expect(Object.isFrozen(TEXT_FIELD_MAX)).toBe(true);
+    const agent = (await capabilityOf(w, "operator", { op: "operator.agentConfig" })) as Capability<OperatorOperation>;
+    for (const [field, max] of Object.entries(TEXT_FIELD_MAX)) {
+      expect(operatorFields(agent, { [field]: "x".repeat(max!) }, [field])).toEqual({ [field]: "x".repeat(max!) });
+      for (const value of ["x".repeat(max! + 1), "line\nbreak", 3]) expect(refusedBy(() => operatorFields(agent, { [field]: value }, [field])), field).toBe("wrong_kind");
+    }
+    expect(operatorFields(agent, { changeNote: "x".repeat(300) }, ["changeNote"])).toEqual({ changeNote: "x".repeat(300) });
+    expect(refusedBy(() => operatorFields(agent, { changeNote: "x".repeat(301) }, ["changeNote"]))).toBe("wrong_kind");
     const ai = (await capabilityOf(w, "operator", { op: "operator.aiConfig", area: "judgment" })) as Capability<OperatorOperation>;
-    for (const field of textFields) {
+    for (const field of jmText) {
       expect(operatorFields(ai, { [field]: "Does the excerpt directly support the claim?" }, [field])).toEqual({ [field]: "Does the excerpt directly support the claim?" });
       expect(operatorFields(ai, { [field]: "x".repeat(300) }, [field])).toEqual({ [field]: "x".repeat(300) });
       expect(operatorFields(ai, { [field]: "\u{1F600}".repeat(150) }, [field])).toEqual({ [field]: "\u{1F600}".repeat(150) });
@@ -360,9 +384,9 @@ describe("(Z2) operator operations", () => {
     for (const field of textFields) expect(refusedBy(() => operatorFields(support, { [field]: "Does it?" }, [field]))).toBe("not_listed");
   });
 
-  it("operator.aiConfig takes only its two areas", async () => {
+  it("operator.aiConfig takes only its two areas (AG1 moved the Agent to its own operation)", async () => {
     const w = await buildRolesWorld();
-    for (const area of ["Agent", "both", "", "judgment ", "__proto__"]) {
+    for (const area of ["agent", "Agent", "both", "", "judgment ", "__proto__"]) {
       expect(await ask(w, "operator", { op: "operator.aiConfig", area } as unknown as AuthzRequest)).toEqual(denied("invalid_request"));
     }
     expect(await ask(w, "operator", { op: "operator.aiConfig" } as unknown as AuthzRequest)).toEqual(denied("invalid_request"));

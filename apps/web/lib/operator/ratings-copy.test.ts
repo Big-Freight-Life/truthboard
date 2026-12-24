@@ -24,7 +24,7 @@ describe('AI ratings by state copy', () => {
     expect(pauseText({ paused: true, pauseReason: null, pausedSince: null, auditedOn: null })).toBe('Paused. AI ratings stay off in every state until a new bias audit is recorded here.');
     expect(pauseText({ paused: false, pauseReason: null, pausedSince: null, auditedOn: at('2026-12-14') })).toBe('Not paused. The latest bias audit recorded is dated Dec 14, 2026.');
     expect(pauseText({ paused: false, pauseReason: null, pausedSince: null, auditedOn: null })).toBe('Not paused. No bias audit has been recorded here yet.');
-    expect(Object.keys(PAUSE_REASON_TEXT)).toEqual(['provider', 'model', 'threshold', 'question_set']);
+    expect(Object.keys(PAUSE_REASON_TEXT)).toEqual(['provider', 'model', 'threshold', 'question_set', 'assistant_model']);
   });
 
   it('marks a state on, on but paused, or off', () => {

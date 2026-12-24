@@ -9,10 +9,12 @@ import {
   OPERATOR_FIELD_KINDS,
   OPERATOR_FIELDS,
   OPERATOR_NEVER,
+  TEXT_FIELD_MAX,
   type Actor,
   type Capability,
   type CapabilityWith,
   type Operation,
+  type OperatorField,
   type OperatorOperation,
   type OperatorPayload,
   type OperatorResult,
@@ -123,7 +125,9 @@ export function pickOperatorFields<T extends Record<string, unknown>, K extends 
       } else if (kind === "text") {
         // (JM1) Operator-written settings text, for the listed operations only: a short string with no control character.
         if (!CONFIG_TEXT_OPERATIONS.includes(op as OperatorOperation)) return refuse("text_not_allowed");
-        if (typeof value !== "string" || value.length > CONFIG_TEXT_MAX || /\p{Cc}/u.test(value)) return refuse("wrong_kind");
+        // (AG1) A field may have its own limit (`TEXT_FIELD_MAX`); any other text field holds at most CONFIG_TEXT_MAX.
+        const max = own(TEXT_FIELD_MAX, field) ? TEXT_FIELD_MAX[field as OperatorField]! : CONFIG_TEXT_MAX;
+        if (typeof value !== "string" || value.length > max || /\p{Cc}/u.test(value)) return refuse("wrong_kind");
       } else if (kind === "enum") {
         if (typeof value !== "string") return refuse("wrong_kind");
         const allowed = own(enums, field) ? enums[field]! : [];

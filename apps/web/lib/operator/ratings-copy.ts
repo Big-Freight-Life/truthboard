@@ -12,12 +12,13 @@ const NAMES = new Map<string, string>(RATING_LOCATIONS.map(([code, name]) => [co
 /** A location's name; an unknown code is shown as itself. */
 export const stateName = (code: string) => NAMES.get(code) ?? code;
 
-/** Why ratings are paused: the change the judgment model's settings made. */
+/** Why ratings are paused: the change the judgment model's settings (or, AG1, an Agent assistant's model) made. */
 export const PAUSE_REASON_TEXT: Record<PauseReason, string> = {
   provider: 'the AI provider changed',
   model: 'the model changed',
   threshold: 'a rating threshold changed',
   question_set: 'the question set changed',
+  assistant_model: 'an Agent assistant’s model changed',
 };
 
 const day = (at: number) => new Date(at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' });

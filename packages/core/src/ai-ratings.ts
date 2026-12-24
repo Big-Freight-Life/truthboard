@@ -25,7 +25,8 @@ import { JOB_LOCATIONS } from "./job";
 export const RATING_NOTE_MAX = 300;
 export const AUDITOR_MAX = 120;
 /** Why ratings are paused: a change JM1 makes to how ratings work (provider, model, threshold or question set). */
-export const PAUSE_REASONS = Object.freeze(["provider", "model", "threshold", "question_set"] as const);
+// AG1 adds `assistant_model`: a model change in the evidence gathering or criteria assistant.
+export const PAUSE_REASONS = Object.freeze(["provider", "model", "threshold", "question_set", "assistant_model"] as const);
 export type PauseReason = (typeof PAUSE_REASONS)[number];
 
 export type RatingStateRow = { readonly state: string; readonly on: boolean };

@@ -43,6 +43,7 @@ const ASKED = {
   // Z2
   "instance.settings": [],
   "operator.aiConfig": ["area"],
+  "operator.agentConfig": [],
   "operator.support": [],
   "operator.reports": [],
   "operator.dataRequests": [],
@@ -280,6 +281,7 @@ export const authorize: Authorize = async (ctx, request) => {
     // Z2: rev 9 operator operations. No candidate, job or company scope; payloads go through operatorFields.
     case "instance.settings":
     case "operator.aiConfig":
+    case "operator.agentConfig":
     case "operator.support":
     case "operator.reports":
     case "operator.dataRequests":
