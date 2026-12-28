@@ -23,7 +23,7 @@
   "dependencies": {
     "@clerk/nextjs": "7.9.26",
     "convex": "1.51.2",
-    "next": "16.4.6",
+    "next": "16.5.3",
     "react": "19.3.1",
     "react-dom": "19.3.1"
   }
