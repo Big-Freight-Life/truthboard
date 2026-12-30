@@ -21,7 +21,7 @@
     "typescript": "7.0.2"
   },
   "dependencies": {
-    "@clerk/nextjs": "7.9.26",
+    "@clerk/nextjs": "7.15.0",
     "convex": "1.51.2",
     "next": "16.4.6",
     "react": "19.3.1",
