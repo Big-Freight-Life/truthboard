@@ -14,41 +14,41 @@ const gateDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../g
 const tmpRoots = [];
 const tmp = (prefix) => { const d = mkdtempSync(path.join(tmpdir(), `gatetest-${prefix}-`)); tmpRoots.push(d); return d; };
 after(() => { for (const d of tmpRoots) rmSync(d, { recursive: true, force: true }); });
-const sh = (script, opts = {}) => spawnSync('bash', ['-c', script], { encoding: 'utf8', ...opts });
-const lib = `. "${gateDir}/lock.sh"`;
+const sh = (lock, script) => spawnSync('bash', ['-c', script, 'gate-test', gateDir, lock], { encoding: 'utf8' });
+const lib = `. "$1/lock.sh"`;
 
 describe('lock', () => {
   it('acquires, refuses a second holder, and releases only for its owner', () => {
     const d = tmp('lock'); const lock = path.join(d, 'gate.lock');
-    const r = sh(`${lib}
+    const r = sh(lock, `${lib}
       sleep 30 & holder=$!
-      gate_lock_acquire "${lock}" $holder 5 || exit 10
-      gate_lock_acquire "${lock}" $$ 1 && exit 11      # a live holder blocks us until the timeout
-      gate_lock_release "${lock}" $$                    # not the owner: must not remove it
-      [ -L "${lock}" ] || exit 12
-      gate_lock_release "${lock}" $holder
-      [ -e "${lock}" ] && exit 13
+      gate_lock_acquire "$2" $holder 5 || exit 10
+      gate_lock_acquire "$2" $$ 1 && exit 11      # a live holder blocks us until the timeout
+      gate_lock_release "$2" $$                    # not the owner: must not remove it
+      [ -L "$2" ] || exit 12
+      gate_lock_release "$2" $holder
+      [ -e "$2" ] && exit 13
       kill $holder; exit 0`);
     assert.equal(r.status, 0, r.stderr);
   });
 
   it('breaks a lock whose holder has died', () => {
     const d = tmp('stale'); const lock = path.join(d, 'gate.lock');
-    const r = sh(`${lib}
+    const r = sh(lock, `${lib}
       sleep 0.1 & dead=$!; wait $dead
-      ln -s "$dead@Mon_Jan__1_00:00:00_2001" "${lock}"
-      gate_lock_acquire "${lock}" $$ 5 || exit 10
-      [ "$(readlink "${lock}")" = "$(gate_lock_identity $$)" ]`);
+      ln -s "$dead@Mon_Jan__1_00:00:00_2001" "$2"
+      gate_lock_acquire "$2" $$ 5 || exit 10
+      [ "$(readlink "$2")" = "$(gate_lock_identity $$)" ]`);
     assert.equal(r.status, 0, r.stderr);
   });
 
   it('treats a live pid with a different start time as a reused pid and breaks the lock', () => {
     const d = tmp('reuse'); const lock = path.join(d, 'gate.lock');
-    const r = sh(`${lib}
+    const r = sh(lock, `${lib}
       sleep 30 & other=$!
-      ln -s "$other@Mon_Jan__1_00:00:00_2001" "${lock}"   # same pid, wrong start time
-      gate_lock_acquire "${lock}" $$ 5 || { kill $other; exit 10; }
-      kill $other; [ "$(readlink "${lock}")" = "$(gate_lock_identity $$)" ]`);
+      ln -s "$other@Mon_Jan__1_00:00:00_2001" "$2"   # same pid, wrong start time
+      gate_lock_acquire "$2" $$ 5 || { kill $other; exit 10; }
+      kill $other; [ "$(readlink "$2")" = "$(gate_lock_identity $$)" ]`);
     assert.equal(r.status, 0, r.stderr);
   });
 
@@ -57,9 +57,9 @@ describe('lock', () => {
     writeFileSync(log, '');
     const worker = (n) => new Promise((resolve) => {
       const p = spawn('bash', ['-c', `${lib}
-        gate_lock_acquire "${lock}" $$ 60 || exit 10
-        echo "enter ${n}" >> "${log}"; sleep 0.15; echo "exit ${n}" >> "${log}"
-        gate_lock_release "${lock}" $$`], { stdio: 'ignore' });
+        gate_lock_acquire "$2" $$ 60 || exit 10
+        echo "enter $4" >> "$3"; sleep 0.15; echo "exit $4" >> "$3"
+        gate_lock_release "$2" $$`, 'gate-worker', gateDir, lock, log, String(n)], { stdio: 'ignore' });
       p.on('exit', (code) => resolve(code));
     });
     const codes = await Promise.all(Array.from({ length: 8 }, (_, i) => worker(i)));
@@ -75,10 +75,10 @@ describe('lock', () => {
 
   it('times out when the holder stays alive', () => {
     const d = tmp('timeout'); const lock = path.join(d, 'gate.lock');
-    const r = sh(`${lib}
+    const r = sh(lock, `${lib}
       sleep 30 & holder=$!
-      gate_lock_acquire "${lock}" $holder 5
-      gate_lock_acquire "${lock}" $$ 2; rc=$?; kill $holder; exit $rc`);
+      gate_lock_acquire "$2" $holder 5
+      gate_lock_acquire "$2" $$ 2; rc=$?; kill $holder; exit $rc`);
     assert.equal(r.status, 1);
   });
 });

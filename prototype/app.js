@@ -105,11 +105,11 @@ const reevalNote='<div class="reeval-note"><span class="spin"></span><div><stron
 const SLUGS={candidate:{evidence:'library',preview:'preview',check:'check',activity:'activity',settings:'settings'},recruiter:{review:'review',saved:'saved',job:'job',jobs:'jobs',company:'company',activity:'ractivity',results:'results',compare:'compare',requests:'reqs',settings:'rsettings'},manager:{inbox:'minbox',compare:'mcompare',requests:'mreqs'},operator:{companies:'ocompanies',requests:'orequests',requirements:'oreqs',fairness:'ofair',log:'olog'}};
 const slugFor=(role,id)=>Object.entries(SLUGS[role]).find(([,v])=>v===id)?.[0];
 const homeHash=role=>`/${role}/${role==='candidate'?'evidence':role==='recruiter'?'review':role==='manager'?'inbox':'home'}`;
-function go(path,replace){const h='#'+path;if(location.hash===h){route();return;}if(replace)location.replace(h);else location.hash=h;}
+function go(path,replace){const h='#'+path;if(location.hash===h){route();return;}if(replace){history.replaceState(history.state,"",h);route();}else location.hash=h;}
 function applyRoute(){
  const seg=(location.hash||'#/').slice(1).split('?')[0].split('/').filter(Boolean).map(s=>{try{return decodeURIComponent(s);}catch{return s;}});
  const [a,b,c]=seg;menuOpen=false;
- const redirect=p=>{location.replace('#'+p);return applyRoute();};
+ const redirect=p=>{history.replaceState(history.state,'','#'+p);return applyRoute();};
  if(!a){R={name:'landing'};return;}
  if(a==='signin'&&seg.length<=2&&(!b||SLUGS[b])){R={name:'signin',role:b||'candidate'};return;}
  if(a==='onboarding'&&seg.length===1){if(!S.signedIn)return redirect('/signin/candidate');if(S.onboarded)return redirect(homeHash('candidate'));R={name:'onboarding'};return;}
@@ -372,7 +372,7 @@ function paintJob(){
 /* ---------- modals ---------- */
 function openModal(type,id){returnFocus=document.activeElement;modalState={type,id};paintModal();}
 function closeModal(){modalState=null;editDraft=null;$('#modal-root').innerHTML='';document.body.classList.remove('modal-open');$('#app').inert=false;if(returnFocus?.isConnected)returnFocus.focus();}
-function dialog(title,body,footer=''){return `<div class="backdrop"><section class="dialog" role="dialog" aria-modal="true" aria-labelledby="dialog-title" tabindex="-1"><div class="dialog-head"><h2 id="dialog-title">${title}</h2><button class="icon-btn" data-act="close-modal" aria-label="Close dialog">${icon('close')}</button></div>${body}${footer?`<div class="dialog-foot">${footer}</div>`:''}</section></div>`;}
+function dialog(title,body,footer=''){return `<div class="backdrop"><section class="dialog" role="dialog" aria-modal="true" aria-labelledby="dialog-title" tabindex="-1"><div class="dialog-head"><h2 id="dialog-title">${esc(title)}</h2><button class="icon-btn" data-act="close-modal" aria-label="Close dialog">${icon('close')}</button></div>${body}${footer?`<div class="dialog-foot">${footer}</div>`:''}</section></div>`;}
 const cancelBtn='<button type="button" class="btn ghost" data-act="close-modal">Cancel</button>';
 function paintModal(){
  const m=modalState;if(!m)return;const r=S.receipts.find(r=>r.id===m.id);let html='';
