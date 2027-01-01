@@ -6,7 +6,6 @@ WTL_PORT=3217
 
 # Env the test server needs (offline test keys, blank secrets for a preview mode).
 # WTL_SERVE_ENV=(
-#   STRIPE_SECRET_KEY=sk_test_offline
 #   DATABASE_URL=
 # )
 

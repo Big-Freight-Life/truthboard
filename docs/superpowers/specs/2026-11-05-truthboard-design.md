@@ -1273,7 +1273,7 @@ Open from the ratings-by-state decision
 
 
 Limits (no pricing: Truthboard is open-source only, 2b)
-1. Settled 2026-12-13: there is no price, plan, billing or Stripe work.
+1. Settled 2026-12-13: pricing, plans and billing are out of scope.
 2. Whether the operator-set reveal quota (provisional bounds 0-50 in S5), the new-company ramp and per-recruiter caps
    (6.5) stay as tighter limits under the 100/day safety limit, or are replaced by it.
 3. Settled 2026-12-13: there is no free pilot.
