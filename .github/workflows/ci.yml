@@ -3,6 +3,8 @@ on:
   push:
     branches: [main]
   pull_request:
+permissions:
+  contents: read
 jobs:
   # The merge gate (scripts/gate/merge-run.sh, ci-check.mjs) requires this job's check run, by name, on a PR's head.
   # Keep the workflow file at .github/workflows/ci.yml and the job id `verify` with no `name:` override.

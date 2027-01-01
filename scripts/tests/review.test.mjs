@@ -71,8 +71,8 @@ function fixture() {
   // Fake gh: a small stateful GitHub (labels and comments), logs every call.
   writeFileSync(path.join(bin, 'gh'), `#!/usr/bin/env node
 const fs = require('fs'); const a = process.argv.slice(2); const j = a.join(' ');
-fs.appendFileSync(${JSON.stringify(log)}, 'gh ' + j + '\\n');
-const st = JSON.parse(fs.readFileSync(${JSON.stringify(state)}, 'utf8')); const save = () => fs.writeFileSync(${JSON.stringify(state)}, JSON.stringify(st));
+fs.appendFileSync(require('node:path').join(__dirname, '..', 'calls.log'), 'gh ' + j + '\\n');
+const st = JSON.parse(fs.readFileSync(require('node:path').join(__dirname, '..', 'state.json'), 'utf8')); const save = () => fs.writeFileSync(require('node:path').join(__dirname, '..', 'state.json'), JSON.stringify(st));
 const sha = process.env.FAKE_HEAD || ${JSON.stringify(sha)}; const e = process.env;
 if (j.startsWith('repo view')) console.log('o/r');
 else if (j.includes('baseRefName')) console.log((e.FAKE_STATE || 'OPEN') + ' ' + sha + ' ' + (e.FAKE_BASE || 'main'));
@@ -91,7 +91,7 @@ else process.exit(1);
   // Fake codex: the prompt's ROLE line picks the reply. REVIEW_OUT / VERIFY_OUT (a JSON array, one per call) come from the environment.
   writeFileSync(path.join(bin, 'codex'), `#!/usr/bin/env node
 const fs = require('fs'); const a = process.argv.slice(2); const prompt = a[a.length - 1]; const out = a[a.indexOf('-o') + 1];
-fs.appendFileSync(${JSON.stringify(log)}, 'codex ' + (prompt.includes('ROLE: reviewer') ? 'reviewer' : 'verifier') + ' sandbox=' + a[a.indexOf('-s') + 1] + (prompt.includes('ROLE: verifier') ? ' sawFinding=' + prompt.includes('"claim"') : '') + '\\n');
+fs.appendFileSync(require('node:path').join(__dirname, '..', 'calls.log'), 'codex ' + (prompt.includes('ROLE: reviewer') ? 'reviewer' : 'verifier') + ' sandbox=' + a[a.indexOf('-s') + 1] + (prompt.includes('ROLE: verifier') ? ' sawFinding=' + prompt.includes('"claim"') : '') + '\\n');
 const e = process.env;
 if (e.CODEX_SLEEP) { const t = Date.now(); while (Date.now() - t < Number(e.CODEX_SLEEP) * 1000) { /* hang */ } }
 if (prompt.includes('ROLE: reviewer')) { if (e.REVIEW_FAIL) process.exit(3); fs.writeFileSync(out, e.REVIEW_OUT || '{"findings":[]}'); }
