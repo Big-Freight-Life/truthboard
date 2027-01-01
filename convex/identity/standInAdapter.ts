@@ -18,7 +18,7 @@ import { assertStandInAllowed, sameIssuer, STAND_IN_ISSUER } from "./authProvide
  * never beside a production Clerk issuer. It makes no outbound request and never sends email. Organizations and
  * invitations live in this object's memory only, so they last as long as one adapter instance (a test, or one function
  * call). Its webhook signing is the Svix (Standard Webhooks) scheme the real provider uses, byte for byte: the secret is
- * `whsec_<base64>` and the HMAC key is the decoded part, pinned by the published Svix test vector, so the same contract
+ * `whsec_<base64>` and the HMAC key is the decoded part, verified with an independent test signer, so the same contract
  * tests apply to both.
  */
 export type StandInOptions = {

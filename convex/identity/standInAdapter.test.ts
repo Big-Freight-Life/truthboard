@@ -1,3 +1,4 @@
+import { createHmac } from "node:crypto";
 import { describe, expect, test } from "vitest";
 import { describeIdentityAdapterContract } from "./adapterContract.test-helper";
 import type { WebhookDelivery } from "./adapter";
@@ -60,13 +61,21 @@ describe("the stand-in adapter is marked and guarded like the stand-in provider"
     expect(createStandInAdapter({ TRUTHBOARD_STAND_IN_JWKS: JWKS, CLERK_JWT_ISSUER_DOMAIN: DEV_CLERK }).isStandIn).toBe(true);
   });
 
-  test("verifies the published Svix test vector: the secret is whsec_<base64> and the key is the decoded part", async () => {
-    const adapter = createStandInAdapter({ TRUTHBOARD_STAND_IN_JWKS: JWKS }, { webhookSecret: "whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw" });
+  test("verifies the Svix message format using the decoded signing key and exact request body", async () => {
+    // Use the public example's message with our own key. Sign independently of the adapter's Web Crypto code.
+    const key = Buffer.alloc(32, 7);
+    const adapter = createStandInAdapter({ TRUTHBOARD_STAND_IN_JWKS: JWKS }, { webhookSecret: SECRET });
+    const eventId = "msg_p5jXN8AQM9LWM0D4loKWxJek";
+    const timestamp = "1614265330";
+    const now = Number(timestamp) * 1000;
+    const body = '{"test": 2432232314}';
+    const mac = createHmac("sha256", key).update(`${eventId}.${timestamp}.${body}`).digest("base64");
     const delivery = {
-      body: '{"test": 2432232314}',
-      headers: { "webhook-id": "msg_p5jXN8AQM9LWM0D4loKWxJek", "webhook-timestamp": "1614265330", "webhook-signature": "v1,g0hM9SsE+OTPJTGt/tmIKtSyZlE3uFJELVlNIOLJ1OE=" },
+      body,
+      headers: { "webhook-id": eventId, "webhook-timestamp": timestamp, "webhook-signature": `v1,${mac}` },
     };
-    expect(await adapter.webhooks.verify(delivery, 1614265330 * 1000)).toEqual({ type: "ignored", eventId: "msg_p5jXN8AQM9LWM0D4loKWxJek", occurredAt: 1614265330 * 1000 });
+    expect(await adapter.webhooks.verify(delivery, now)).toEqual({ type: "ignored", eventId, occurredAt: now });
+    expect(await adapter.webhooks.verify({ ...delivery, body: JSON.stringify(JSON.parse(body)) }, now)).toBeNull();
   });
 
   test("refuses a signing secret that is not whsec_<base64> of at least 24 bytes, and verifies nothing without one", async () => {
