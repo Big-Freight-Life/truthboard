@@ -33,8 +33,12 @@ test.describe('the workspace gate', () => {
   });
 
   test('a session the server no longer accepts shows Session expired on every workspace page', async ({ context, page }) => {
-    await context.addCookies([{ name: 'tb_stand_in', value: 'eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJub2JvZHkifQ.bad-signature', domain: '127.0.0.1', path: '/' }]);
-    await context.addCookies([{ name: 'tb_stand_in', value: 'eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJub2JvZHkifQ.bad-signature', domain: 'localhost', path: '/' }]);
+    // Keep the token parseable so the server reaches signature validation.
+    const encode = (part: object) => Buffer.from(JSON.stringify(part)).toString('base64url');
+    const rejectedSession = [encode({ alg: 'RS256' }), encode({ sub: 'nobody' }), 'bad-signature'].join('.');
+    await context.addCookies(
+      ['127.0.0.1', 'localhost'].map((domain) => ({ name: 'tb_stand_in', value: rejectedSession, domain, path: '/' })),
+    );
     for (const path of ['/candidate', '/recruiter/company', '/operator']) {
       await page.goto(path);
       await expect(page, path).toHaveTitle('Truthboard · Session expired');

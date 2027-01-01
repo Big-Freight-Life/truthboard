@@ -193,7 +193,7 @@ describe('merge.sh', () => {
         assert.equal(r.status, 1, r.stdout);
         assert.equal(merged(f), false);
         assert.match(r.stdout, /changes CI or the merge gate/);
-        assert.match(r.stdout, new RegExp(Object.keys(files)[0].replace(/[./]/g, '\\$&')));
+        assert.ok(r.stdout.includes(Object.keys(files)[0]));
         assert.doesNotMatch(r.stdout, /^ {2}f\r?$/m);   // an ordinary file is not listed
       });
       it(`${kind}: refuses on a wrong override phrase`, () => {
