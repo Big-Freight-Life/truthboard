@@ -12,7 +12,7 @@ separate reviewer agent and Ray's sign-off.
   allowed (`TRUTHBOARD_STAND_IN_JWKS` set, never beside a production Clerk issuer), makes no outbound request and never
   sends email. Its organizations and invitations live in memory for one adapter instance, and only `admin`,
   `recruiter` and `hiring_manager` can be invited. Its webhook signing is Svix's exactly: a `whsec_<base64>` secret
-  (`TRUTHBOARD_STAND_IN_WEBHOOK_SECRET`) whose decoded bytes are the HMAC key, pinned by the published Svix test vector.
+  (`TRUTHBOARD_STAND_IN_WEBHOOK_SECRET`) whose decoded bytes are the HMAC key, verified with an independent test signer.
 - `adapterFor.ts`: picks the adapter for a provider. The real provider's adapter arrives in F1; until then asking for it
   throws (there is no fallback).
 - `adapterContract.test-helper.ts`: the contract suite every adapter must pass. The stand-in runs it in
